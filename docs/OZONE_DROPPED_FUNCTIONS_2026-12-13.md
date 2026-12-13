@@ -291,7 +291,7 @@ Removed RULES inside functions that still exist are not detected by this list; t
 - `ensure_dirs` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13 (read in full): layout. Host.
 - `atomic_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
-  - VERDICT 2026-12-13 (read in full): temp, fsync, rename, fsync directory. CAPTURE: every graph-native write needs this; `source_graph` saves without fsync.
+  - VERDICT 2026-12-13 (read in full): temp, fsync, rename, fsync directory. Ported to `src/zsei/storage.rs`. CAPTURE: `source_graph` saves without fsync.
 - `save_global` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13 (read in full): Host.
 - `save_local` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
@@ -299,7 +299,7 @@ Removed RULES inside functions that still exist are not detected by this list; t
 - `container_exists` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13 (read in full): Host.
 - `would_create_cycle` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
-  - VERDICT 2026-12-13 (read in full): refuse a move that makes a container its own ancestor. GAP unless the host store does it (no cycle check found in src/zsei). CANDIDATE TO BUILD.
+  - VERDICT 2026-12-13 (read in full): refuse a move that makes a container its own ancestor. REPLACED BY the store move, which walks up from the new parent and refuses a cycle (`src/zsei/query.rs`; my first note wrongly called this a gap).
 - `generate_container_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13 (read in full): clock ids. Host allocates.
 
@@ -403,7 +403,9 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/modalities/uidocument/src/lib.rs (2)
 - `truncation_is_bounded_and_recorded` — removed by 759b077 2026-11-27 CC: uidocument — invented edge confidence numbers (1.0/0.8/0.5) removed (class -> basis), self-truncation to a host size limit that
+  - VERDICT 2026-12-13 (read in full): test that a huge page's graph is cut to a cap and says so. Caps are against doctrine; CAPTURE: the replacement must take any size by chunking (see the grep note in the intake).
 - `unimplemented_and_unknown_flavors_are_honest` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+  - VERDICT 2026-12-13 (read in full): test: an unimplemented or unknown flavour fails and says so. RESTORE as a test with today's flavours.
 
 ## assets/pipelines/modalities/video/main.rs (1)
 - `test_analyze_video` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
@@ -411,273 +413,440 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## shared/contracts/keyword_model.rs (1)
 - `next_version` — removed by b785e0d 2026-11-08 CC FIFTH WAVE (edits only, uncompiled): continuous warm-started training (promotion gates serving only), keyword housekeeping + set
+  - VERDICT 2026-12-13 (read in full): next model version per kind in the model registry. Model versioning; TODAY: see keyword model registry (not rechecked).
 
 ## src/bootstrap.rs (3)
 - `create_zsei_root_containers` — removed by 36a1608 2026-09-13 Full end-to-end success — the first complete orchestration run this entire session.
+  - VERDICT 2026-12-13 (read in full): structural roots (system, modalities, consciousness spheres, external, graph roots), never overwritten. TODAY: `src/bootstrap.rs` holds the root ids (read by grep). Note: it wrote integrity_score 1.0 and a zero content hash: invented integrity values must not return.
 - `initialize_root_container` — removed by 3b7b147 2026-03-27 Update UI Store for Theme Handling
+  - VERDICT 2026-12-13 (read in full): root container 0. Same.
 - `initialize_consciousness_roots` — removed by 3b7b147 2026-03-27 Update UI Store for Theme Handling
+  - VERDICT 2026-12-13 (read in full): directories per sphere (containers were TODO). TODAY: sphere root ids in bootstrap. Consciousness stores still flat files (§15).
 
 ## src/consciousness/assistant.rs (1)
 - `no_followup_is_planned_for_an_assistant_made_followup` — removed by d4a365e 2026-12-12 CC 2026-12-12 — assistant follow-ups are ACTED ON; the planner keeps planning (reworks 27254d5, which suppressed it, on the operato
+  - VERDICT 2026-12-13 (read in full): a follow-up never spawns a follow-up. TODAY: covered by `a_followup_for_a_followup_closes_the_chain`.
 
 ## src/consciousness/store.rs (1)
 - `set_zsei` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13 (read in full): wire consciousness to the graph store for persistence. INTENT: consciousness persisted in the graph; whether it is wired today is NOT CHECKED (flat stores remain per §15).
 
 ## src/file_beacon.rs (1)
 - `history_dir` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+  - VERDICT 2026-12-13 (read in full): beacon file history directory. REPLACED BY `src/history` (imports the legacy rows).
 
 ## src/grpc/mod.rs (2)
 - `read_json_array_names` — removed by 113bf0b 2026-11-10 CC: marketplace decisions — coalesced publish (one push per drained batch), auto_broadcast_sync split into marketplace_publish / ma
+  - VERDICT 2026-12-13 (read in full): names in a JSON registry file. helper.
 - `handle_websocketasync` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
+  - VERDICT 2026-12-13 (read in full): live pipeline progress over WebSocket. TODAY: REPLACED: `src/grpc/mod.rs` still pushes `pipeline_progress` over WebSocket (first note was wrong).
 
 ## src/keyword_program.rs (1)
 - `train_if_data_grew` — removed by b785e0d 2026-11-08 CC FIFTH WAVE (edits only, uncompiled): continuous warm-started training (promotion gates serving only), keyword housekeeping + set
+  - VERDICT 2026-12-13 (read in full): train when the hit log grows, register each model on the graph. REPLACED BY `train_continuously` (`src/keyword_program.rs`).
 
 ## src/mcp.rs (2)
 - `with_limit` — removed by 3e41e96 2026-11-12 CC: dry_run_first wired (history restore dry_run), quota gating removed (usage ledger = metering), link-pass decisions record; pars
+  - VERDICT 2026-12-13 (read in full): ledger with an explicit daily limit (tests). Quota policy removed by operator order.
 - `ledger_gate_refuses_over_limit` — removed by 3e41e96 2026-11-12 CC: dry_run_first wired (history restore dry_run), quota gating removed (usage ledger = metering), link-pass decisions record; pars
+  - VERDICT 2026-12-13 (read in full): test of that limit. Same.
 
 ## src/network/mod.rs (9)
 - `created_tools_tx` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): broadcast channel of created-tool findings. TODAY: CURRENT in network (same batch).
 - `on_methodology_created` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): announce a methodology. REPLACED BY `on_item_announced` / marketplace publish.
 - `on_blueprint_created` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): blueprints are private: never announced. Rule to keep.
 - `on_item_announced` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): publish one item. CURRENT.
 - `publish_to_marketplace` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): list one manifest. CURRENT.
 - `on_container_created` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): send any container to peers. REMOVED BY OPERATOR DOCTRINE (notify and gate).
 - `process_batch_sync` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): send queued items to paired peers periodically. TODAY: paired-device sync; batch sending NOT CHECKED.
 - `generate_peer_id` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): random bytes presented as a peer id. Fake; correctly removed.
 - `connect_to_peer` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): recorded a peer as connected without connecting. Fake; correctly removed.
 
 ## src/orchestrator/amt.rs (2)
 - `load_methodology_rules_text` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): a methodology's real rules as IF / WHEN lines for prompts, None when it has no body. REPLACED BY the `_limited` / `_full` loaders in amt and stages.
 - `load_methodology_rules_applicable` — removed by d40ea18 2026-11-10 CC: finalization review fixes — lib.rs compile errors (await in closure, moved value), methodology_create Update data-loss fix (rea
+  - VERDICT 2026-12-13 (read in full): same, leaving out rules the gate judged not applicable. REPLACED BY the limited loader with its skip set.
 
 ## src/orchestrator/amt_candidates.rs (1)
 - `full_log_evicts_handled_history_before_unhandled` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+  - VERDICT 2026-12-13 (read in full): test: a full candidate log drops handled entries first. CHECK: whether the current log still has a size cap and this order (capability: unhandled findings are never lost).
 
 ## src/orchestrator/amt_loop.rs (1)
 - `find_unverified_content` — removed by a42641c 2026-09-16 living-graph
+  - VERDICT 2026-12-13 (read in full): first unverified branch of an AMT tree. Trivial walk; verification now per yes/no vote.
 
 ## src/orchestrator/chat_store.rs (1)
 - `chat_session_for` — removed by 278b928 2026-11-11 CC: no-skip D6 — shared durable_write helper (sync-first, ordered retry-until-success) and ~45 best-effort write/store sites conver
+  - VERDICT 2026-12-13 (read in full): one ChatSession container per scope (project, workspace, global), findable by keyword. INTENT kept: chat is a scoped graph entity. TODAY: `chat_store.rs`.
 
 ## src/orchestrator/decision_review.rs (3)
 - `set_review_model` — removed by f9a7472 2026-11-15 CC: #565 per-call-site model routing ([models.call_sites]); remove the mock-driven GL-P1 test (no mocks — golden from a real walk)
+  - VERDICT 2026-12-13 (read in full): a settable review model. TODAY: `decision_review` / config.
 - `review_model` — removed by f9a7472 2026-11-15 CC: #565 per-call-site model routing ([models.call_sites]); remove the mock-driven GL-P1 test (no mocks — golden from a real walk)
+  - VERDICT 2026-12-13 (read in full): same.
 - `merge_requires_every_chunk_judged_and_carries_real_confidences` — removed by 7fe1fb4 2026-11-11 CC: D6 follow-up — file_beacon cap removed, zsei local-write memory backpressure, decision_review confidence removed, actors writes
+  - VERDICT 2026-12-13 (read in full): test: an unjudged chunk is pending, any decline wins. The confidence part is retired by doctrine; CAPTURE the first two rules as tests of `merge_judg*` (not checked).
 
 ## src/orchestrator/file_reader.rs (2)
 - `malformed_files_are_rejected_at_link_time_with_the_reason` — removed by 5c29eb9 2026-11-26 CC: linking != extraction (operator) — acceptance==readability reverted (not the operator's rule): linkable() + one route() table (
+  - VERDICT 2026-12-13 (read in full): test: bad files refused at link with a reason. SUPERSEDED: any file now links; unreadable ones are a visible awaiting_extractor gap (file_reader tests).
 - `sensor_parameters` — removed by 5185941 2026-11-11 CC: decisions addendum (redundant meta-loop drafts delete only after canonical bodies live; step index; no-skip; no unreadable)
+  - VERDICT 2026-12-13 (read in full): a sensor file that does not state what a reader needs says which parameters are missing, per modality (imu, haptic, radar, sonar, em, hyperspectral, bci, biology). CAPTURE: that per-modality message is NOT FOUND now; keep absent-with-the-needed-parameters.
 
 ## src/orchestrator/graph_on_link.rs (1)
 - `analyze_input` — removed by 5aac39e 2026-11-11 CC: shared modality file readers (file_reader.rs) used by the walk and graph_on_link — typed by-path inputs per modality, unreadabl
+  - VERDICT 2026-12-13 (read in full): build the Analyze action per modality for linked content. REPLACED BY the shared file readers (`file_reader.rs`).
 
 ## src/orchestrator/graphs.rs (1)
 - `record_graph_failure` — removed by 5185941 2026-11-11 CC: decisions addendum (redundant meta-loop drafts delete only after canonical bodies live; step index; no-skip; no unreadable)
+  - VERDICT 2026-12-13 (read in full): a failed graph becomes a retry item and holds completion. REPLACED BY failure pausing the walk (`graphs.rs`).
 
 ## src/orchestrator/jurisdiction.rs (9)
 - `resolve_confirmation_reviews_kind` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): confirmation reviews with their own ids per review kind. REPLACED BY the jurisdiction review redesign (action-based, full context).
 - `resolve_confirmation_reviews` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): model review per matched rule, never fail open. Same redesign; rule kept: a failed review holds.
 - `categorize_routes_each_action_correctly` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): test: Block / Warn / Confirm / Log each act. CHECK: the current categorize function still has this test (not found by name).
 - `identical_warnings_from_several_rule_sets_collapse_to_one` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): test: same term and source warn once. Behaviour present in jurisdiction (by grep); test not found by name.
 - `categorize_with_no_matches_is_a_real_no_op` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): test: nothing matches, nothing happens. Not found by name. RESTORE with the two above as tests.
 - `decline_review_sets_blocked` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): test: a Decline blocks. Old mechanism; CAPTURE as a test of the new review.
 - `proceed_review_does_not_block` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): test: Proceed does not block. Same.
 - `failed_review_is_held_and_recorded_honestly` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+  - VERDICT 2026-12-13 (read in full): test: a failed review holds and is recorded. Same; the rule is doctrine.
 - `failed_review_fails_open_but_is_recorded_honestly` — removed by 586e3b9 2026-11-02 Chat Store
+  - VERDICT 2026-12-13 (read in full): older test expecting fail-open. Superseded by the hold rule; must not return.
 
 ## src/orchestrator/keyword_settle.rs (3)
 - `rollup_terms_max` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): memory guard: at most 512 rolled-up terms per container (env override). TODAY: roll-up in `keyword_settle`; whether a cap remains NOT CHECKED (no-cap doctrine).
 - `graph_terms_max` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+  - VERDICT 2026-12-13 (read in full): memory guard on identifier terms per graph file (256). Cap on a graph fold: check it does not survive (no-cap doctrine).
 - `settled_means_every_meaning_keyword_has_provenance_and_markers_are_ignored` — removed by e7ed151 2026-11-09 CC: keyword VALIDATION GATE (Pass V): batched strength-N rounds validate every stored keyword and every expansion candidate BEFORE 
+  - VERDICT 2026-12-13 (read in full): test of keyword settlement: settled only when every meaning keyword has provenance. RESTORE as a test against today's settle code.
 
 ## src/orchestrator/mod.rs (21)
 - `gl_p1_golden_stage_sequence_of_todays_walk` — removed by f9a7472 2026-11-15 CC: #565 per-call-site model routing ([models.call_sites]); remove the mock-driven GL-P1 test (no mocks — golden from a real walk)
+  - VERDICT 2026-12-13 (read in full): test pinning the walk's stage order so a lost stage is caught (mock executor; the real sequence is in docs/evidence). CAPTURE: a loss-detection gate for the walk; NOT FOUND now. RESTORE against a recorded real walk when the host runs.
 - `parse_json_object` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+  - VERDICT 2026-12-13 (read in full): first { to last }, else empty object (silent). Today's candidates reader rejects instead; silent {} is against doctrine.
 - `test_parse_json_object` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+  - VERDICT 2026-12-13 (read in full): its test. Superseded with it.
 - `get_model_context_limit` — removed by 84f064e 2026-09-13 Graph and AMT persistence
+  - VERDICT 2026-12-13 (read in full): static window per model name, default 100000. REPLACED BY configured context_length per model.
 - `stage_2_text_normalization_and_amt` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13 (read in full): chunk, process each chunk with all modalities offered, reconstruct, search methodologies, CREATE CATEGORIES from topics, classify file graphs, build the AMT. TODAY: the walk; category creation: see next line. `categories_created` is now always 0.
 - `process_attached_files` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13 (read in full): analyze then graph each attached file, unknown treated as text, a made-up id on failure. REPLACED BY file readers and pause-on-failure.
 - `get_default_pipelines` — removed by 3a0edd3 2026-04-24 Add Text Modality Engine Draft Guide
+  - VERDICT 2026-12-13 (read in full): four built-in pipeline rows as fallback. Registry now.
 - `extract_coverage_aspects_from_methodologies` — removed by 82aa425 2026-03-25 Update and Clean Text Normalization and AMT process for propmt processing
+  - VERDICT 2026-12-13 (read in full): coverage aspects from methodology principles by word match, default error_handling. Superseded by rule-carry validation; CAPTURE: aspects a plan must cover come from the methodologies.
 - `validate_amt` — removed by 82aa425 2026-03-25 Update and Clean Text Normalization and AMT process for propmt processing
+  - VERDICT 2026-12-13 (read in full): model validates the tree: aspects represented, ambiguity, coherence; issues and missing aspects. REPLACED BY per-branch yes/no verification.
 - `refine_amt_from_issues` — removed by 82aa425 2026-03-25 Update and Clean Text Normalization and AMT process for propmt processing
+  - VERDICT 2026-12-13 (read in full): add branches, children and depends_on / requires relations from those issues. CAPTURE: relations between branches; NOT CHECKED in the current AMT. It stored an invented 0.8 confidence.
 - `stage_2_category_traversal` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): semantic traversal of categories by the prompt. TODAY: span-out / graph search (pipeline 17 not called by the walk).
 - `stage_3_methodology_loop` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): fetch, create for uncovered categories, refine the weak ones. REPLACED BY methodology gather, gap creation and refinement queue.
 - `stage_4_text_normalization` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): normalize, AMT, expansion until complete, coverage and clarification questions. REPLACED BY the current AMT build; CAPTURE: clarification questions back to the user (NOT CHECKED).
 - `stage_5_blueprint_search` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): reuse a blueprint over 0.7 match. Superseded by judged reuse.
 - `stage_6_blueprint_creation` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): create with input and output types when none found. TODAY: blueprint creation; input / output types: see search_by_signature.
 - `stage_7_zero_shot_simulation` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): simulate before running. TODAY: gates loop; defaulted confidence 0.5, gone.
 - `stage_8_consciousness_gate` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): decision gate, decline stops. CURRENT in the gates loop.
 - `stage_9_to_11_execute_steps` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): per step: context, task with progress, step pipeline, combined response. TODAY: steps in stages.rs; previous outputs are no longer cut at 200 characters.
 - `stage_12_result_collection` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): set task completed or failed. TODAY: completion gates.
 - `stage_13_post_execution` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): experience, relationship, emotion, self narrative after a task. TODAY: relationship recorded (stages.rs); see note on experience / narrative / emotion.
 - `stage_14_response_delivery` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): apply voice identity, update dashboard, suggest next tasks. TODAY: voice present; suggestions removed by operator (superseded by proposals).
 
 ## src/orchestrator/modality_detector.rs (15)
 - `detect_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): from attachments, text, explicit, project context, task type. TODAY: modality detector / call sites; detection from EXISTING PROJECT GRAPHS is worth keeping (NOT CHECKED).
 - `detect_from_file` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): by extension. REPLACED BY the route table.
 - `detect_from_text` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): regex nominators with fixed confidence. REPLACED BY call sites.
 - `detect_from_context` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): existing project modality graphs count as detected. Graph native: keep as a nominator.
 - `detect_from_task_type` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): task type implies modalities (regex). Superseded by judged detection.
 - `deduplicate_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): highest confidence per modality. Confidence retired.
 - `build_extension_map` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): extension to modality (go, java, kotlin, swift and others as code). REPLACED BY the route table; note many code extensions have no native parser (see §29).
 - `build_text_patterns` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): regex nominators per modality with fixed confidences. REPLACED BY call sites.
 - `build_task_patterns` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): task wording implies modalities. Superseded.
 - `all_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): list of nine. Registry now.
 - `test_file_extension_detection` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): test of extension routing. TODAY: route table tests in file_reader.
 - `test_text_pattern_detection` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): test that text detects code, math, chemistry, DNA. CAPTURE: a live test of the detection call site.
 - `test_full_request_detection` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): attachment plus text give one detection. Same.
 - `test_deduplication` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): one entry per modality. Same.
 - `test_disabled_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+  - VERDICT 2026-12-13 (read in full): a disabled modality is never detected. CAPTURE: is there an enabled-modalities setting honoured today: NOT CHECKED.
 
 ## src/orchestrator/request_terms.rs (2)
 - `is_stopword` — removed by d7127c1 2026-11-08 THE KEYWORD PROGRAM — CC's Nov 7–8 arc captured in full at takeover (ZCode, after CC's weekly limit hit 1:04 PM mid-verification)
+  - VERDICT 2026-12-13 (read in full): stop list check. Doctrine: no stoplist reliance.
 - `the_live_failure_is_repaired` — removed by d7127c1 2026-11-08 THE KEYWORD PROGRAM — CC's Nov 7–8 arc captured in full at takeover (ZCode, after CC's weekly limit hit 1:04 PM mid-verification)
+  - VERDICT 2026-12-13 (read in full): test: "you" and whole sentences never become keywords (a live failure). CAPTURE: keep as a test on today's keyword shape filter.
 
 ## src/orchestrator/stages.rs (3)
 - `duplicate_step_indices` — removed by 5185941 2026-11-11 CC: decisions addendum (redundant meta-loop drafts delete only after canonical bodies live; step index; no-skip; no unreadable)
+  - VERDICT 2026-12-13 (read in full): a plan with two steps of one index would silently skip one. REPLACED: steps are now addressed by position (`stages.rs`).
 - `gate_rule_applicability` — removed by 00b999a 2026-11-10 CC: rule applicability gate AFTER the AMT / before the blueprint (replaces per-rule E14), rules_text_for filters every post-AMT pro
+  - VERDICT 2026-12-13 (read in full): before attaching a provider step, judge whether the rule clearly does not apply. REPLACED BY `judge_rule_applicability` (`stages.rs`), which reports not-applicable rules to refinement.
 - `capability_summary_text` — removed by 943597a 2026-10-07 Universal context handling, freeze fixes, free-model policy, ordered admission — full day's work (Ozone-Studio + Claude Code, 2026-
+  - VERDICT 2026-12-13 (read in full): registered tools summary for prompts. CHECK: today's prompts carry capability text (not confirmed).
 
 ## src/orchestrator/tool_binding.rs (1)
 - `provider_name_without_the_mcp_suffix_resolves_exact_only` — removed by ca74e47 2026-11-16 CC: provider identity — McpProvider containers, one resolver (id / tool / recorded resolution), call site #22 capability_provider_m
+  - VERDICT 2026-12-13 (read in full): test: "threed" resolves to "threed-mcp", a prefix does not. RESTORE as a test on tool routing.
 
 ## src/orchestrator/tool_routing.rs (1)
 - `cut_chars` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+  - VERDICT 2026-12-13 (read in full): cut a string. Cuts are against doctrine.
 
 ## src/orchestrator/work_order.rs (1)
 - `offers_for_gap` — removed by e7bbdc5 2026-11-10 CC: tool creation on identified need + published finding (E30 capability_tool_draft, tool_creation.rs, gap provenance, work-order e
+  - VERDICT 2026-12-13 (read in full): marketplace offers that match a missing capability, listed for the operator. TODAY: peer import; offers no longer fill gaps (doctrine), but showing them for a gap is NOT CHECKED.
 
 ## src/pipeline/executor.rs (1)
 - `child_timeout_secs` — removed by 3a14db3 2026-10-08 Watchdog review arc: E8 cross-model adjudication, the system_context key fix (19 sites), ledger-data fixes, UI capture wave
+  - VERDICT 2026-12-13 (read in full): every pipeline child is killed after the watchdog plus a margin. REMOVED BY OPERATOR ORDER (never kill for time).
 
 ## src/pipeline/mod.rs (3)
 - `register_builtin_into` — removed by c2f88cb 2026-11-26 CC: superseded code cleanly removed + register — voice: align_phones/dtw_align/fit_phone_tables removed (native graph aligner + fit
+  - VERDICT 2026-12-13 (read in full): built-in blueprint row; zero hash, verified 0. Registry file now.
 - `load_builtin_pipelines` — removed by 7b5159e 2026-02-03 UI/Backend Connections
+  - VERDICT 2026-12-13 (read in full): list of built-ins including consciousness ones. Registry now; CAPTURE: the registry must still list every consciousness pipeline (not compared).
 - `register_builtin` — removed by 7b5159e 2026-02-03 UI/Backend Connections
+  - VERDICT 2026-12-13 (read in full): same.
 
 ## src/task/mod.rs (6)
 - `update_step_full` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13 (read in full): step update with tokens, output preview, stage, graph ids, methodologies applied (the last two were ignored). CAPTURE: per step record which graphs changed and which methodologies applied: graph edges step -> graph, step -> methodology.
 - `start_task` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): queued to running. TODAY: task lifecycle in the manager (method name changed; not compared).
 - `get_execution_state` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): live state of a task. Activity / run status now.
 - `list_active` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): active tasks. Task list.
 - `list_queued` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): queue. CAPTURE: order per task and lanes (done in lanes work).
 - `list_history` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+  - VERDICT 2026-12-13 (read in full): latest N completed. Task list / history.
 
 ## src/zsei/bootstrap.rs (30)
 - `bootstrap` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): phased start (storage, network, runtime, ZSEI, pipelines, blueprints, methodologies, modalities, orchestrator, consciousness, self-improvement) with a progress figure. The module was a scaffold with `todo!()`; TODAY: `lib.rs` starts the system. CAPTURE: report start progress and each component's state to the UI.
 - `init_storage` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): part of that start. TODAY: host start.
 - `init_network` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same.
 - `init_runtime` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same.
 - `init_zsei` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): semantic index, cache, hook processor, load indices with a warning on failure. TODAY: host start.
 - `init_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): register general, consciousness and modality pipelines, optionally validate them. TODAY: registry file.
 - `register_general_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): fixed id/name table (ids differ from today's). Registry now.
 - `register_consciousness_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same.
 - `register_modality_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same, skipping disabled modalities and `skip_pipelines`. CAPTURE: a setting to disable a modality or pipeline.
 - `validate_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): check every registered pipeline at start and record errors. CAPTURE: startup validation that each registry entry has a runnable binary (not confirmed today).
 - `load_blueprints` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): load blueprint files, warn on unreadable ones. TODAY: blueprint store.
 - `load_blueprint` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same, one file.
 - `load_methodologies` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same for methodologies. TODAY: methodology store registers bundled files.
 - `load_methodology` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): same, one file.
 - `init_modalities` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): a processor per enabled modality and a detector. Superseded by pipelines.
 - `create_modality_processor` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): `todo!()` stub for a per-modality processor trait. INTENT: in-process modality processors; today each modality is its own pipeline.
 - `create_orchestrator` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): stub.
 - `init_consciousness` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): decision gate and module when enabled. TODAY: host.
 - `start_self_improvement_loop` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): queue of RefineMethodology, OptimizeBlueprint, IndexNewContent, AnalyzePatterns, UpdateSemanticLinks; arms only logged. INTENT: these five background jobs. TODAY: methodology refinement, indexing and meta loops exist; OptimizeBlueprint and AnalyzePatterns NOT FOUND by name.
 - `update_phase` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): progress record.
 - `set_component_status` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): per-component state. CAPTURE as above.
 - `add_error` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): startup errors with a recoverable flag. CAPTURE as above.
 - `add_warning` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): startup warnings.
 - `get_state` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): read the boot state.
 - `bootstrap_default` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): start with defaults.
 - `bootstrap_with_config` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): start with a config.
 - `bootstrap_minimal` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): minimal mode (text and code only, no consciousness) for testing. CAPTURE: run modes (minimal / headless).
 - `test_default_config` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): test of those defaults.
 - `test_minimal_config` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): test of minimal mode.
 - `test_bootstrap_state_tracking` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+  - VERDICT 2026-12-13 (read in full): test of the boot state.
 
 ## tools/agent-mcp/server.mjs (2)
 - `refused` — removed by 6583576 2026-10-30 SEAM CORRECTED (library receives data, no LLM provider) + agent-mcp renamed tools/domorpher-agent (16 domorpher_* verbs, re-registe
+  - VERDICT 2026-12-13 (read in full): refusal reply helper; the navigation host allow-list beside it is the rule to keep.
 - `navAllowed` — removed by 6583576 2026-10-30 SEAM CORRECTED (library receives data, no LLM provider) + agent-mcp renamed tools/domorpher-agent (16 domorpher_* verbs, re-registe
+  - VERDICT 2026-12-13 (read in full): only listed hosts may be navigated to. CAPTURE: allow-list must hold in whatever replaced it (not checked).
 
 ## tools/agent-responder/responder.mjs (2)
 - `zcodeBin` — removed by c535793 2026-12-12 CC 2026-12-12 — agent-responder: the ZCode engine now WORKS, production-portable, on the operator's order (not tied to this machine
+  - VERDICT 2026-12-13 (read in full): find the ZCode CLI. ZCode is out of both chains by operator order.
 - `zcodeEnv` — removed by c535793 2026-12-12 CC 2026-12-12 — agent-responder: the ZCode engine now WORKS, production-portable, on the operator's order (not tied to this machine
+  - VERDICT 2026-12-13 (read in full): its provider config files. Same.
 
 ## tools/chemistry-mcp/server.mjs (1)
 - `runRdkitAnalyze` — removed by c3a4f3d 2026-11-25 CC: remove RDKit — chem_analyze + autotool_chem on the native chemistry pipeline (hybridization + SSSR ported, no 200-molecule cap,
+  - VERDICT 2026-12-13 (read in full): RDKit molecule analysis in the modality's shape. CAPTURE: RDKit is the independent reference for chemistry and a possible provider; hybridisation and descriptors to compare against the native ones.
 
 ## tools/dna-mcp/dna_worker.py (1)
 - `load_record` — removed by df59218 2026-11-25 CC: proteomics native sequence properties (stand-in replaced) + DNA native GenBank/translation; Biopython removed from autotool_pro
+  - VERDICT 2026-12-13 (read in full): one fixed genome: sequence info, find a gene, translate. INTENT: find a named gene with coordinates and strand; translate. Check against the dna modality (not compared).
 
 ## tools/domorpher-agent/server.mjs (2)
 - `refused` — removed by 8d6f0b5 2026-10-30 FRESH START: archive+remove domorpher and domorpher-agent; UiDocument modality README-first (pipeline 127) + rules guide (one modal
+  - VERDICT 2026-12-13 (read in full): same helper.
 - `navAllowed` — removed by 8d6f0b5 2026-10-30 FRESH START: archive+remove domorpher and domorpher-agent; UiDocument modality README-first (pipeline 127) + rules guide (one modal
+  - VERDICT 2026-12-13 (read in full): same allow-list.
 
 ## tools/git-mcp/server.mjs (3)
 - `readHistory` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+  - VERDICT 2026-12-13 (read in full): per-container history lines. REPLACED BY native history.
 - `latestSnapshot` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+  - VERDICT 2026-12-13 (read in full): snapshot at or before a time. Native history.
 - `diffText` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+  - VERDICT 2026-12-13 (read in full): line diff with every line. Native history diff.
 
 ## tools/graph-mcp/autotool.py (1)
 - `_noise` — removed by 405d8d5 2026-11-25 CC: image native vision (Canny, deterministic Hough, HSV tiles, grain, matte, CIELAB) + VisionStudy; hue/lines/vfx off OpenCV; caps
+  - VERDICT 2026-12-13 (read in full): noise measure in flat areas for compositing checks, plus `vfx` (matte, grain, colour match) and `cinema` (pacing, shot keyframes, grade, audio-cut sync with a chance baseline). REPLACED BY image `VisionStudy` vfx and video `Cinema`; parity of every number NOT CHECKED.
 
 ## tools/state_capture/gen_handoff.py (1)
 - `named_in` — removed by 7682cd1 2026-12-03 CC: nominators for the judged relation types that had none; accurate writer routes in the handoff; clearer no-reader reasons. EDITE
+  - VERDICT 2026-12-13 (read in full): handoff generator: whether a reserved edge type is named by a writer. Tooling.
 
 ## tools/voicebox-presentation/build_eeg_features.py (1)
 - `eeg_measure` — removed by f6a729e 2026-11-25 CC: Python EEG/hyperspectral .mat reads switched to the native reader (native_mat.py via ReadMat); build_eeg_features measures the 
+  - VERDICT 2026-12-13 (read in full): EEG band features per window for the speech-link study, refusing a wrong file size. INTENT: EEG linked to words from recorded data (operator); features via the native EEG Measure.
 
 ## ui/src/components/ConnectionBar.tsx (2)
 - `ConnectionBar` — removed by fb4166b 2026-02-07 UI/Backend Connections
+  - VERDICT 2026-12-13 (read in full): peers, contributions, depth, sync status. It showed an invented depth 3 and "synced" from mere connection. Status strip now; CAPTURE: real contribution and sync numbers.
 - `fetchStats` — removed by fb4166b 2026-02-07 UI/Backend Connections
+  - VERDICT 2026-12-13 (read in full): same component.
 
 ## ui/src/components/ThemeArea.tsx (1)
 - `loadTheme` — removed by fb4166b 2026-02-07 UI/Backend Connections
+  - VERDICT 2026-12-13 (read in full): theme through a pipeline with built-in fallback. See theme loader.
 
 ## ui/src/graphkit/GraphNativeSection.tsx (1)
 - `lensFilter` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+  - VERDICT 2026-12-13 (read in full): highlight by lens (files, fabric, hierarchy, graph, engines). CAPTURE: lenses over the graph view (not confirmed today).
 
 ## ui/src/graphkit/GraphWorld3D.tsx (3)
 - `computeLayout` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+  - VERDICT 2026-12-13 (read in full): modality shells with deterministic placement. View layout.
 - `cx` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+  - VERDICT 2026-12-13 (read in full): layout centre.
 - `cy` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+  - VERDICT 2026-12-13 (read in full): layout centre.
 
 ## ui/src/pipeline-ui/DynamicPipelineUI.tsx (1)
 - `loadAndRender` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+  - VERDICT 2026-12-13 (read in full): load a pipeline's own UI module and give it execute / shared state / close. INTENT: every pipeline ships its own UI.
 
 ## ui/src/pipeline-ui/LibraryTab.tsx (1)
 - `LibraryTab` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): browse pipelines, methodologies with use counts, blueprints with input → output types, categories with child counts, with search. INTENT for the library view; verify against today's panels (not compared screen by screen).
 
 ## ui/src/pipeline-ui/PipelineUILoader.ts (4)
 - `getPipelineName` — removed by 5dc88b2 2026-02-07 UI Fix
+  - VERDICT 2026-12-13 (read in full): name from the registry.
 - `getTabPipelineIds` — removed by 5dc88b2 2026-02-07 UI Fix
+  - VERDICT 2026-12-13 (read in full): pipelines that are main tabs (registry flag).
 - `getPipelinesWithUI` — removed by 5dc88b2 2026-02-07 UI Fix
+  - VERDICT 2026-12-13 (read in full): registry flag has_ui.
 - `listPipelineUIs` — removed by 5dc88b2 2026-02-07 UI Fix
+  - VERDICT 2026-12-13 (read in full): same.
 
 ## ui/src/pipeline-ui/PipelineUILoader.tsx (4)
 - `getPipelineName` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+  - VERDICT 2026-12-13 (read in full): name from the registry.
 - `getTabPipelineIds` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+  - VERDICT 2026-12-13 (read in full): pipelines that are main tabs (registry flag).
 - `getPipelinesWithUI` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+  - VERDICT 2026-12-13 (read in full): registry flag has_ui.
 - `listPipelineUIs` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+  - VERDICT 2026-12-13 (read in full): same.
 
 ## ui/src/pipeline-ui/SettingsTab.tsx (1)
 - `SettingsTab` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): models, UI, network, consciousness, voice settings; export / import settings; clear data. CAPTURE: settings export / import and clear-data (presence today not confirmed).
 
 ## ui/src/pipeline-ui/TasksTab.tsx (1)
 - `TasksTab` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): task list with filter, detail, timeline, cancel, retry, times, workspace and project, input, output, error. TODAY: task panel; timeline and retry presence NOT CONFIRMED by name.
 
 ## ui/src/pipeline-ui/WorkspaceTab.tsx (2)
 - `ProjectChat` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): project-scoped chat. TODAY: `ProjectChatPanel.tsx`.
 - `WorkspaceTab` — removed by 1978d4f 2026-02-07 Implement P2P
+  - VERDICT 2026-12-13 (read in full): list and create workspaces and projects, project files and linked content, link a URL. TODAY: project workspace viewer; URL linking from the UI NOT CONFIRMED.
 
 ## ui/src/pipeline-ui/index.ts (1)
 - `createTabDefinition` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+  - VERDICT 2026-12-13 (read in full): a tab definition from a pipeline's UI. Registry flags today.
 
 ## ui/src/themes/home_dashboard/HomeDashboard.tsx (1)
 - `loadDashboard` — removed by 7b5159e 2026-02-03 UI/Backend Connections
+  - VERDICT 2026-12-13 (read in full): recent workspaces and task recommendations. Recommendations superseded by proposals; recent workspaces on home NOT CHECKED.
 
 ## ui/src/views/files/VersionHistory.tsx (1)
 - `useBeaconHistory` — removed by f7cd424 2026-11-12 CC: credentials pass (strict-session list, /orchestrate requires credential, callers fixed, token helpers), history integration (re
+  - VERDICT 2026-12-13 (read in full): file version history in the UI. REPLACED BY native history views.
