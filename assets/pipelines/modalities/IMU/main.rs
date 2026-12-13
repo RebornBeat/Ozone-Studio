@@ -383,13 +383,13 @@ impl Quaternion {
 pub struct IMUCalibration {
     pub accel_bias: [f32; 3],           // m/s²
     pub gyro_bias: [f32; 3],            // rad/s
-    pub accel_scale: [f32; 3],          // scale factors (ideally 1.0)
-    pub gyro_scale: [f32; 3],
+    pub accel_scale: Option<[f32; 3]>,  // needs several poses; absent otherwise
+    pub gyro_scale: Option<[f32; 3]>,
     pub accel_misalignment: [[f32; 3]; 3],   // 3×3 misalignment matrix
     pub gyro_misalignment: [[f32; 3]; 3],
     pub mag_hard_iron: Option<[f32; 3]>,
     pub mag_soft_iron: Option<[[f32; 3]; 3]>,
-    pub calibration_temperature_c: f32,
+    pub calibration_temperature_c: Option<f32>,
     pub calibration_timestamp: String,
 }
 
@@ -397,11 +397,11 @@ impl Default for IMUCalibration {
     fn default() -> Self {
         Self {
             accel_bias: [0.0; 3], gyro_bias: [0.0; 3],
-            accel_scale: [1.0, 1.0, 1.0], gyro_scale: [1.0, 1.0, 1.0],
+            accel_scale: None, gyro_scale: None,
             accel_misalignment: [[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],
             gyro_misalignment: [[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],
             mag_hard_iron: None, mag_soft_iron: None,
-            calibration_temperature_c: 25.0, calibration_timestamp: String::new(),
+            calibration_temperature_c: None, calibration_timestamp: String::new(),
         }
     }
 }
@@ -445,8 +445,8 @@ pub struct AHRSOutput {
     pub sample_count: u32,
     pub attitudes: Vec<AttitudeEstimate>,
     pub final_attitude: Quaternion,
-    pub rms_gyro_bias: [f32; 3],
-    pub converged: bool,
+    pub rms_gyro_bias: Option<[f32; 3]>,
+    pub converged: Option<bool>,
     pub convergence_time_sec: Option<f32>,
 }
 
@@ -1085,8 +1085,8 @@ impl PipelineExecutor {
             sample_count: samples.len() as u32,
             attitudes,
             final_attitude,
-            rms_gyro_bias: rms_bias,
-            converged,
+            rms_gyro_bias: Some(rms_bias),
+            converged: Some(converged),
             convergence_time_sec: convergence_time,
         }
     }
@@ -1201,13 +1201,7 @@ impl PipelineExecutor {
             }
         }
 
-        let stride_length = if steps > 0 {
-            // Rough estimate: step_freq × stride_length = walking_speed (unknown)
-            // Use empirical relationship: stride_length ≈ 0.42 + 0.28 × step_freq
-            let step_freq = steps as f32 / (samples.len() as f32 / sample_rate_hz);
-            Some(0.42 + 0.28 * step_freq)
-        } else { None };
-
+        let stride_length: Option<f32> = None; // not measurable from one IMU without a stated calibration
         (steps, stride_length)
     }
 
@@ -1611,7 +1605,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
             content: format!("Calibration: accel_bias=[{:.4},{:.4},{:.4}] gyro_bias=[{:.4},{:.4},{:.4}] T={:.1}°C",
                 cal.accel_bias[0], cal.accel_bias[1], cal.accel_bias[2],
                 cal.gyro_bias[0], cal.gyro_bias[1], cal.gyro_bias[2],
-                cal.calibration_temperature_c),
+                cal.calibration_temperature_c.map_or("not stated".to_string(), |t| t.to_string())),
             materialized_path: Some(format!("/Modalities/IMU/Project_{}/Graph_{}/Calibration", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["calibration".into()], hotness_score: 0.0, ..Default::default()
@@ -1627,7 +1621,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
         let final_euler = ahrs.final_attitude.to_euler_deg();
         nodes.push(IMUGraphNode {
             node_id: anid, node_type: IMUNodeType::AttitudeEstimateNode,
-            content: format!("AHRS [{:?}]: {} attitudes roll={:.1}° pitch={:.1}° yaw={:.1}° converged={}",
+            content: format!("AHRS [{:?}]: {} attitudes roll={:.1}° pitch={:.1}° yaw={:.1}° converged={:?}",
                 ahrs.algorithm, ahrs.attitudes.len(), final_euler[0], final_euler[1], final_euler[2], ahrs.converged),
             quaternion: Some(ahrs.final_attitude), euler_deg: Some(final_euler),
             materialized_path: Some(format!("/Modalities/IMU/Project_{}/Graph_{}/AHRS", project_id, graph_id)),
@@ -2410,13 +2404,12 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
         IMUModalityAction::RunAHRS { samples, sample_rate_hz, algorithm, initial_orientation, magnetic_declination_deg } => {
             let initial_q = initial_orientation.unwrap_or_else(Quaternion::identity);
             let beta = 0.1f32;  // Madgwick gain — tunable
+            if matches!(algorithm, AHRSAlgorithm::EKF | AHRSAlgorithm::UKF) {
+                return Ok(IMUModalityOutput { success: false, error: Some(format!("{algorithm:?} is not implemented yet: Madgwick, Mahony and the complementary filter are")), ..Default::default() });
+            }
             let ahrs = match algorithm {
                 AHRSAlgorithm::Madgwick => executor.madgwick_ahrs(&samples, sample_rate_hz, beta, initial_q),
-                AHRSAlgorithm::Mahony => {
-                    // Mahony: PI controller variant of Madgwick
-                    // Use Madgwick as approximation; production would use separate Mahony path
-                    executor.madgwick_ahrs(&samples, sample_rate_hz, beta * 0.5, initial_q)
-                }
+                AHRSAlgorithm::Mahony => mahony(&samples, sample_rate_hz, 1.0, 0.0, initial_q, executor.generate_id()),
                 AHRSAlgorithm::ComplementaryFilter => {
                     // Alpha blend gyro integration (high-pass) with accel tilt (low-pass)
                     let alpha = 0.98f32;
@@ -2460,7 +2453,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                     AHRSOutput {
                         output_id: executor.generate_id(), algorithm: AHRSAlgorithm::ComplementaryFilter,
                         sample_count: samples.len() as u32, attitudes, final_attitude,
-                        rms_gyro_bias: [0.0; 3], converged: true, convergence_time_sec: Some(0.5),
+                        rms_gyro_bias: None, converged: None, convergence_time_sec: None,
                     }
                 }
                 AHRSAlgorithm::EKF | AHRSAlgorithm::UKF => {
@@ -2624,7 +2617,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                                     event_id: executor.generate_id(),
                                     event_type: EventType::Step,
                                     timestamp_sec: samples[i].timestamp_sec,
-                                    duration_sec: Some(0.25),
+                                    duration_sec: None,
                                     magnitude: mags[i] / gravity,
                                     axis: None, impact_force_estimate_n: None, height_estimate_m: None,
                                 });
@@ -2823,7 +2816,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 [s[0]/n, s[1]/n, s[2]/n]
             };
             // Gravity should be on the Z axis (if sensor aligned upright); bias is deviation
-            let accel_bias = [accel_mean[0], accel_mean[1], accel_mean[2] - gravity_magnitude];
+            let accel_bias = static_accel_bias(accel_mean, gravity_magnitude);
 
             // Gyro bias: mean of static gyro output
             let gyro_mean: [f32; 3] = {
@@ -2832,15 +2825,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 [s[0]/n, s[1]/n, s[2]/n]
             };
 
-            // Scale factor from rotation sequences (simplified: expect known angle → measure integrated angle)
-            let mut gyro_scale = [1.0f32; 3];
-            for rot in &rotation_sequences {
-                // Gyro scale is NOT calibrated here: it needs the integrated rotation series, which this action does not receive;
-                // the factor stays 1.0 = 'no correction applied' (uncalibrated), not a measured value.
-                let _axis = rot.axis; // 'x', 'y', or 'z'
-                let _expected = rot.expected_angle_deg;
-                // (uncalibrated: identity scale)
-            }
+            let _ = &rotation_sequences; // gyro scale needs the recorded rotation series, which this action does not receive
 
             // Magnetometer calibration: hard-iron = mean of mag samples
             let mag_hard_iron = if static_samples.iter().any(|s| s.mag.is_some()) {
@@ -2854,13 +2839,13 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 Some([ms[0]/mag_count, ms[1]/mag_count, ms[2]/mag_count])
             } else { None };
 
-            let temp = static_samples.iter().filter_map(|s| s.temperature_c).next().unwrap_or(25.0);
+            let temp = static_samples.iter().filter_map(|s| s.temperature_c).next();
 
             Ok(IMUModalityOutput {
                 success: true,
                 calibration: Some(IMUCalibration {
-                    accel_bias, gyro_bias: gyro_mean, accel_scale: [1.0; 3],
-                    gyro_scale, mag_hard_iron, mag_soft_iron: None,
+                    accel_bias, gyro_bias: gyro_mean, accel_scale: None,
+                    gyro_scale: None, mag_hard_iron, mag_soft_iron: None,
                     calibration_temperature_c: temp,
                     calibration_timestamp: format!("{}", executor.generate_id()),
                     ..Default::default()
@@ -3412,6 +3397,35 @@ impl From<IMUBinaryFormat> for IMUSensorModel {
 // MAIN
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// One static pose shows only the error along gravity: the measured vector minus a vector of length g in the same direction.
+fn static_accel_bias(mean: [f32; 3], g: f32) -> [f32; 3] {
+    let n = (mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]).sqrt();
+    if n <= 0.0 { return [0.0; 3]; }
+    mean.map(|v| v - v / n * g)
+}
+
+/// Mahony complementary filter on SO(3): the accelerometer's direction corrects the gyroscope through a PI term. Gains are the caller's.
+fn mahony(samples: &[IMUSample], sample_rate_hz: f32, kp: f32, ki: f32, initial: Quaternion, output_id: u64) -> AHRSOutput {
+    let dt = 1.0 / sample_rate_hz;
+    let mut q = initial.normalize();
+    let mut integral = [0.0f32; 3];
+    let mut attitudes = Vec::with_capacity(samples.len());
+    for s in samples {
+        let mut w = s.gyro;
+        let n = s.accel.iter().map(|a| a * a).sum::<f32>().sqrt();
+        if n > 0.0 {
+            let a = s.accel.map(|v| v / n);
+            let v = [2.0 * (q.x * q.z - q.w * q.y), 2.0 * (q.w * q.x + q.y * q.z), q.w * q.w - q.x * q.x - q.y * q.y + q.z * q.z];
+            let e = [a[1] * v[2] - a[2] * v[1], a[2] * v[0] - a[0] * v[2], a[0] * v[1] - a[1] * v[0]];
+            for k in 0..3 { integral[k] += ki * e[k] * dt; w[k] += kp * e[k] + integral[k]; }
+        }
+        let dq = q.multiply(&Quaternion { w: 0.0, x: w[0], y: w[1], z: w[2] });
+        q = Quaternion { w: q.w + 0.5 * dq.w * dt, x: q.x + 0.5 * dq.x * dt, y: q.y + 0.5 * dq.y * dt, z: q.z + 0.5 * dq.z * dt }.normalize();
+        attitudes.push(AttitudeEstimate { timestamp_sec: s.timestamp_sec, quaternion: q, euler_deg: q.to_euler_deg(), uncertainty_deg: None });
+    }
+    AHRSOutput { output_id, algorithm: AHRSAlgorithm::Mahony, sample_count: samples.len() as u32, attitudes, final_attitude: q, rms_gyro_bias: None, converged: None, convergence_time_sec: None }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
@@ -3804,5 +3818,21 @@ mod carried_result_tests {
         let absent = qr["absent"].as_array().expect("absent values are stated");
         assert!(absent.iter().any(|a| a["value"].as_str() == Some("the joint angle series")));
         assert!(qr["complementary_filter"]["parameter_source"].as_str().expect("the parameter's source is named").contains("chosen"));
+    }
+}
+
+#[cfg(test)]
+mod mahony_and_bias_tests {
+    use super::*;
+    #[test]
+    fn a_still_tilted_sensor_is_found_and_gravity_alone_gives_no_bias() {
+        // rolled 30 degrees: gravity reads (0, g sin30, g cos30)
+        let g = 9.81f32;
+        let s = IMUSample { accel: [0.0, g * 0.5, g * 0.866_025_4], ..Default::default() };
+        let out = mahony(&vec![s; 2000], 100.0, 1.0, 0.0, Quaternion::identity(), 1);
+        let euler = out.final_attitude.to_euler_deg();
+        assert!(euler.iter().any(|a| (a.abs() - 30.0).abs() < 0.5), "{euler:?}");
+        assert!(static_accel_bias([0.0, 0.0, 9.81], 9.81).iter().all(|b| b.abs() < 1e-6));
+        assert!((static_accel_bias([0.0, 0.0, 10.0], 9.81)[2] - 0.19).abs() < 1e-5);
     }
 }

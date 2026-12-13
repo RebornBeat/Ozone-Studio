@@ -41,10 +41,10 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] thermal — `ComputeEmissivity` (INVENTED): ε = 0.95 assumed; an invented formula; `bb_power` unused — EDITED 2026-12-13, not compiled, not verified on data
 - [x] thermal — `DetectAnomalies` (INVENTED): background 293.15 K assumed; `detect_anomalies_adaptive` (`:1176`) exists and is not called — EDITED 2026-12-13, not compiled, not verified on data
 - [x] thermal — `ComputeHeatFlux` (INVENTED): 300 K and 0.9 assumed — EDITED 2026-12-13, not compiled, not verified on data
-- [ ] IMU — `RunAHRS` (INVENTED): EKF and UKF are the Madgwick filter relabelled; constants
-- [ ] IMU — `ClassifyMotion` (INVENTED): a stride-length formula presented as a measurement
-- [ ] IMU — `DetectEvents` (INVENTED): a fixed 0.25 s duration; a simplified strong-motion scale
-- [ ] IMU — `Calibrate` (INVENTED): scale factors 1.0 presented as a calibration; 25 °C
+- [ ] IMU — `RunAHRS` (INVENTED): EKF and UKF are the Madgwick filter relabelled; constants — 2026-12-13: Mahony is a real filter (unit-tested); EKF and UKF now refused, still to build; not run on real data
+- [x] IMU — `ClassifyMotion` (INVENTED): a stride-length formula presented as a measurement — 2026-12-13: invented stride length absent; not run on real data
+- [x] IMU — `DetectEvents` (INVENTED): a fixed 0.25 s duration; a simplified strong-motion scale — 2026-12-13: invented 0.25 s duration absent; thresholds stated as rules; not run on real data
+- [x] IMU — `Calibrate` (INVENTED): scale factors 1.0 presented as a calibration; 25 °C — 2026-12-13: bias along gravity only; scale and temperature absent unless stated; not run on real data
 - [x] network — `SegmentNetwork` (INVENTED): counts 0, type `Unknown`; a default segment for anything unmatched — 2026-12-13: members from graph edges; unit-tested; not run on real data
 - [x] hyperspectral — `MapChemistry` (INVENTED): all-zero 1×1 maps; the graph is unused — 2026-12-13: spectral angle from a given cube and reference; unit-tested; not run on real data
 - [ ] BCI — `DecodeMotorImagery` (INVENTED): proxy formulas; `decoder_type` echoed
