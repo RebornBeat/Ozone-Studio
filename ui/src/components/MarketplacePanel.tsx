@@ -117,6 +117,13 @@ const OfferRow: React.FC<{ o: MarketplacePeerOffer; onDecide: (key: string, d: "
   );
 };
 
+/** A refused request (no session yet) comes back as an error object: show its reason, never render it as data. */
+async function overview() {
+  const o = await fetchMarketplaceOverview();
+  if (!o?.tools?.providers) throw new Error((o as any)?.error ?? "the host returned no marketplace data");
+  return o;
+}
+
 export const MarketplacePanel: React.FC<{ pollMs?: number }> = ({ pollMs = 15000 }) => {
   const [data, setData] = useState<MarketplaceOverview | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -131,7 +138,7 @@ export const MarketplacePanel: React.FC<{ pollMs?: number }> = ({ pollMs = 15000
   const decide = async (offerKey: string, decision: "download" | "ignore") => {
     try {
       await decidePeerOffer(offerKey, decision);
-      const o = await fetchMarketplaceOverview();
+      const o = await overview();
       setData(o);
       setErr(null);
     } catch (e) {
@@ -142,7 +149,7 @@ export const MarketplacePanel: React.FC<{ pollMs?: number }> = ({ pollMs = 15000
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      try { const o = await fetchMarketplaceOverview(); if (!cancelled) { setData(o); setErr(null); } }
+      try { const o = await overview(); if (!cancelled) { setData(o); setErr(null); } }
       catch (e: any) { if (!cancelled) setErr(String(e?.message ?? e)); }
       try { const g = await fetchCapabilityGaps(); if (!cancelled && Array.isArray(g.gaps)) setGaps(g.gaps); }
       catch { /* an older host without /capability/gaps: the overview's wanted list is shown instead */ }

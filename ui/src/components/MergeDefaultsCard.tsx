@@ -19,7 +19,7 @@ export const MergeDefaultsCard: React.FC<{ onDone?: () => void }> = ({ onDone })
     setBusy(true);
     try {
       const r = await mergeJurisdictionDefaults(true);
-      if (r.success && r.merge) { setDiff(r.merge); setMsg(r.merge.changed ? null : "Nothing to merge: this policy already has every shipped row."); }
+      if (r.success && r.merge?.added) { setDiff(r.merge); setMsg(r.merge.changed ? null : "Nothing to merge: this policy already has every shipped row."); }
       else setMsg(`Preview failed: ${r.error ?? "unknown error"}`);
     } catch (e: any) { setMsg(`Preview failed: ${String(e?.message ?? e)}`); }
     setBusy(false);

@@ -51,6 +51,7 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
   const load = useCallback(async () => {
     try {
       const r = await fetchJurisdictionPolicy();
+      if (!r?.policy?.providers) throw new Error((r as any)?.error ?? "the host returned no policy");
       setData(r);
       setDraft((d) => d ?? r.policy);
       setErr(null);
