@@ -271,8 +271,15 @@ function App() {
         });
       }
 
+      // The bridge sends "connection-change" only when the state CHANGES: a host already up at launch, or a sign-in that
+      // fails once (device key awaiting approval), would leave this screen waiting for ever. Retry, as web mode does.
       const connected = await tryConnect();
       setLoading(false);
+      if (!connected) {
+        const retry = setInterval(async () => {
+          if (await tryConnect()) clearInterval(retry);
+        }, 3000);
+      }
     }
 
     init();
