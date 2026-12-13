@@ -3743,7 +3743,10 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let faces: Vec<FaceInfo> = r.faces.iter().map(|f| FaceInfo { face_id: f.de, body_id: f.shell.unwrap_or(0), surface_type: st(&f.surface), area_mm2: f64::NAN, center_mm: [f64::NAN; 3], adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.iter().map(|(e, i)| e * 10_000 + *i as u64).collect(), ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = r.vertices.iter().enumerate().map(|(i, p)| VertexInfo { vertex_id: i as u64 + 1, position_mm: *p, adjacent_edge_ids: vec![] }).collect();
     let mut notes = r.notes.clone(); notes.push(format!("engine: native IGES reader; entity types {:?}; {} solids; {} faces; unit ×{} → mm; edge ids = edge-list DE × 10000 + index", r.type_counts, r.solids, r.faces.len(), r.unit_to_mm));
-    notes.push("Tier 1: face areas / volumes / centroids absent (Tier 2 tessellation)".into());
+    for (de, v) in iges::solid_volumes(&text) {
+        match v { Ok(v) => notes.push(format!("solid {de}: volume {v:.3} mm³ (integrated over its faces)")), Err(why) => notes.push(format!("solid {de}: no volume — {why}")) }
+    }
+    notes.push("face areas and centroids are not computed".into());
     let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "IGES".into(), source_path: Some(file_path.to_string()), faces, vertices, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }

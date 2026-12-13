@@ -333,3 +333,7 @@ AFTER THE BUILD, together and monitored:
 - [ ] Live calibration on real data; judge the 314 removed functions; check §16 / §17; create methodologies through Ozone.
 - [ ] Convert flat files and fixed tables to graph (§15), including fetched tables.
 - [ ] Exercise graph editing on real projects per modality; monitor through call graphs and the activity feed.
+
+- [x] STEP and IGES solid volume, native (CAD/solid.rs): planes, cylinders, cones, spheres, tori; line and circle edges. NOT compiled.
+      To check after the build against real exported files (IGES orientation convention especially). B-spline, revolution and extrusion
+      surfaces and spline edges are still named as not built.
