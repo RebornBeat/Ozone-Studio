@@ -428,3 +428,9 @@ Review every one in full; capture each thing it asked for; tests that should hav
 - [ ] Gaps it shows: transcription / speakers / events chain; video objects; native reaction balancing; camera and material values;
       ExtractComponent; a rigged, animated, lit 3D file; text ProcessChunk with a real model.
 - [ ] Code: Go, Java and Kotlin structure (functions, imports, calls) is missing or partial natively; the graph editing cuts them into one segment.
+
+## 29. Captured from the old code analysis read in full (2026-12-13)
+- [ ] Find earlier code by concept and return its code (graph search; no action does it).  - [ ] Concept topics as nominators for a judged call.
+- [ ] Extra similarity nominators: shared imports, shared lines.  - [ ] Per-file measures: comment lines and ratio, totals, dependency count.
+- [ ] Class members and inheritance on the graph.  - [ ] A fallback nominator for calls in unparsed languages.
+- [ ] Verdicts given before this from partial reads (text, 3D, CAD, hyperspectral, sound) to be reread in full.

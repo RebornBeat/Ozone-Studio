@@ -29,40 +29,58 @@ Removed RULES inside functions that still exist are not detected by this list; t
 ## assets/pipelines/general/code_analysis/main.rs (18)
 - `call_zsei_query` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the host graph store (it wrote and searched a private JSON index)
+  - IN FULL: GetContainer, keyword Search, GetProjectFiles, SearchWithCode (matching containers WITH their code, for reuse comparison). Store: REPLACED BY the host graph store. CAPTURE: "find earlier code about X and show it" has no action in the code pipeline; it must be graph search from the host (not verified live).
 - `call_zsei_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the host graph store
+  - IN FULL: REPLACED BY the host graph store.
 - `update_code_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the host graph store and keyword index
+  - IN FULL: a private keyword index per file (keywords, path, language). REPLACED BY host keyword index (not verified live for code).
 - `collect_calls_recursive` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: walks a syntax tree for call nodes (Rust calls and macros, Python, JS/TS `new`, Go, any "call" node), unique names. TODAY: native for Rust/Python/JS. CAPTURE: macro and constructor calls count as calls: not verified in the native parsers.
 - `extract_call_name` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: last segment of a method or path call. TODAY: same rule in `pysyn` ("last segment of dotted chains").
 - `fallback_extract_calls` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: regex calls for languages with no parser, with a keyword skip list. CAPTURE: the fallback for unparsed languages (nominator); today unparsed languages get no calls.
 - `extract_function_body` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`)
+  - IN FULL: the lines of one function. TODAY: parsers carry start and end lines; graph editing cuts by start line only.
 - `compute_similarity` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY `SimilarityNeighbours` (nominates) and the judged code edges
+  - IN FULL: four signals weighted: identifier overlap, function/class counts, shared lines, shared imports. TODAY: token 3-shingles nominate and a judge decides. CAPTURE: shared imports and shared lines are not nominators any more; register as extra nominators (no weights).
 - `count_structures` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`)
+  - IN FULL: counts of functions and of struct/class/impl/interface/trait. TODAY: parsed lists per file for Rust/Python/JS. GAP: interface/trait counts for Go/Java/Kotlin.
 - `compute_reverse_dependencies` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY `ComputeReverseDependencies` and the cross-file call layer
+  - IN FULL: who depends on this file, by import strings. REPLACED BY `ComputeReverseDependencies`.
 - `check_file_references` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY module-path resolution in the cross-file layer
+  - IN FULL: does this file mention that module (use/from/import/require). REPLACED BY module-path resolution. CAPTURE: resolution covers parsed imports only; a file in an unparsed language is not reached.
 - `parse_structure` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: functions with params, return type, lines, async, public, calls; classes with parent, lines (methods/properties/implements left empty even then). TODAY: native for Rust/Python/JS. GAP: Go imports, Java, Kotlin (measured). CAPTURE: class members (methods, properties, implements) were always intended.
 - `extract_params` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: parameters of one signature line. TODAY: native, multi-line, for Rust/Python/JS.
 - `extract_return_type` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: Rust and TypeScript return types. TODAY: native for Rust/Python; TypeScript NOT CHECKED.
 - `extract_parent_class` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: `extends` or Python base class. TODAY: NOT CHECKED in the native parsers; keep on the capture list (inheritance edges on the graph).
 - `calculate_complexity` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`) (complexity per function). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
+  - IN FULL: cyclomatic, cognitive, code lines, comment lines, comment ratio, nesting depth, function count, class count, dependency count. TODAY: cyclomatic per function and a simplified cognitive measure. GAP: comment lines, comment ratio, per-file totals (functions, classes, dependencies).
 - `extract_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: NOT CHECKED: it tagged concepts (async, …) by word lists; confirm what names concepts now
+  - IN FULL: 13 concept topics (async, testing, networking, database, cryptography, serialization, error handling, logging, ui, api, auth, file io, concurrency) by substring, plus capitalised identifiers. TODAY: not confirmed to exist. CAPTURE: as NOMINATORS for a judged topic call, the topic list as graph data.
 - `parse_build_output` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
   - VERDICT 2026-12-13: CHECK: `build_log.rs` exists in the code crate; behaviour not compared
+  - IN FULL: errors with code, file, line, column and suggestion; warnings; Rust, TypeScript and generic. TODAY: `ParseBuildLog` run on this host build log: warnings with file/line/column read correctly; see the next line for errors. GAP to confirm: the `suggestion` field.
 
 ## assets/pipelines/general/consensus/main.rs (3)
 - `gen_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
