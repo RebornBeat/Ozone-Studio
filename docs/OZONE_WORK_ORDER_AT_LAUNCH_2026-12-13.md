@@ -20,27 +20,27 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [ ] kinematics — `PlanTrajectory` (INVENTED): `p / 100.0 // simplified` (millimetres used as radians); velocity and effort zero; the graph it loads is unused
 - [ ] kinematics — `CheckSingularities` (INVENTED): a = 100, α = π/2; graph unused
 - [ ] kinematics — `ComputeWorkspace` (INVENTED): a = 150; `reachable_fraction: 0.8`; `dexterous_volume_mm3: vol * 0.3`; `min_reach_mm: max_reach * 0.1`; sweeps joint 0 only
-- [ ] kinematics — hook `OnGraphCreated` (CANNED): state set, no enrichment
+- [x] kinematics — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
 - [ ] CAD — `ComputeMassProps` (INVENTED): density `.unwrap_or(1000.0)`; `surface_area_mm2: 0.0`, centre of gravity at the origin; volume = the bounding box
 - [ ] CAD — `GenerateBOM` (INVENTED): `PART-{n}`, revision "A", `quantity: 1`, `is_make: true`, `level: 0`
-- [ ] CAD — hook `OnGraphCreated` (CANNED): state set, no enrichment
-- [ ] 3D — hook `OnGraphCreated` (CANNED): state set, no enrichment
-- [ ] control — hook `OnGraphCreated` (CANNED): state set, no enrichment
-- [ ] control — hook `OnInferRelationships` (DROPPED): the legacy `infer_semantic_relationships`: no validator, no kept rejections
-- [ ] sonar — `ProcessPing` (INVENTED): `bearing: 0.0`, `timestamp: 0.0`
-- [ ] sonar — `ClassifySignature` (CANNED): a fixed class; `bandwidth_hz: freq_hz * 0.1`
-- [ ] sonar — `ModelPropagation` (INVENTED): 1500 m/s assumed; absorption `0.003·f/1000`; the inputs are not used
+- [x] CAD — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
+- [x] 3D — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
+- [x] control — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
+- [x] control — hook `OnInferRelationships` (DROPPED): the legacy `infer_semantic_relationships`: no validator, no kept rejections — EDITED 2026-12-13, not compiled, not verified on data
+- [x] sonar — `ProcessPing` (INVENTED): `bearing: 0.0`, `timestamp: 0.0` — EDITED 2026-12-13, not compiled, not verified on data
+- [x] sonar — `ClassifySignature` (CANNED): a fixed class; `bandwidth_hz: freq_hz * 0.1` — EDITED 2026-12-13, not compiled, not verified on data
+- [x] sonar — `ModelPropagation` (INVENTED): 1500 m/s assumed; absorption `0.003·f/1000`; the inputs are not used — EDITED 2026-12-13, not compiled, not verified on data
 - [ ] radar — `ProcessWeather` (INVENTED): width 2.0, ZDR 0.5, ρhv 0.95
 - [ ] electromagnetic — `EstimateDoA` (INVENTED): "MUSIC (simplified)" is a phase ratio; element spacing 0.5 λ assumed; uncertainty 5.0
 - [ ] electromagnetic — `ModelPropagation` (INVENTED): `hr = 1.5` assumed; P.528 replaced by a line; COST231 applied outside its range
 - [ ] electromagnetic — `DetectInterference` (INVENTED): an arbitrary target node; −100 dBm
 - [ ] electromagnetic — `ComputeCoverage` (INVENTED): every named model silently reduces to free space
-- [ ] haptic — `ClassifyTexture` (INVENTED): scan velocity 10 mm/s assumed
-- [ ] haptic — `AnalyzeForceTorque` (INVENTED): `duration: 0.0`, sample rate 1000 Hz
-- [ ] haptic — `DetectSlip` (INVENTED): μ = 0.5 assumed; velocity × 50; a fixed slip type
-- [ ] thermal — `ComputeEmissivity` (INVENTED): ε = 0.95 assumed; an invented formula; `bb_power` unused
-- [ ] thermal — `DetectAnomalies` (INVENTED): background 293.15 K assumed; `detect_anomalies_adaptive` (`:1176`) exists and is not called
-- [ ] thermal — `ComputeHeatFlux` (INVENTED): 300 K and 0.9 assumed
+- [x] haptic — `ClassifyTexture` (INVENTED): scan velocity 10 mm/s assumed — EDITED 2026-12-13, not compiled, not verified on data
+- [x] haptic — `AnalyzeForceTorque` (INVENTED): `duration: 0.0`, sample rate 1000 Hz — EDITED 2026-12-13, not compiled, not verified on data
+- [x] haptic — `DetectSlip` (INVENTED): μ = 0.5 assumed; velocity × 50; a fixed slip type — EDITED 2026-12-13, not compiled, not verified on data
+- [x] thermal — `ComputeEmissivity` (INVENTED): ε = 0.95 assumed; an invented formula; `bb_power` unused — EDITED 2026-12-13, not compiled, not verified on data
+- [x] thermal — `DetectAnomalies` (INVENTED): background 293.15 K assumed; `detect_anomalies_adaptive` (`:1176`) exists and is not called — EDITED 2026-12-13, not compiled, not verified on data
+- [x] thermal — `ComputeHeatFlux` (INVENTED): 300 K and 0.9 assumed — EDITED 2026-12-13, not compiled, not verified on data
 - [ ] IMU — `RunAHRS` (INVENTED): EKF and UKF are the Madgwick filter relabelled; constants
 - [ ] IMU — `ClassifyMotion` (INVENTED): a stride-length formula presented as a measurement
 - [ ] IMU — `DetectEvents` (INVENTED): a fixed 0.25 s duration; a simplified strong-motion scale
@@ -50,10 +50,10 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [ ] BCI — `DecodeMotorImagery` (INVENTED): proxy formulas; `decoder_type` echoed
 - [ ] BCI — `ExtractSSVEP` (INVENTED): channel selection never runs; fixed weights
 - [ ] BCI — `GenerateCommand` (INVENTED): latency 20.0 ms, "typical"
-- [ ] text — `CreateChunkGraph` (CANNED): every sentence `SentenceType::Declarative`
-- [ ] code — `SuggestMethodologies` (INVENTED): relevance constants 0.95 / 0.9 / 0.8; pushes without a condition
-- [ ] math — `VerifyStep` (CANNED): `ValidationStatus::Valid` for every assumption
-- [ ] sound — `DetectSoundEvents` (CANNED): `biotic = false` for every event
+- [x] text — `CreateChunkGraph` (CANNED): every sentence `SentenceType::Declarative` — EDITED 2026-12-13, not compiled, not verified on data
+- [x] code — `SuggestMethodologies` (INVENTED): relevance constants 0.95 / 0.9 / 0.8; pushes without a condition — EDITED 2026-12-13, not compiled, not verified on data
+- [x] math — `VerifyStep` (CANNED): `ValidationStatus::Valid` for every assumption — EDITED 2026-12-13, not compiled, not verified on data
+- [x] sound — `DetectSoundEvents` (CANNED): `biotic = false` for every event — EDITED 2026-12-13, not compiled, not verified on data
 - [ ] sound — `ReconstructScene` (INVENTED): indices 0.73 / 0.61 / 0.45 hard-coded
 - [ ] sound — `ExtractSignatures` (INVENTED): 200 ms, 20 kHz and one unit assumed
 - [ ] sound — `ClassifyEcholocation` (INVENTED): harmonics invented; amplitude 0.0
