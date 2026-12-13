@@ -25,6 +25,13 @@ impl MethodologyStore {
         Self { zsei, index_path }
     }
 
+    /// Adopt every bundled methodology file the index does not list (2026-12-13: 15 of 59 shipped files were never registered, and an
+    /// install that had already completed bootstrap never received new ones). Missing files are copied beside the index and appended
+    /// with the next free id. Additive only: listed entries and existing files are never changed. Returns how many were added.
+    pub fn adopt_bundled(&self, bundled_dir: &std::path::Path) -> OzoneResult<usize> {
+        adopt_bundled_files(bundled_dir, std::path::Path::new(&self.index_path))
+    }
+
     /// Register all methodologies from index.json as ZSEI containers.
     /// Safe to call on every startup (checks existence before creating).
     pub async fn register_all(&self) -> OzoneResult<()> {
@@ -202,4 +209,87 @@ fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs()
+}
+
+fn adopt_bundled_files(bundled_dir: &std::path::Path, index_path: &std::path::Path) -> OzoneResult<usize> {
+    let err = |what: String| OzoneError::StorageError(what);
+    let text = std::fs::read_to_string(index_path).map_err(|e| err(format!("methodology index {}: {e}", index_path.display())))?;
+    let mut index: serde_json::Value = serde_json::from_str(&text).map_err(|e| err(format!("methodology index parse: {e}")))?;
+    let data_dir = index_path.parent().ok_or_else(|| err("methodology index has no folder".to_string()))?.to_path_buf();
+    let list = index["methodologies"].as_array().cloned().unwrap_or_default();
+    let listed: std::collections::HashSet<String> = list.iter().filter_map(|m| m["file"].as_str().map(str::to_string)).collect();
+    let mut next = list.iter().filter_map(|m| m["methodology_id"].as_u64()).max().unwrap_or(0) + 1;
+    let mut files: Vec<String> = match std::fs::read_dir(bundled_dir) {
+        Ok(rd) => rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".json") && n != "index.json").collect(),
+        Err(_) => return Ok(0),
+    };
+    files.sort();
+    let mut added = Vec::new();
+    for file in files.into_iter().filter(|f| !listed.contains(f)) {
+        let body = match std::fs::read_to_string(bundled_dir.join(&file)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            Some(v) => v,
+            None => {
+                tracing::warn!("bundled methodology {file} is not readable JSON; not registered");
+                continue;
+            }
+        };
+        let name = body["name"].as_str().map(str::to_string).unwrap_or_else(|| {
+            let stem = file.trim_end_matches(".json");
+            let stem = stem.strip_prefix("method_").map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit())).unwrap_or(stem);
+            stem.trim_matches('_').replace(['_', '-'], " ")
+        });
+        let mut categories: Vec<String> = body["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
+        if categories.is_empty() {
+            for p in body["principles"].as_array().into_iter().flatten() {
+                for a in p["applicability"].as_array().into_iter().flatten().filter_map(|a| a.as_str()) {
+                    if !categories.iter().any(|c| c == a) {
+                        categories.push(a.to_string());
+                    }
+                }
+            }
+        }
+        let target = data_dir.join(&file);
+        if !target.exists() {
+            std::fs::copy(bundled_dir.join(&file), &target).map_err(|e| err(format!("copy {file}: {e}")))?;
+        }
+        added.push(serde_json::json!({ "methodology_id": next, "name": name, "categories": categories, "file": file }));
+        next += 1;
+    }
+    let n = added.len();
+    if n > 0 {
+        let all = index["methodologies"].as_array_mut().ok_or_else(|| err("methodology index has no list".to_string()))?;
+        all.extend(added);
+        let count = all.len();
+        index["methodology_count"] = serde_json::json!(count);
+        if index.get("version").is_none() {
+            index["version"] = serde_json::json!(2);
+        }
+        let tmp = index_path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&index).map_err(|e| err(e.to_string()))?).map_err(|e| err(e.to_string()))?;
+        std::fs::rename(&tmp, index_path).map_err(|e| err(e.to_string()))?;
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    #[test]
+    fn unlisted_bundled_files_are_adopted_once() {
+        let root = std::env::temp_dir().join(format!("ozone-adopt-{}", std::process::id()));
+        let (bundled, data) = (root.join("assets"), root.join("data"));
+        std::fs::create_dir_all(&bundled).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(bundled.join("method_1_a.json"), r#"{"principles":[]}"#).unwrap();
+        std::fs::write(bundled.join("method_9_b_c.json"), r#"{"principles":[{"applicability":["x","x"]}]}"#).unwrap();
+        let index = data.join("index.json");
+        std::fs::write(&index, r#"{"version":2,"last_updated":1,"methodology_count":1,"methodologies":[{"methodology_id":7,"name":"A","categories":[],"file":"method_1_a.json"}]}"#).unwrap();
+        assert_eq!(super::adopt_bundled_files(&bundled, &index).unwrap(), 1);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+        let new = &v["methodologies"][1];
+        assert_eq!((new["methodology_id"].as_u64(), new["name"].as_str()), (Some(8), Some("b c")));
+        assert_eq!(new["categories"], serde_json::json!(["x"]));
+        assert!(data.join("method_9_b_c.json").is_file());
+        assert_eq!(super::adopt_bundled_files(&bundled, &index).unwrap(), 0, "second start adds nothing");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

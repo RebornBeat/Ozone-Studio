@@ -171,18 +171,36 @@ pub async fn request_and_await(
             rx
         }
     };
+    let waiting_since = now_secs();
+    let limit = absent_after_secs();
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         if let Some(v) = rx.borrow().clone() {
             return Ok(v);
         }
-        if rx.changed().await.is_err() {
-            return Err(format!("agent request {id} was dropped before an answer"));
+        tokio::select! {
+            changed = rx.changed() => {
+                if changed.is_err() {
+                    return Err(format!("agent request {id} was dropped before an answer"));
+                }
+            }
+            _ = tick.tick() => {
+                if target != "*" {
+                    if let Some(silent) = agent_absent(now_secs(), last_poll(&target), waiting_since, limit) {
+                        // The request stays open (a late answer is still recorded). The caller treats this as a failed model and takes
+                        // the next one of the user's chain.
+                        return Err(format!("agent '{target}' is not there: it has not asked for its requests for {silent} s (limit {limit} s, OZONE_AGENT_ABSENT_SECS); request {id} stays open"));
+                    }
+                }
+            }
         }
     }
 }
 
 /// Record an agent's report. Completed is final: a second report is refused.
 pub fn report(id: &str, by: &str, result: Value, device_id: Option<u64>) -> Result<Value, String> {
+    // reporting an answer is being there too
+    polls().lock().unwrap_or_else(|e| e.into_inner()).insert(by.to_string(), now_secs());
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     ensure_loaded(&mut s);
     let e = s
@@ -215,8 +233,36 @@ pub fn report(id: &str, by: &str, result: Value, device_id: Option<u64>) -> Resu
     Ok(json!({ "id": id, "status": "answered", "reported_by": by }))
 }
 
+/// When each agent last asked for its requests (this process only).
+fn polls() -> &'static Mutex<HashMap<String, u64>> {
+    static P: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn last_poll(agent: &str) -> Option<u64> {
+    polls().lock().unwrap_or_else(|e| e.into_inner()).get(agent).copied()
+}
+
+/// How long an agent may go without asking for its requests before it counts as not there. `OZONE_AGENT_ABSENT_SECS`, default 300;
+/// 0 = never (the request waits for ever, i.e. no fallback for agents).
+fn absent_after_secs() -> u64 {
+    std::env::var("OZONE_AGENT_ABSENT_SECS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300)
+}
+
+/// Some(seconds of silence) when the agent counts as not there. This measures PRESENCE, never work: an agent that keeps polling while it
+/// works on an answer is never cut off, however long it takes. Silence is counted from the later of its last poll and the moment the
+/// request started waiting.
+fn agent_absent(now: u64, last_poll: Option<u64>, waiting_since: u64, limit: u64) -> Option<u64> {
+    if limit == 0 {
+        return None;
+    }
+    let silent = now.saturating_sub(last_poll.map_or(waiting_since, |p| p.max(waiting_since)));
+    (silent > limit).then_some(silent)
+}
+
 /// Pending requests an agent may answer (addressed to it, or `*` for a walk it participates in).
 pub fn pending_for(agent: &str) -> Vec<Value> {
+    polls().lock().unwrap_or_else(|e| e.into_inner()).insert(agent.to_string(), now_secs());
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     ensure_loaded(&mut s);
     let mut out: Vec<Value> = s
@@ -284,6 +330,15 @@ pub fn get(id: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_is_absent_only_when_it_stops_asking() {
+        assert_eq!(super::agent_absent(1000, None, 990, 300), None);
+        assert_eq!(super::agent_absent(1301, None, 1000, 300), Some(301));
+        assert_eq!(super::agent_absent(9000, Some(8990), 1000, 300), None, "still polling after hours of work: never cut off");
+        assert_eq!(super::agent_absent(9000, Some(100), 8999, 300), None, "silence is counted from when the request started waiting");
+        assert_eq!(super::agent_absent(999_999, None, 0, 0), None, "0 = no fallback");
+    }
+
     use super::*;
 
     #[test]

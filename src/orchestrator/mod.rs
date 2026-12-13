@@ -2037,6 +2037,7 @@ impl PromptOrchestrator {
     /// (resume rebuilds the state, then overlays the saved checkpoint).
     pub(crate) async fn init_state(&self, request: OrchestrationRequest, trace_id: String) -> OrchestrationState {
         crate::trace::mark_walk(&trace_id); // M2: nested call sites of this walk use the walk's chain
+        crate::trace::set_trace_chain(&trace_id, request.fallback_order.clone(), request.fallback_free_only); // the workspace's own chain reaches nested calls too
         // PER-WALK MODEL (edit #561): make the walk's model override visible to every pipeline this walk spawns.
         if let Some(mc) = request.model_config.as_ref() {
             if mc.api_endpoint.is_some() || mc.model_type.is_some() {
@@ -4117,6 +4118,9 @@ impl PromptOrchestrator {
         available: &'a [crate::config::AvailableModel],
         meta_fallback: &crate::config::ModelFallbackConfig,
     ) -> Option<&'a crate::config::AvailableModel> {
+        if meta_fallback.order.is_empty() {
+            return None; // no chain: the configured base model, no substitute
+        }
         for ident in &meta_fallback.order {
             if let Some(m) = available.iter().find(|m| &m.identifier == ident) {
                 if !meta_fallback.free_only || m.is_free {
@@ -4837,7 +4841,8 @@ impl PromptOrchestrator {
             // OpenRouter pool: concrete catalog models appended after the
             // configured chain. The configured order is never changed.
             let (pool_mode, pool_size) = crate::context_budget::model_windows::pool_settings();
-            if pool_mode != "off" && pool_size > 0 {
+            // an empty chain means the user wants no fallback: the pool adds nothing to it
+            if pool_mode != "off" && pool_size > 0 && !order.is_empty() {
                 match available_models
                     .iter()
                     .find(|m| crate::context_budget::model_windows::is_openrouter(m))

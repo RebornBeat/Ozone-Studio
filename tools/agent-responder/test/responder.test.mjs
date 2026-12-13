@@ -216,3 +216,14 @@ test("a failure whose message is on stdout (a usage limit) keeps that message", 
   assert.equal(r.ok, false);
   assert.match(r.error, /exited 1: .*session limit/);
 });
+
+test("keeps asking for requests while an engine run is long, so the host does not count it absent", async () => {
+  let polls = 0;
+  const mcp = { tool: async (name) => {
+    if (name === "ozone_agent_requests") { polls++; return JSON.stringify({ requests: polls === 1 ? [{ id: "r1", status: "pending", tool: "model_call", input: { kind: "model_call", instruction: "hi" } }] : [] }); }
+    return "{}";
+  } };
+  const engine = { name: "slow", run: () => new Promise((r) => setTimeout(() => r({ ok: true, text: "ok" }), 250)) };
+  await processOnce({ mcp, agent: "a", engine, timeoutMs: 1000, seen: new Set(), keepAliveMs: 50 });
+  assert.ok(polls >= 3, `polled ${polls} times`);
+});

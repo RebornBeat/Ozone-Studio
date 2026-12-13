@@ -330,7 +330,7 @@ export class McpClient {
 
 const log = (event, o = {}) => console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...o }));
 
-export async function processOnce({ mcp, agent, engine, timeoutMs, dryRun, seen, concurrency = 1 }) {
+export async function processOnce({ mcp, agent, engine, timeoutMs, dryRun, seen, concurrency = 1, keepAliveMs = 30_000 }) {
   let rows;
   try { rows = JSON.parse(await mcp.tool("ozone_agent_requests", {})).requests ?? []; }
   catch (e) { log("poll_failed", { error: String(e.message).slice(0, 300) }); return { answered: 0, polled: false }; }
@@ -366,7 +366,14 @@ export async function processOnce({ mcp, agent, engine, timeoutMs, dryRun, seen,
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(work.length, concurrency)) }, worker));
+  // PRESENCE (2026-12-13): the host passes over an agent that stops asking for its requests, so keep asking while engines run. The rows
+  // are not taken here; the next pass picks them up.
+  const keepAlive = work.length ? setInterval(() => { mcp.tool("ozone_agent_requests", {}).catch((e) => log("keepalive_failed", { error: String(e.message).slice(0, 200) })); }, keepAliveMs) : null;
+  try {
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(work.length, concurrency)) }, worker));
+  } finally {
+    if (keepAlive) clearInterval(keepAlive);
+  }
   return { answered, polled: true };
 }
 

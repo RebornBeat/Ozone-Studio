@@ -701,6 +701,13 @@ impl PipelineExecutor {
         if let Ok(exe_dir) = std::env::current_exe() {
             if let Some(dir) = exe_dir.parent() {
                 candidates.push(dir.join(name));
+                // INSTALLED LAYOUT WINS (2026-12-13): <binary dir>/pipelines/<name>. Without this an installed host (e.g. /opt/ozone-studio)
+                // still spawned the binaries of the build tree compiled into it (CARGO_MANIFEST_DIR, the first candidate above). A development
+                // build has no `pipelines` folder beside the host binary, so nothing changes there.
+                let installed = dir.join("pipelines").join(name);
+                if installed.is_file() {
+                    candidates.insert(0, installed);
+                }
             }
         }
 

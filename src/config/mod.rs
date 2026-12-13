@@ -844,6 +844,11 @@ pub struct ModelConfig {
     #[serde(default = "default_meta_fallback")]
     pub meta_fallback: ModelFallbackConfig,
 
+    /// The operator's per-workspace chains for walks, keyed by workspace id (2026-12-13). No entry = the workspace follows `fallback`.
+    /// An entry with an empty `order` = no fallback in that workspace.
+    #[serde(default)]
+    pub workspace_fallbacks: std::collections::HashMap<String, ModelFallbackConfig>,
+
     /// OpenRouter pool: "off" | "free" | "paid". When not "off", the fallback
     /// walk appends up to `openrouter_pool_size` concrete models from the
     /// live OpenRouter catalog (free-priced or paid-priced), each sized from
@@ -905,6 +910,11 @@ pub struct ModelFallbackConfig {
 }
 
 impl ModelConfig {
+    /// The chain a walk in this workspace follows: its own entry if it has one, else the global `fallback`.
+    pub fn walk_chain_for(&self, workspace_id: Option<u64>) -> &ModelFallbackConfig {
+        workspace_id.and_then(|w| self.workspace_fallbacks.get(&w.to_string())).unwrap_or(&self.fallback)
+    }
+
     /// Export the model settings as the OZONE_MODEL_* / OZONE_WIRE_PROTOCOL
     /// environment variables the prompt pipeline (#9) reads. If `api_key` is
     /// set, its raw value is exported here under the env var name
@@ -1054,6 +1064,7 @@ impl Default for ModelConfig {
             bitnet_cli_path: None,
             fallback: ModelFallbackConfig::default(),
             meta_fallback: default_meta_fallback(),
+            workspace_fallbacks: Default::default(),
             openrouter_pool: default_openrouter_pool(),
             openrouter_pool_size: default_openrouter_pool_size(),
             allow_paid_models: false,

@@ -393,7 +393,37 @@ async fn route_via_host_chain(input: &PromptInput) -> Result<PromptOutput, Strin
     serde_json::from_value::<PromptOutput>(out).map_err(|e| format!("nested model call: output is not a pipeline-9 PromptOutput ({e})"))
 }
 
+/// The input to send down the user's chain after the model a call was PINNED to failed: no override, and the failed model excluded so the chain
+/// does not hand the call straight back to it.
+fn input_for_chain_after(mut input: PromptInput, failed: &str) -> PromptInput {
+    input.model_override_config = None;
+    let mut ex = input.exclude_models.take().unwrap_or_default();
+    if !failed.is_empty() && !ex.iter().any(|e| e == failed) { ex.push(failed.to_string()); }
+    input.exclude_models = (!ex.is_empty()).then_some(ex);
+    input
+}
+
+/// One rule for every call (2026-12-13, operator: "it should fall back"; ZCode spec mxlb8136jflq). A nested call PINNED to a model (a per-walk
+/// or per-call choice) asks that model first; when it fails, the call goes down the user's chain like any other, without that model. An empty
+/// chain therefore still means "no fallback". A jurisdiction hold is not a failure: it is returned as it is and waits for the operator.
 pub async fn execute(input: PromptInput, config: &ModelConfig) -> Result<PromptOutput, String> {
+    let direct = std::env::var("OZONE_PROMPT_DIRECT").map(|v| v.trim() == "1").unwrap_or(false);
+    let walk_pin: Option<ModelOverrideConfig> = std::env::var("OZONE_MODEL_OVERRIDE_JSON").ok().filter(|v| !v.trim().is_empty()).and_then(|v| serde_json::from_str(&v).ok());
+    let pinned = input.model_override_config.as_ref().or(walk_pin.as_ref())
+        .and_then(|o| o.model_identifier.clone().or_else(|| o.api_endpoint.clone()));
+    // the host's own pipeline-9 process runs the model it was told to (the HOST walks the chain for it): never recurse
+    let retry = (!direct && pinned.is_some()).then(|| input.clone());
+    match execute_one(input, config).await {
+        Err(why) if retry.is_some() && !why.starts_with("AWAITING_OPERATOR") => {
+            let failed = pinned.unwrap_or_default();
+            eprintln!("[prompt pipeline] nested call: the pinned model '{failed}' failed ({why}) — going down the user's chain without it");
+            route_via_host_chain(&input_for_chain_after(retry.unwrap(), &failed)).await.map_err(|e| format!("pinned model '{failed}' failed: {why}; then the chain: {e}"))
+        }
+        other => other,
+    }
+}
+
+async fn execute_one(input: PromptInput, config: &ModelConfig) -> Result<PromptOutput, String> {
     // 2026-11-30 (M2; §A row 69-D): a NESTED call (a modality pipeline's call site → this binary) with no per-call and no per-walk model goes
     // through the host's user-defined chain (`/model/call`) instead of the bare base config. Pipeline 9 spawned by the host itself carries
     // OZONE_PROMPT_DIRECT=1 and runs directly (no recursion). A failure is returned as a failure (the caller pauses and retries).
@@ -2368,6 +2398,18 @@ fn main() {
 #[cfg(test)]
 mod tests_2026_12_01 {
     use super::*;
+
+    #[test]
+    fn a_failed_pinned_model_is_left_out_when_the_call_goes_down_the_chain() {
+        let pinned: PromptInput = serde_json::from_value(serde_json::json!({
+            "prompt": "x", "exclude_models": ["bitnet-i2_s"], "model_override_config": {"model_identifier": "claude-code"}
+        })).unwrap();
+        let out = input_for_chain_after(pinned, "claude-code");
+        assert!(out.model_override_config.is_none(), "the pin is lifted, so the chain decides");
+        assert_eq!(out.exclude_models, Some(vec!["bitnet-i2_s".to_string(), "claude-code".to_string()]));
+        let plain: PromptInput = serde_json::from_value(serde_json::json!({"prompt": "x"})).unwrap();
+        assert!(input_for_chain_after(plain, "").exclude_models.is_none());
+    }
 
     #[test]
     fn exclude_models_survives_the_trip_to_the_host() {

@@ -462,6 +462,11 @@ impl OzoneRuntime {
                 zsei_arc.clone(),
                 methodology_index_path,
             );
+            match methodology_store.adopt_bundled(&crate::bootstrap::BootstrapManager::resolve_assets_dir().join("methodologies")) {
+                Ok(n) if n > 0 => tracing::info!("Adopted {n} bundled methodologies the index did not list"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("Bundled methodology adoption: {}", e),
+            }
             if let Err(e) = methodology_store.register_all().await {
                 tracing::warn!("Methodology ZSEI registration: {}", e);
             }
@@ -1905,6 +1910,7 @@ impl OzoneRuntime {
             .and_then(|v| serde_json::to_value(v).ok())
             .and_then(|v| serde_json::from_value(v).ok());
 
+        let walk_chain = self.config.models.walk_chain_for(workspace_id).clone();
         let request = crate::orchestrator::OrchestrationRequest {
             prompt: prompt.clone(),
             project_id,
@@ -1919,8 +1925,8 @@ impl OzoneRuntime {
             executor_model: Default::default(),
             voice_input: None,
             available_models: self.config.models.available_models.clone(),
-            fallback_order: self.config.models.fallback.order.clone(),
-            fallback_free_only: self.config.models.fallback.free_only,
+            fallback_order: walk_chain.order,
+            fallback_free_only: walk_chain.free_only,
             // system-created tasks stamp `source` (amt-loop, sensor-tick …); a user/UI request never does
             internal_source: input.data.get("source").and_then(|v| if let crate::types::Value::String(s) = v { Some(s.trim().to_string()) } else { None }).filter(|s| !s.is_empty()),
             meta_fallback_order: self.config.models.meta_fallback.order.clone(),

@@ -14,6 +14,7 @@
  */
 import React, { useEffect, useState } from "react";
 import UsageLimitsPanel from "./UsageLimitsPanel";
+import ModelChainEditor from "./ModelChainEditor";
 
 type Section = "model" | "voice" | "consciousness" | "network" | "algorithms" | "advanced";
 
@@ -60,6 +61,10 @@ interface ModelsCfg {
   local_model_type?: string;
   available_models?: AvailableModelEntry[];
   fallback?: { order?: string[]; free_only?: boolean };
+  meta_fallback?: { order?: string[]; free_only?: boolean };
+  openrouter_pool?: string;
+  openrouter_pool_size?: number;
+  workspace_fallbacks?: Record<string, { order?: string[]; free_only?: boolean } | null>;
 }
 
 interface VoiceCfg {
@@ -291,6 +296,10 @@ export const SettingsPanel: React.FC = () => {
         fallback: models.fallback
           ? { order: models.fallback.order ?? [], free_only: models.fallback.free_only ?? false }
           : undefined,
+        meta_fallback: models.meta_fallback,
+        openrouter_pool: models.openrouter_pool,
+        openrouter_pool_size: models.openrouter_pool_size,
+        workspace_fallbacks: models.workspace_fallbacks,
       },
       voice: {
         enabled: voice.enabled ?? false,
@@ -845,6 +854,40 @@ export const SettingsPanel: React.FC = () => {
                 <span>Free models only</span>
               </label>
             </div>
+
+            <div className="ocard">
+              <h4>🧺 OpenRouter pool</h4>
+              <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: "0 0 8px" }}>
+                Adds catalog models after your chain, best recorded ones first. Nothing is added when a chain is empty.
+              </p>
+              <div className="ofield">
+                <label>Pool</label>
+                <select className="oinput" value={models.openrouter_pool ?? "off"} onChange={(e) => setModels({ ...models, openrouter_pool: e.target.value })}>
+                  <option value="off">Off</option>
+                  <option value="free">Free models</option>
+                  <option value="paid">Paid models</option>
+                </select>
+              </div>
+              <div className="ofield">
+                <label>Models added per call</label>
+                <input
+                  className="oinput"
+                  type="number"
+                  min={0}
+                  value={models.openrouter_pool_size ?? 3}
+                  onChange={(e) => setModels({ ...models, openrouter_pool_size: Math.max(0, Number(e.target.value) || 0) })}
+                />
+              </div>
+            </div>
+
+            <ModelChainEditor
+              models={models.available_models ?? []}
+              meta={models.meta_fallback ?? {}}
+              onMeta={(c) => setModels({ ...models, meta_fallback: c })}
+              globalChain={models.fallback ?? {}}
+              workspaces={models.workspace_fallbacks ?? {}}
+              onWorkspaces={(w) => setModels({ ...models, workspace_fallbacks: w })}
+            />
           </div>
         )}
 

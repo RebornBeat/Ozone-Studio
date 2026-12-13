@@ -191,6 +191,17 @@ mod tests {
 /// calls (which spawn the prompt binary themselves) follow the walk's model instead of the instance default chain.
 static TRACE_MODEL_OVERRIDES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static TRACE_CHAINS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (Vec<String>, bool)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+/// The chain this walk follows (its workspace's, or the global one), so nested calls routed through the host follow the same one.
+pub fn set_trace_chain(trace_id: &str, order: Vec<String>, free_only: bool) {
+    if let Ok(mut m) = TRACE_CHAINS.lock() {
+        m.insert(trace_id.to_string(), (order, free_only));
+    }
+}
+pub fn trace_chain(trace_id: &str) -> Option<(Vec<String>, bool)> {
+    TRACE_CHAINS.lock().ok().and_then(|m| m.get(trace_id).cloned())
+}
 pub fn set_trace_model_override(trace_id: &str, override_json: String) {
     if let Ok(mut m) = TRACE_MODEL_OVERRIDES.lock() {
         m.insert(trace_id.to_string(), override_json);

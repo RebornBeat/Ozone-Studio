@@ -4880,6 +4880,35 @@ async fn set_config(
                     model_config.fallback.free_only = v;
                 }
             }
+            // The OpenRouter pool: "off" | "free" | "paid", and how many catalog models a walk may add.
+            if let Some(v) = models.get("openrouter_pool").and_then(|v| v.as_str()).filter(|v| matches!(*v, "off" | "free" | "paid")) {
+                model_config.openrouter_pool = v.to_string();
+            }
+            if let Some(v) = models.get("openrouter_pool_size").and_then(|v| v.as_u64()) {
+                model_config.openrouter_pool_size = v as usize;
+            }
+            crate::context_budget::model_windows::set_pool(&model_config.openrouter_pool, model_config.openrouter_pool_size);
+
+            // The meta chain and the per-workspace chains (2026-12-13). An empty order = no fallback; null removes a workspace's own entry.
+            if let Some(meta) = models.get("meta_fallback") {
+                if let Some(order) = meta.get("order").and_then(|v| v.as_array()) {
+                    model_config.meta_fallback.order = order.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+                }
+                if let Some(v) = meta.get("free_only").and_then(|v| v.as_bool()) {
+                    model_config.meta_fallback.free_only = v;
+                }
+            }
+            if let Some(per_ws) = models.get("workspace_fallbacks").and_then(|v| v.as_object()) {
+                for (id, entry) in per_ws {
+                    if entry.is_null() {
+                        model_config.workspace_fallbacks.remove(id);
+                    } else if let Some(order) = entry.get("order").and_then(|v| v.as_array()) {
+                        let order = order.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+                        let free_only = entry.get("free_only").and_then(|v| v.as_bool()).unwrap_or(false);
+                        model_config.workspace_fallbacks.insert(id.clone(), crate::config::ModelFallbackConfig { order, free_only });
+                    }
+                }
+            }
 
             // Re-export env BEFORE moving into runtime config, so spawned or
             // connected pipeline-9 instances pick up new settings immediately.
@@ -7588,23 +7617,24 @@ async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::Hea
     // M4: models this call must NOT use (a validation vote excludes the model that made the proposal it validates)
     let exclude: Vec<String> = input.get("exclude_models").and_then(|v| v.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    let (executor, available, order, free_only, walk, api_model) = {
+    let (executor, available, order, free_only, walk, api_model, chain_is_empty) = {
         let guard = state.runtime.read().await;
         let rt = &*guard;
         let base: Arc<dyn crate::orchestrator::PipelineExecutor> = Arc::new(crate::orchestrator::RegistryExecutorAdapter { registry: rt.pipeline_registry.clone() });
         let executor: Arc<dyn crate::orchestrator::PipelineExecutor> = Arc::new(crate::orchestrator::instrumented::InstrumentedExecutor::new(base));
         let m = &rt.config.models;
         let walk = !trace.is_empty() && crate::trace::is_walk(&trace);
-        let (order, free_only) = if walk { (m.fallback.order.clone(), m.fallback.free_only) } else { (m.meta_fallback.order.clone(), m.meta_fallback.free_only) };
+        let (order, free_only) = if walk { crate::trace::trace_chain(&trace).unwrap_or_else(|| (m.fallback.order.clone(), m.fallback.free_only)) } else { (m.meta_fallback.order.clone(), m.meta_fallback.free_only) };
+        let chain_is_empty = order.is_empty(); // the user chose no fallback: the base model is still asked
         // T5 / S7 (2026-12-01): `exclude_models` carries what the answering call REPORTED as `model_used` ("mcp:agent:claude-code",
         // "bitnet:/…/ggml-model-i2_s.gguf", an API slug), while the chain lists ids ("claude-code", "bitnet-i2_s"). Comparing them as equal
         // strings never matched, so a vote went straight back to the model that made the proposal (live: text votes answered by the
         // proposing agent). `excluded_chain_id` matches every label a chain entry is reported under.
         let order: Vec<String> = order.into_iter().filter(|id| !excluded_chain_id(id, &exclude, &m.available_models)).collect();
         let api_model = if m.model_type == "api" { m.api_model.clone() } else { None };
-        (executor, m.available_models.clone(), order, free_only, walk, api_model)
+        (executor, m.available_models.clone(), order, free_only, walk, api_model, chain_is_empty)
     }; // the runtime lock is released before the (possibly long, agent-awaiting) model call
-    if order.is_empty() {
+    if order.is_empty() && !chain_is_empty {
         return Json(serde_json::json!({"success": false, "error": format!("nested call site {site}: no model left in the chain after excluding {exclude:?} — not answered (no self-vote)")}));
     }
     let result = if walk {
@@ -7618,6 +7648,11 @@ async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::Hea
             ).await;
         }
         r
+    } else if chain_is_empty {
+        match &api_model {
+            Some(p) if excluded_chain_id(p, &exclude, &available) => Err(format!("the only model ({p}) is excluded for this call and no meta chain is set")),
+            _ => executor.execute(9, input.clone()).await,
+        }
     } else {
         crate::orchestrator::PromptOrchestrator::walk_fallback_chain_standalone(
             &executor, 9, input.clone(), String::new(), &available, &order, free_only, false, None,
