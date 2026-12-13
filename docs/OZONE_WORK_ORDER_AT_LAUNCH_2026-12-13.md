@@ -208,3 +208,10 @@ Flat stores still on disk instead of the graph:
       methodology refinement, model ledger, marketplace inbox, judgment samples).
 - [ ] library_tab favorites.json, workspace_tab workspaces.json, spss model.json.
 Fine as they are: published constants (key profiles, XML entities, protocol flags, note names), package manifests read as input.
+
+### 14b. Calibration results on real data (tools/calibration/)
+- [x] BCI DecodeMotorImagery, left/right, EEGMMIDB S001 runs 4/8/12, 45 trials, release binary: C3/C4 rule 27/45 (not clearly above
+      chance, p ≈ 0.1), fitted discriminant leave-one-out 31/45 (p ≈ 0.01). One subject, two channels; repeat on more subjects.
+- [ ] Downloaded, not used yet: sonar/uci_sonar.zip (features, not waveforms), rf/itm_{area,p2p,pfls}.csv (NTIA Longley-Rice reference
+      outputs — build ITM against them).
+- [ ] Every other row of 14a.
