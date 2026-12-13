@@ -415,13 +415,6 @@ pub fn plan_followups(all: &[TaskData], findings: &[AssistantFinding], now: u64)
         if f.project_id.map(|p| cascaded.contains(&p)).unwrap_or(false) {
             continue;
         }
-        // 2026-12-12 (measured live on the running host: 151 queued follow-ups, nested six deep, "Resolve overdue item:
-        // \"Resolve overdue item: ...\"", 25 new ones at every level and 25 in 25 seconds at start): a follow-up task is
-        // itself an active item with a due date; it is never run, so a day later it is overdue, gets its own finding and
-        // its own follow-up, one level deeper. A follow-up is therefore never planned FOR an assistant-made follow-up.
-        if all.iter().any(|t| t.task_id == f.task_id && is_assistant_followup(t)) {
-            continue;
-        }
         out.push(FollowupPlan {
             key: format!("overdue:{}", f.task_id),
             prompt: format!("Resolve overdue item: {}", f.detail),
@@ -452,6 +445,97 @@ pub fn plan_followups(all: &[TaskData], findings: &[AssistantFinding], now: u64)
         }
     }
     out
+}
+
+/// What one queued assistant-made follow-up resolved to (2026-12-12). The planner keeps planning; this is what ACTS on what it planned.
+/// A follow-up was a queued item no one took (src/task/mod.rs: the queue processor is deliberately not started; the AMT loop avoids it by
+/// executing its own tasks). Measured live: 151 queued, nested six deep, because an unacted follow-up is itself an active item with a due
+/// date, so a day later it is overdue and earns its own follow-up. Acting on each follow-up ends that: a completed task is not active, so
+/// it can never be overdue, and the key `overdue:<id>` in the ledger keeps one follow-up per item.
+#[derive(Debug, Clone)]
+pub struct FollowupResolution {
+    pub followup_id: u64,
+    /// superseded | item-gone | item-not-active | item-not-overdue | proposal-recorded
+    pub outcome: &'static str,
+    pub reason: String,
+    /// Present when the follow-up hands the item to the operator: a review row in the existing S10 store (`proposals::record_pending`),
+    /// kind Notification — the row IS the notification and Proceed acknowledges it (PERSONAL_ASSISTANT_GUIDE §4.3: the assistant never
+    /// reorders the operator's plan; it proposes).
+    pub draft: Option<crate::consciousness::proposals::ProposalDraft>,
+}
+
+/// Pure: decide what each queued assistant-made follow-up resolves to, from the real task records and the clock alone (no model call).
+pub fn resolve_followups(all: &[TaskData], now: u64) -> Vec<FollowupResolution> {
+    use crate::consciousness::proposals::{ProposalDraft, ProposalKind};
+    let mut out = Vec::new();
+    for t in all.iter().filter(|t| t.status == "queued" && is_assistant_followup(t)) {
+        let key = t.inputs.as_ref().and_then(|i| i.get("finding_key")).and_then(|v| v.as_str()).unwrap_or("");
+        let prompt = t.inputs.as_ref().and_then(|i| i.get("prompt")).and_then(|v| v.as_str()).unwrap_or("");
+        let handoff = |class: &str, task_id: u64, rationale: String| ProposalDraft {
+            kind: ProposalKind::Notification,
+            class: class.to_string(),
+            tool: "none".to_string(),
+            input: serde_json::json!({ "followup_task_id": t.task_id, "finding_key": key }),
+            rationale,
+            task_id,
+        };
+        let res = if let Some(id) = key.strip_prefix("overdue:").and_then(|n| n.parse::<u64>().ok()) {
+            match all.iter().find(|n| n.task_id == id) {
+                None => ("item-gone", format!("the item it names (task {id}) no longer exists"), None),
+                Some(n) if is_assistant_followup(n) => (
+                    "superseded",
+                    format!("the item it names (task {id}) is itself an assistant follow-up; that follow-up is resolved on its own record, which closes the chain"),
+                    None,
+                ),
+                Some(n) if !is_active(&n.status) => ("item-not-active", format!("the item it names (task {id}) is {}", n.status), None),
+                Some(n) if n.due_at.map_or(true, |d| d >= now) => ("item-not-overdue", format!("the item it names (task {id}) is no longer overdue"), None),
+                Some(n) => {
+                    let hours = now.saturating_sub(n.due_at.unwrap_or(now)) / 3600;
+                    let name = n.inputs.as_ref().and_then(|i| i.get("name").or_else(|| i.get("prompt"))).and_then(|v| v.as_str()).unwrap_or("(unnamed)");
+                    (
+                        "proposal-recorded",
+                        format!("task {id} is {hours} h overdue; handed to the operator as a review row (close, reschedule or keep)"),
+                        Some(handoff("overdue", id, format!("overdue item {id} \"{}\" is {hours} h past due and still {} — close it, reschedule it or keep it? (follow-up task {})", name.chars().take(120).collect::<String>(), n.status, t.task_id))),
+                    )
+                }
+            }
+        } else {
+            // cascade:<project> and meeting-followup:<task> and anything else this planner makes: the follow-up IS the notification
+            let anchor = key.rsplit(':').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(t.task_id);
+            ("proposal-recorded", "handed to the operator as a review row".to_string(), Some(handoff(key.split(':').next().unwrap_or("followup"), anchor, format!("{} (follow-up task {})", prompt.chars().take(200).collect::<String>(), t.task_id))))
+        };
+        out.push(FollowupResolution { followup_id: t.task_id, outcome: res.0, reason: res.1, draft: res.2 });
+    }
+    out
+}
+
+/// Apply the resolutions: record each hand-off as a review row, then complete the follow-up with what it resolved to (its record keeps the
+/// outcome and the reason). Nothing is deleted. A follow-up whose row could not be written stays queued and is retried next pass.
+async fn apply_followup_resolutions(
+    tasks: &Arc<tokio::sync::RwLock<crate::task::TaskManager>>,
+    resolutions: Vec<FollowupResolution>,
+    notes: &mut Vec<String>,
+) -> usize {
+    let mut done = 0usize;
+    for r in resolutions {
+        if let Some(d) = r.draft.clone() {
+            let before = notes.len();
+            crate::consciousness::proposals::record_pending(vec![d], notes);
+            if notes[before..].iter().any(|n| n.contains("NOT recorded")) {
+                continue; // the hand-off was not written: leave the follow-up queued, retry next pass
+            }
+        }
+        let outputs = serde_json::json!({ "resolved_by": "assistant", "outcome": r.outcome, "reason": r.reason });
+        let res = tasks.write().await.complete_task(r.followup_id, Some(outputs), 0).await;
+        match res {
+            Ok(()) => {
+                done += 1;
+                tracing::info!(task_id = r.followup_id, outcome = r.outcome, "assistant: follow-up resolved");
+            }
+            Err(e) => notes.push(format!("follow-up {} not completed: {}", r.followup_id, e)),
+        }
+    }
+    done
 }
 
 fn followup_ledger_path() -> std::path::PathBuf {
@@ -550,7 +634,19 @@ async fn run_one_check_up(
         }
     }
 
-    let all = tasks.read().await.list_tasks(None, None, 10_000, 0).await;
+    let mut all = tasks.read().await.list_tasks(None, None, 10_000, 0).await;
+    // ACT on what was planned before planning more (2026-12-12): queued assistant-made follow-ups are resolved first, so a follow-up never
+    // sits queued, never goes overdue itself, and the planner below can keep planning without nesting.
+    {
+        let resolutions = resolve_followups(&all, now);
+        if !resolutions.is_empty() {
+            let n = apply_followup_resolutions(tasks, resolutions, &mut stats.notes).await;
+            if n > 0 {
+                stats.notes.push(format!("{} follow-up task(s) resolved", n));
+                all = tasks.read().await.list_tasks(None, None, 10_000, 0).await;
+            }
+        }
+    }
     let findings = compute_findings(&all, now);
     if findings.is_empty() {
         return None; // free, silent
@@ -973,21 +1069,67 @@ mod tests {
         assert!(f.iter().any(|x| x.class == "overdue" && x.severity == 3));
     }
 
+    fn followup_for(id: u64, item: u64, now: u64) -> TaskData {
+        let mut f = task(id, "queued", "task", Some(now - 2 * DAY), None);
+        f.project_id = None;
+        f.inputs = Some(serde_json::json!({"source": "assistant-followup", "finding_key": format!("overdue:{}", item), "prompt": format!("Resolve overdue item: item {}", item)}));
+        f
+    }
+
     #[test]
-    fn no_followup_is_planned_for_an_assistant_made_followup() {
-        // 2026-12-12: the loop that nested "Resolve overdue item:" six deep. A follow-up is itself overdue a day later.
+    fn a_queued_followup_for_a_real_overdue_item_hands_it_to_the_operator_and_completes() {
         let now = now_secs();
-        let mut ordinary = task(1, "queued", "task", Some(now - 2 * DAY), None);
-        let mut followup = task(2, "queued", "task", Some(now - 2 * DAY), None);
-        ordinary.project_id = None;
-        followup.project_id = None;
-        followup.inputs = Some(serde_json::json!({"source": "assistant-followup", "finding_key": "overdue:1", "prompt": "Resolve overdue item: x"}));
-        let all = vec![ordinary, followup];
+        let mut item = task(1, "queued", "task", Some(now - 2 * DAY), None);
+        item.project_id = None;
+        let all = vec![item, followup_for(2, 1, now)];
+        let r = resolve_followups(&all, now);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].followup_id, r[0].outcome), (2, "proposal-recorded"));
+        let d = r[0].draft.as_ref().expect("a review row is handed to the operator");
+        assert_eq!(d.task_id, 1);
+        assert!(d.rationale.contains("overdue item 1"), "{}", d.rationale);
+    }
+
+    #[test]
+    fn a_followup_for_a_followup_closes_the_chain() {
+        // the measured nesting: Resolve overdue item: "Resolve overdue item: ..." six deep
+        let now = now_secs();
+        let all = vec![followup_for(2, 1, now), followup_for(3, 2, now)];
+        let r = resolve_followups(&all, now);
+        let outer = r.iter().find(|x| x.followup_id == 3).unwrap();
+        assert_eq!(outer.outcome, "superseded");
+        assert!(outer.draft.is_none());
+    }
+
+    #[test]
+    fn a_followup_whose_item_is_done_or_not_overdue_is_closed_with_that_reason() {
+        let now = now_secs();
+        let mut done = task(1, "completed", "task", Some(now - 2 * DAY), None);
+        done.project_id = None;
+        let mut later = task(4, "queued", "task", Some(now + DAY), None);
+        later.project_id = None;
+        let all = vec![done, later, followup_for(2, 1, now), followup_for(3, 4, now), followup_for(5, 99, now)];
+        let by = |id: u64| resolve_followups(&all, now).into_iter().find(|x| x.followup_id == id).unwrap().outcome;
+        assert_eq!(by(2), "item-not-active");
+        assert_eq!(by(3), "item-not-overdue");
+        assert_eq!(by(5), "item-gone");
+    }
+
+    #[test]
+    fn once_resolved_a_followup_is_never_overdue_so_no_follow_up_nests_without_any_skip() {
+        // the lifecycle: the planner plans for the real item; the resolver completes the follow-up; the next pass finds nothing to plan for it
+        let now = now_secs();
+        let mut item = task(1, "queued", "task", Some(now - 2 * DAY), None);
+        item.project_id = None;
+        let mut f = followup_for(2, 1, now); // a day later it would be overdue itself
+        let before = compute_findings(&[item.clone(), f.clone()], now);
+        assert!(before.iter().any(|x| x.class == "overdue" && x.task_id == 2), "unresolved, the follow-up is overdue and would earn its own");
+        f.status = "completed".into(); // what apply_followup_resolutions does
+        let all = vec![item, f];
         let findings = compute_findings(&all, now);
-        assert!(findings.iter().any(|f| f.class == "overdue" && f.severity >= 3 && f.task_id == 2), "the follow-up itself is overdue");
         let plans = plan_followups(&all, &findings, now);
-        assert!(plans.iter().any(|p| p.key == "overdue:1"), "an ordinary overdue item still gets its follow-up");
-        assert!(!plans.iter().any(|p| p.key == "overdue:2"), "no follow-up for a follow-up: {:?}", plans.iter().map(|p| p.key.clone()).collect::<Vec<_>>());
+        assert!(plans.iter().any(|p| p.key == "overdue:1"), "the planner still plans for the real item");
+        assert!(!plans.iter().any(|p| p.key == "overdue:2"), "nothing is planned for the resolved follow-up");
     }
 
     #[test]
