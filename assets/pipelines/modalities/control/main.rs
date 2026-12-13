@@ -2881,7 +2881,7 @@ Return ONLY valid JSON:
             let first_had_fatal = outcomes[0].fatal.is_some();
             let mut stab = std::mem::take(&mut outcomes[0].analysis);
             let mut all_stable = stab.is_stable && !first_had_fatal;
-            let mut worst = type_rank(stab.stability_type);
+            let mut worst = type_rank(stab.stability_type.clone());
             let mut loop_summaries: Vec<serde_json::Value> = Vec::new();
             for oc in outcomes.iter() {
                 loop_summaries.push(serde_json::json!({
@@ -2897,7 +2897,7 @@ Return ONLY valid JSON:
                 match &oc.fatal {
                     None => {
                         all_stable = all_stable && oc.analysis.is_stable;
-                        worst = worst.max(type_rank(oc.analysis.stability_type));
+                        worst = worst.max(type_rank(oc.analysis.stability_type.clone()));
                         stab.notes.push(format!("[{}] is_stable = {} ({:?}); {}", oc.analysis.system_name, oc.analysis.is_stable, oc.analysis.stability_type, oc.analysis.notes.join(" | ")));
                     }
                     Some(f) => stab.notes.push(format!("[{}] FAILED: {}", oc.analysis.system_name, f)),
@@ -4121,7 +4121,8 @@ fn routh_report(coefficients: &[f64]) -> RouthReport {
         if arr[r2].iter().all(|v| v.abs() <= zero_tol) {
             // all-zero row: continue with d/ds of the auxiliary polynomial from the row above
             let mut replaced = false;
-            for (j, &v) in arr[r1].iter().enumerate() {
+            let row_above = arr[r1].clone(); // a copy: the loop writes into another row of the same array
+            for (j, &v) in row_above.iter().enumerate() {
                 let power = n_deg as i64 - r1 as i64 - 2 * j as i64;
                 if v.abs() > zero_tol && power > 0 { arr[r2][j] = power as f64 * v; replaced = true; }
             }
