@@ -303,3 +303,10 @@ Code still NOT written:
 - [ ] uidocument injection flag judged where the text is consumed; `notes` shown in the UI; CAD solid volume (needs a geometry kernel).
 Data: added haptic/uci_robot_force_torque.zip, gait/gaitndd_* (stride intervals), rf/itm_*.csv. Still none: sonar waveforms, animal sound, a
 sourced body-segment table.
+
+## 19. After the build, together (operator 2026-12-13)
+- [ ] Real-data calibration; judge the 314 removed functions; check the older asks (§16, §17); create methodologies through Ozone.
+- [ ] GRAPH LAYOUT, then move: flat files (§15) and fixed tables into the graph, including propagation tables once fetched. Layout is decided on the running system.
+Not graph work, still to write (each needs something fetched):
+- [ ] ITU-R P.528 (NTIA public-domain source, a port the size of ITM), ITU-R P.1546 (ITU's tables).
+- [ ] CAD solid volume from STEP / IGES: a geometry kernel library (none installed or cached). Triangle meshes need none.

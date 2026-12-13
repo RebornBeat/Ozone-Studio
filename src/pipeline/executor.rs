@@ -536,6 +536,19 @@ impl PipelineExecutor {
         // The outcome is recorded below; the guard must not overwrite it.
         progress_guard.armed = false;
 
+        // a pipeline's `notes` (what it assumed or how it obtained a value) show in the activity feed
+        if let Ok(out) = result.as_ref() {
+            if let Some(notes) = out.data.get("notes").and_then(|n| n.as_array()).filter(|n| !n.is_empty()) {
+                self.activity.record(
+                    crate::monitor::ActivityKind::Job,
+                    crate::monitor::ActivityLevel::Info,
+                    "pipeline",
+                    format!("{pipeline_name}: {}", notes.iter().filter_map(|n| n.as_str()).collect::<Vec<_>>().join("; ")),
+                    Some(serde_json::json!({ "execution_id": execution_id_str, "task_id": task_id })),
+                );
+            }
+        }
+
         // Update progress on completion
         let final_status = if result.is_ok() {
             ProgressStatus::Completed

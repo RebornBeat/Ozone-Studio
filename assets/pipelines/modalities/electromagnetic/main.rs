@@ -1439,6 +1439,18 @@ fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_
         // 3GPP TR 38.901 line-of-sight, first segment (the range is used as the 3D distance)
         PropagationModel::_3GPP_UMa => { within(f_ghz, 0.5, 100.0, "frequency (GHz)")?; within(d_m as f64, 10.0, 5000.0, "range (m)")?; 28.0 + 22.0 * (d_m as f64).log10() + 20.0 * f_ghz.log10() }
         PropagationModel::_3GPP_UMi => { within(f_ghz, 0.5, 100.0, "frequency (GHz)")?; within(d_m as f64, 10.0, 5000.0, "range (m)")?; 32.4 + 21.0 * (d_m as f64).log10() + 20.0 * f_ghz.log10() }
+        // COST 231 indoor multi-floor, one-slope form: L = 37 + 30 log d + 18.3 n^((n+2)/(n+1) - 0.46), n floors between
+        PropagationModel::Indoor_COST231 => {
+            notes.borrow_mut().push("indoor COST231 with no floor between the two ends (floors are not stated by the request)".to_string());
+            37.0 + 30.0 * (d_m as f64).max(1.0).log10()
+        }
+        // WINNER II D1.1.2, urban macro C2 line of sight, first segment
+        PropagationModel::Winner_II => {
+            within(f_ghz, 2.0, 6.0, "frequency (GHz)")?;
+            within(d_m as f64, 10.0, 5000.0, "range (m)")?;
+            notes.borrow_mut().push("WINNER II C2 line-of-sight, first segment; written from the formula, not checked against the document".to_string());
+            26.0 * (d_m as f64).log10() + 39.0 + 20.0 * (f_ghz / 5.0).log10()
+        }
         other => return Err(format!("{other:?} needs its published tables, which are not installed")),
     };
     Ok((loss as f32, notes.into_inner()))
