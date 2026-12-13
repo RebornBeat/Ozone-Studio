@@ -1853,7 +1853,7 @@ Return ONLY valid JSON array:
             "criticality_rule": "a link is critical when removing it makes the target unreachable, or the recomputed shortest path costs more than best_cost × stretch_factor",
             "single_point_among_found_paths": single_points,
             "single_point_note": if single_points.is_empty() {
-                "no best-path link is on every path found"
+                "no best-path link is on every path found".to_string()
             } else {
                 format!("these link(s) are on every one of the {} path(s) found — a single point of failure among them, not a graph-wide proof", found.len())
             },
@@ -3934,7 +3934,7 @@ mod path_analysis_tests {
         // Removing link 2 reroutes over 1-2-3-4 at cost 3 (increase 1) → not critical.
         let nodes = nodes_1_to(4);
         let edges = vec![link(1, 1, 2), link(2, 2, 4), link(3, 2, 3), link(4, 3, 4)];
-        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 4, "RedundantPaths", Some(2), None, None, None).unwrap();
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 4, "RedundantPaths", None, Some(2), None, None).unwrap();
         assert_eq!(result["request"]["k_used"], 2);
         assert_eq!(legacy, vec![vec![1, 2, 4], vec![1, 2, 3, 4]]);
         let alt = &result["redundancy"]["alternatives"][0];
