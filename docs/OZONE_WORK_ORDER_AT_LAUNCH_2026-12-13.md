@@ -372,3 +372,39 @@ AFTER THE BUILD, together and monitored:
       fetched, NOT yet run. No underwater sonar waveform set found.
 - [ ] NOT done: judging the 314 removed functions; second review of every modality's arms; graph conversion; anything on the running host.
 
+
+## 25. The full plan (operator 2026-12-13, "capture the full plan for all and continue, no omission")
+Order: A, B before C (test first, then judge the removed functions against what testing showed), then D, E, F.
+Aim: every output field of every modality MATCHES an independent reference; what does not match is listed here and refined, never hidden.
+
+### A. Real-file testing, all modalities (before the host is needed)
+Per modality: every action arm that can run offline, on a real file, each output compared with an independent reference; result recorded as
+matches / differs (with size) / absent (with reason) / no reference. Modalities: text, code, math, chemistry, dna, proteomics, biology,
+kinematics, CAD, 3D, image, depth, video, audio, sound, voice, thermal, hyperspectral, radar, sonar, electromagnetic, eeg, BCI, IMU,
+haptic, control, network, geospatial, uidocument; general pipelines that compute (spss, web_search, url_link, file_link, package_link).
+- [ ] Data still to run: chemistry mixtures (z14419753), indoor sonar echoes (z18096214).
+- [ ] Data still to obtain: IGES with a solid entity (186); underwater sonar waveforms; segment lengths table; files with cetacean sound.
+- [ ] No ground truth yet for: muscle forces (no parameters in any input), math and uidocument (use published identities / the files' own
+      declarations).
+
+### B. CAD kernel, native
+We have: native STEP / IGES / BREP / FCStd readers, and native volume (boundary integration; CAD/solid.rs, freeform.rs, iges_skin.rs).
+We do NOT have a full kernel. Missing natively: face areas, surface area, centroid, inertia, exact bounding box, tessellation, sewing /
+healing, booleans, offsets, fillets. Gmsh and OpenCASCADE are used ONLY as outside references in ~/ozone-data/refenv: Gmsh is GPL and its
+code is never copied; OpenCASCADE is LGPL and is not copied either. Ours is written from the mathematics and checked against them.
+- [ ] B1 area, centroid, inertia from the same boundary integration.  - [ ] B2 exact bounding box.  - [ ] B3 tessellation (display, export).
+- [ ] B4 sewing / healing of open files.  - [ ] B5 booleans, offsets, fillets (needed to EDIT solids on the graph; the largest part).
+
+### C. The 314 removed functions (docs/OZONE_DROPPED_FUNCTIONS_2026-12-13.md)
+Each gets a verdict line in that file: REPLACED BY <name, file> / RESTORE (kept superseded, or capability gap) / REMOVED BY OPERATOR ORDER.
+A capability that A shows missing or weak is looked for there first.
+
+### D. Second review of every modality's arms
+Mislabelled, dropped, canned, invented — every arm, not only the register rows; rules that only nominate vs judge; absent over guessed.
+
+### E. With the host running
+Model-written text operations; live calibration; graph editing per modality (record missing / too coarse; add or expand); methodologies
+created through Ozone; this plan loaded as a walk and verified with ozone_work_order.
+
+### F. Graph conversion
+Flat files and fixed tables (§15) into the graph, layout decided on the running system; binary-modality graph editing designed with testing.
