@@ -26,10 +26,10 @@ const CSS_PACK: &str = include_str!("../rules/css.json");
 const SVG_PACK: &str = include_str!("../rules/svg.json");
 
 /// Materialized StyleRule nodes per run (the rest are counted, not materialized).
-const MAX_STYLE_RULE_NODES: usize = 500;
+const MAX_STYLE_RULE_NODES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// StyledBy edges per run.
-const MAX_STYLED_BY_EDGES: usize = 8_000;
-const MAX_FLAG_STR: usize = 500;
+const MAX_STYLED_BY_EDGES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
+const MAX_FLAG_STR: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 
 fn default_phase() -> u8 {
     1

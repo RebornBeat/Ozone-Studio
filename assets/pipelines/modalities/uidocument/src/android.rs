@@ -39,9 +39,9 @@ const ANDROID_PACK: &str = include_str!("../rules/android.json");
 /// Element nesting guard (the XML tokenizer is iterative, but depth is still bounded).
 const MAX_XML_DEPTH: usize = 256;
 /// Attributes kept per element.
-const MAX_ATTRS_PER_ELEMENT: usize = 64;
+const MAX_ATTRS_PER_ELEMENT: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Bound for short attribute strings (class, package, resource-id...).
-const MAX_SHORT: usize = 200;
+const MAX_SHORT: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Bound for text-like attribute strings.
 const MAX_TEXT: usize = usize::MAX; // whole (audit #22)
 const GEOMETRY_REASON_ANDROID: &str = "node has no valid bounds in the dump (missing, malformed or inverted)";
@@ -277,7 +277,7 @@ pub fn parse_xml(src: &str) -> Result<(Vec<XEl>, Vec<String>), String> {
         if stack.len() >= MAX_XML_DEPTH {
             return Err(format!("elements nested deeper than {}", MAX_XML_DEPTH));
         }
-        if out.len() >= html::MAX_DOM_NODES + 8 {
+        if out.len() >= html::MAX_DOM_NODES.saturating_add(8) {
             return Err(format!("more than {} elements", html::MAX_DOM_NODES));
         }
         let parent = stack.last().copied();

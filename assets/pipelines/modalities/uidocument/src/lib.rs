@@ -64,8 +64,8 @@ use crate::html::{sanitize_key, Dom};
 
 pub const PIPELINE_ID: u64 = 127;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MAX_PROVIDED_SHEETS: usize = 20;
-const MAX_URL: usize = 2000;
+const MAX_PROVIDED_SHEETS: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
+const MAX_URL: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 const GEOMETRY_REASON_STATIC: &str = "no layout engine ran (static input)";
 const GEOMETRY_REASON_LIVE: &str = "node reported without geometry by the live feed";
 const GEOMETRY_REASON_SVG: &str = "not a geometry-bearing SVG element (container, definition, style or metadata)";

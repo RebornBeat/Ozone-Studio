@@ -27,17 +27,17 @@ use serde_json::{json, Value};
 use crate::html::Dom;
 
 /// Path data longer than this is not parsed (geometry absent, reason recorded).
-pub const MAX_PATH_CHARS: usize = 200_000;
+pub const MAX_PATH_CHARS: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Points emitted per polyline / polygon geometry (the bbox always uses all points).
-pub const MAX_EMIT_POINTS: usize = 2_000;
+pub const MAX_EMIT_POINTS: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Flattened points per path before parsing stops.
-const MAX_FLAT_POINTS: usize = 100_000;
+const MAX_FLAT_POINTS: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Samples per Bezier curve when flattening.
 const CURVE_STEPS: usize = 24;
 /// Polygon vertices used to approximate an ellipse under a non-axis-aligned transform.
 const ELLIPSE_STEPS: usize = 48;
 /// Subpath summaries kept in a path geometry.
-const MAX_SUBPATH_SUMMARIES: usize = 64;
+const MAX_SUBPATH_SUMMARIES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Coordinates beyond this magnitude are rejected as garbage.
 const MAX_ABS: f64 = 1.0e9;
 

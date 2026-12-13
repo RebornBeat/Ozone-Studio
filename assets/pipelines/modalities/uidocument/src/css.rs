@@ -19,11 +19,11 @@ use serde_json::{json, Value};
 
 use crate::html::{Dom, Selector};
 
-pub const MAX_SHEET_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_RULES: usize = 20_000;
+pub const MAX_SHEET_BYTES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
+pub const MAX_RULES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Upper bound on (rule x node) selector evaluations in one cascade.
-const MAX_CASCADE_WORK: usize = 30_000_000;
-const MAX_LIST: usize = 500;
+const MAX_CASCADE_WORK: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
+const MAX_LIST: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 
 pub const CASCADE_PROPS: [&str; 6] = ["display", "visibility", "position", "z-index", "opacity", "pointer-events"];
 const INHERITED_PROPS: [&str; 2] = ["visibility", "pointer-events"];
@@ -465,7 +465,7 @@ pub fn cascade(dom: &Dom, sheets: &[Sheet]) -> (Vec<BTreeMap<String, CascadeWin>
                             important: d.important,
                             source: rule.selector_src.clone(),
                             inherited: false,
-                            key: win_key(d, rule.layer.is_some(), false, spec, sheet.index * MAX_RULES + rule.order),
+                            key: win_key(d, rule.layer.is_some(), false, spec, (sheet.index << 32) + rule.order),
                         };
                         consider(&mut out[i], &d.prop, win);
                     }

@@ -20,11 +20,11 @@ use crate::geom::Geom;
 // per-node text is kept WHOLE (doctrine audit #22, 2026-11-04; was a silent 4,000-char cut). Whole-input size is still guarded and REPORTED in `notes`.
 pub const MAX_TEXT: usize = usize::MAX;
 /// Script/style raw text kept per node (chars); full length and a hash are kept separately.
-pub const MAX_RAW: usize = 8192;
+pub const MAX_RAW: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Hard cap on DOM nodes the rule engine will look at.
-pub const MAX_DOM_NODES: usize = 20_000;
+pub const MAX_DOM_NODES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Hard cap on HTML input size (bytes).
-pub const MAX_HTML_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_HTML_BYTES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Ancestor-walk guard (cycle / depth safety).
 const MAX_DEPTH: usize = 512;
 
