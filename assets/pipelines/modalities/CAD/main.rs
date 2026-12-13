@@ -3760,7 +3760,7 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     }
     if r.solids == 0 {
         for (n, v) in iges::skin_volumes(&text).into_iter().enumerate() {
-            match v { Ok(v) => notes.push(format!("closed surface {}: volume {v:.3} mm³ (the file states no solid; faces oriented against each other)", n + 1)), Err(why) => notes.push(format!("surface group {}: no volume — {why}", n + 1)) }
+            match v { Ok(v) => notes.push(format!("closed surface {}: volume {v:.3} mm³ (the file states no solid; faces oriented against each other; edges matched within 0.2% of the size)", n + 1)), Err(why) => notes.push(format!("surface group {}: no volume — {why}", n + 1)) }
         }
     }
     notes.push("face areas and centroids are not computed".into());

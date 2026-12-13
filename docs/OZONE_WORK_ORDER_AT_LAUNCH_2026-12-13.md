@@ -486,7 +486,7 @@ W8 operator-only: keys, passwords, deploy, EU, vault (§6, §8, §3).  W9 produc
 | CAD | 3 STEP, 3 IGES solid, 2 IGES skin | OpenCASCADE, Gmsh | volume/area/centroid ≤1e-4 on 6 of 6; skin 0.007% | bbox, mesh, sewing, booleans, faces on graph |
 | electromagnetic | ITU tables, P.1546 results, NTIA ITM | ITU / NTIA | P.528 ≤0.15 dB; P.1546 ≤0.01 dB (54) | environment is a stated default (register 136) |
 | hyperspectral | Indian Pines; plastic mixtures | numpy, scipy | angle map exact; FCLS FAILS on mixtures (open) | QUAC without library (B2); echosounder n/a |
-| chemistry | caffeine SDF; mixtures | RDKit (not yet installed) | reaction: only "not balanced" | B1; properties unchecked |
+| chemistry | caffeine SDF; mixtures | RDKit (not yet installed) | reaction: balanced equation exact on 2 real inputs (before: none) | properties unchecked |
 | BCI | PhysioNet S001 | scipy | left/right 31/45; fists/feet 44/45 (1 subject) | more subjects |
 | eeg | Kara One | mne | — | |
 | kinematics | gaitndd (5), r2d2 URDF, OpenSim files | dataset columns, URDF | gait timing on 5 walks | muscle forces; OpenSim / motion not read |
@@ -517,3 +517,22 @@ W8 operator-only: keys, passwords, deploy, EU, vault (§6, §8, §3).  W9 produc
 §1 (2), §2 (6), §3 (5), §4 (1), §5 (4), §6 (3), §7 (4), §8 (1), §9 (3), §10 (4), §11 (8), §12 (6), §13 (8), §15 (13), §16 (17),
 §17 (31), §18–§21 (13), §22–§26 (12), §28 (2), §29 (6), §30 (13). Stale ones seen: §11 "314 functions to judge", §15 body-segment source,
 §18/§20 path-loss and STEP surfaces — each to be ticked with its evidence during W2.
+
+## 32. Audit of caps and invented values (operator 2026-12-13: "this is an uncapped system, no sneaking in caps"). Confirmed by reading the line.
+INVENTED values still in the code:
+- [ ] text `main.rs:1527, 6093`: keyword `relevance` made from rank (1.0 − 0.05·i / 0.1·i); `:6125, :6155` relevance 1.0; `frequency: 1`.
+- [ ] text: `DocumentStructure` constants and language "en" (§29).
+- [ ] TO VERIFY each, constant scores: actors.rs:482, 601; amt.rs:406, 2612; run_spans.rs:191; consciousness mod.rs:120, store.rs:752 (1.0),
+      store.rs:827 (0.85). Zero placeholders: amt_loop.rs:971, orchestrator mod.rs:753, consciousness mod.rs:77.
+CAPS that drop or stop (existing code):
+- [ ] uidocument drops data: css MAX_LIST 500 (silent), html MAX_DOM_NODES 20000, html/css byte limits, android MAX_ATTRS_PER_ELEMENT 64,
+      lib MAX_PROVIDED_SHEETS 20 (silent), rules style-rule nodes 500 and styled-by edges 8000 (rest only counted), android/xml depth limits.
+- [ ] amt_candidates log evicts past 500 entries.  - [ ] window_chunk stops at 4 levels.  - [ ] stages: a loop step stops at 1000 iterations.
+- [ ] retry ceilings that mark work failed instead of pausing: graphs completeness 2, meta_loop draft 10, amt_loop re-expand 10.
+- [ ] TO VERIFY: the other `.take(N)` / `truncate(N)` sites and 71 string-slice cuts found by the scan; monitor MAX_EVENTS 500 (telemetry ring).
+MINE, from today:
+- [x] IGES skin accepted up to 1% unmatched edges without saying: removed (any unmatched edge: no volume).
+- [ ] IGES skin edge matching tolerance 0.2% of the diagonal: a chosen number, now stated in the output; not calibrated.
+- [ ] CAD curve sampling counts (64 / 128 / 180) and iteration counts in surface inversion: fixed accuracy settings, not size limits; checked
+      only on the six real files.  - [ ] P.528 / P.1546 wiring defaults (receiver height, rural, 50%): stated in the output notes.
+  P.528 iteration limits and clamps are those of ITU's own code.
