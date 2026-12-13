@@ -148,7 +148,8 @@ pub mod consciousness_hooks {
     pub struct GateDecision {
         pub proceed: bool,
         pub decision: String, // "Proceed", "Modify", "Decline", "Defer"
-        pub confidence: f32,
+        #[serde(default)]
+        pub confidence: Option<f32>,
         pub reasoning: String,
         pub modifications: Vec<String>,
     }
