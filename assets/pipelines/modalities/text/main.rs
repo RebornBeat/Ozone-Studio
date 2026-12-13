@@ -11052,7 +11052,11 @@ mod keyword_entity_measure_tests {
             .find(|m| m["term"].as_str().map_or(false, |t| t.eq_ignore_ascii_case("spam")))
             .expect("spam in measurements");
         assert_eq!(entry["occurrence_count"], serde_json::json!(3));
-        assert_eq!(entry["document_frequency_reason"], serde_json::Value::Null);
+        // 2026-12-12 (first test run): this asserted Null. The code states WHY the document frequency is absent when no document set was
+        // supplied ("no document set supplied (documents empty); ... the idf factor is neutral 1.0") — an absent value with its reason is
+        // the house rule, and the assertion four lines up already says df is None because no document set was supplied. The code was right.
+        let reason = entry["document_frequency_reason"].as_str().expect("an absent document frequency states its reason");
+        assert!(reason.contains("no document set supplied") && reason.contains("neutral 1.0"), "{}", reason);
     }
 
     /// "Machine learning rocks. MACHINE LEARNING rocks." — hand tokens:
