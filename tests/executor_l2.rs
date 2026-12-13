@@ -57,6 +57,7 @@ fn executor_with_temp_paths(tag: &str) -> (PipelineExecutor, self::tempdir::Temp
         custom_path: tmp.join("custom").to_string_lossy().to_string(),
         max_concurrent_pipelines: 4,
         index_path: tmp.join("no-index.json").to_string_lossy().to_string(),
+        ..Default::default()
     };
     let exec = PipelineExecutor::new(&config).expect("executor");
     (exec, tempdir::TempDir(tmp))
