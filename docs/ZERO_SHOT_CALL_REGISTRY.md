@@ -1087,3 +1087,4 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 | `text_sentence_type` | text `CreateChunkGraph` | every sentence of the chunk | one of six offered labels, batched to the reading window | type absent |
 | `code:methodology_applies` | code `SuggestMethodologies` | the ids the caller offers | strength-N yes/no per window of code | not suggested |
 | 17 typed pipelines' relation inference, control included | `OnGraphCreated` | every node, windowed | the validated relation call | no edge; rejections kept |
+| `text_semantic_hook` | text `ProcessHook` (walk stage 4b, `OnInferRelationships` / `OnGraphCreated`) | every node of the text graph, in overlapping windows | the model names relations between two shown nodes, of a type the graph has, with evidence verbatim in them (checked by code, no vote) | no edge; the proposal is kept on the graph as rejected with its reason |
