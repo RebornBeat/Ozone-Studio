@@ -7,24 +7,37 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/general/auth/main.rs (2)
 - `create_session` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): random 32-byte session token, 24 h expiry. TODAY: host pairing and auth own sessions (device approval). REPLACED BY host; expiry handled in `src/auth`.
 - `invalidate_session` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): logout of one token. TODAY: host auth; whether a single session can be revoked from the UI is NOT CHECKED.
 
 ## assets/pipelines/general/blueprint_create/main.rs (1)
 - `gen_id` — removed by 36a1608 2026-09-13 Full end-to-end success — the first complete orchestration run this entire session.
+  - VERDICT 2026-12-13 (read in full): STUB ids for Create / Update / Delete / Clone with a version number. INTENT: blueprints are created, versioned, cloned, deleted. TODAY: the pipeline has all four actions.
 
 ## assets/pipelines/general/blueprint_search/main.rs (4)
 - `rebuild_indices` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): keyword and category index over blueprints. REPLACED BY host graph / keyword search.
 - `search_by_signature` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): find a blueprint by its input types and output type. INTENT: plan reuse by what goes in and out. GAP: no signature search found; graph form: typed input / output edges on the blueprint node.
 - `search_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): rank blueprints by number of keyword hits. REPLACED BY host keyword search.
 - `get_popular` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): most used blueprints by use_count. Observed use is stored in the types; a listing by it is NOT CHECKED.
 
 ## assets/pipelines/general/browser_navigation/main.rs (6)
 - `start_virtual_display` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): start an Xvfb display for a headful browser. TODAY: browser work goes through the browser MCP tools; a virtual display is NOT FOUND there (not checked in full).
 - `start_vnc` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): expose the display over VNC so a person can watch or take over. CAPTURE: hand the live browser to the user (also in the intake, set-up wizard and browser farm). NOTE: the old call set no password; a rebuilt one must require it and bind locally.
 - `stop_virtual_display` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): stop VNC and display. Goes with the two above.
 - `generate_navigation_script` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): visit a page, wait for an element, extract whole text, links, images. REPLACED BY the browser tools. NOT RESTORED: it also disguised automation from websites (hid the webdriver flag, faked the user agent): that is detection evasion and stays out.
 - `run_puppeteer_script` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): run the script, take its JSON. REPLACED BY the browser tools.
 - `build_semantic_snapshot` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): summary, concepts, keywords, links, images of a page, by word counts. TODAY: page text is graphed like any text; a page's links and images as graph edges is NOT CHECKED.
 
 ## assets/pipelines/general/code_analysis/main.rs (18)
 - `call_zsei_query` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
@@ -84,128 +97,211 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/general/consensus/main.rs (3)
 - `gen_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): ids for a proposal store that records votes and never applies them. TODAY: CURRENT pipeline logic. Graph native: proposals and votes as nodes (flat file today).
 - `ok` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): output builders of the same store. Same verdict.
 - `propose` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): one open proposal per item; votes are evidence only. Same verdict.
 
 ## assets/pipelines/general/context_aggregation/main.rs (1)
 - `call_zsei_query` — removed by 84f064e 2026-09-13 Graph and AMT persistence
+  - VERDICT 2026-12-13 (read in full): read a container, or a project with its file and URL references, from flat files. REPLACED BY the host graph store.
 
 ## assets/pipelines/general/context_viewer/main.rs (9)
 - `storage_dir` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): flat indexes of task graphs, cross-modal links and project tasks. TODAY: pipeline present or graph store; these indexes are what graph native replaces with edges.
 - `load_task_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): task to graph record. Same: an edge task -> graph.
 - `save_task_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): same.
 - `load_cross_modal_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): cross-modal links. TODAY: host `cross_modal_index`.
 - `save_cross_modal_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): same.
 - `load_project_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): project to tasks. An edge on the graph.
 - `save_project_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): same.
 - `modality_to_pipeline_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): 26 modality names to pipeline ids, unknown = text. CAPTURE: a silent default to text for an unknown modality must not return; the map belongs in the registry.
 - `rt_block_on_execute` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): serve-mode plumbing; no capability.
 
 ## assets/pipelines/general/device_register/main.rs (4)
 - `gen_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): device registry ids. TODAY: CURRENT registry logic.
 - `store_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): registry file. Graph native: devices as nodes.
 - `machine_key` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): identify this machine from machine-id or hostname, never invented. Kept.
 - `mark_current` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): register, unregister, list, current, primary, rename. All present.
 
 ## assets/pipelines/general/external_reference/main.rs (4)
 - `get_all` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): a project's file and URL references. Graph native: reference nodes on the project.
 - `refresh` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): recheck a reference; URLs were never checked. GAP: URL health check.
 - `check_health` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): healthy / unhealthy counts with names. Same store; URL part unchecked.
 - `add_reference` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): add a reference; URLs ASSUMED healthy: that assumption must not return (unknown until checked).
 
 ## assets/pipelines/general/integrity_check/main.rs (1)
 - `check_container` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): a container exists, parses, has a version, and matches its stored hash. GAP: no check by this name in the host; graph native: verify nodes and content hashes in the store. CANDIDATE TO BUILD.
 
 ## assets/pipelines/general/methodology_fetch/main.rs (2)
 - `rebuild_indices` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): keyword and category index. REPLACED BY host methodology search.
 - `search_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): ranked keyword match. REPLACED BY host search.
 
 ## assets/pipelines/general/package_link/main.rs (1)
 - `gen_id` — removed by a42641c 2026-09-16 living-graph
+  - VERDICT 2026-12-13 (read in full): STUB ScanProject answered a fixed "react 18.0.0". TODAY: real manifest parsing (REPLACED).
 
 ## assets/pipelines/general/package_relationship/main.rs (2)
 - `all_refs` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): read every project's package links from JSON files. TODAY: kept in the pipeline's store; graph native: package and project nodes with UsedBy edges (not yet on the graph).
 - `none_out` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): empty output builder; dependencies, dependents, conflicts, relationship graph of packages. The pipeline that used it is current code; its flat store should move to the graph.
 
 ## assets/pipelines/general/pipeline_creation/main.rs (1)
 - `gen_id` — removed by 6f0f1a9 2026-11-26 CC: remove deprecated pipeline 15 PipelineCreation (operator; stub nothing used) with full feature capture + supersession map; full
+  - VERDICT 2026-12-13 (read in full): STUB Create / Validate / Test / ListTemplates (Rust, Python, TypeScript). INTENT: pipelines can be created, validated, test-run, from templates. TODAY: host tool creation exists for tools; a pipeline create-validate-test action is NOT FOUND. GAP (operator doctrine: missing tool or pipeline is created on identified need).
 
 ## assets/pipelines/general/reordering/main.rs (1)
 - `usage_order` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): order containers by access frequency, hotness, last access; relevance by embedding; computed, not written back. GAP: no action in the host orders containers. Graph native: ordering over the store by observed use. CANDIDATE TO BUILD.
 
 ## assets/pipelines/general/sync/main.rs (8)
 - `get_actual_peer_count` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): connected peers from a status file. TODAY: CURRENT logic of the removed pipeline; host P2P owns peers.
 - `get_p2p_config_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): path helper; no capability.
 - `load_peer_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): read the host's real peer id, never invent one. Rule to keep.
 - `load_sync_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): sync state (syncing, last time, pending up / down, progress). Host owns sync now; a visible pending list and progress is NOT CHECKED.
 - `load_p2p_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): genesis flag, bootstrap nodes, peers, sync mode. Host owns this.
 - `save_p2p_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): same.
 - `load_or_generate_peer_id` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+  - VERDICT 2026-12-13 (read in full): INVENTED a second peer id. Correctly removed; must not return.
 - `generate_random_id` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+  - VERDICT 2026-12-13 (read in full): clock-based id for the above. Removed with it.
 
 ## assets/pipelines/general/text_analysis/main.rs (15)
 - `call_zsei_query` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): flat keyword search over documents. REPLACED BY host graph store.
 - `call_zsei_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): flat write. REPLACED BY host graph store.
 - `update_text_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): keywords, word count, language per document. REPLACED BY host keyword index; word count and language on the document node NOT CHECKED.
 - `normalize_text` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): unicode spaces, zero-width characters, line endings, repeated spaces and blank lines. TODAY: `readability.rs` handles zero-width and whitespace.
 - `count_sentences` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): count of . ! ?. TODAY: sentence extraction.
 - `detect_methodology_hints` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): nominate 8 methodology families from words, with invented ids. REPLACED BY graph-first methodology gather; word lists as NOMINATORS belong in the graph, never fixed ids.
 - `chunk_text_semantic` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): caller-sized paragraph / sentence chunks with overlap. Same ask as the text modality one: a caller-chosen chunk size keeping paragraphs.
 - `chunk_text_simple` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): fixed-size chunks (it cut inside multi-byte characters). Superseded.
 - `get_overlap_text` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): overlap tail. Superseded.
 - `split_into_sentences` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): rule splitter. Superseded by model sentence extraction.
 - `calculate_stats` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): words, sentences, paragraphs, characters, average sentence and word length. TODAY: `readability.rs`.
 - `calculate_readability` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): Flesch ease and grade, Gunning fog, ARI. TODAY: `readability.rs`.
 - `extract_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): frequency-ranked words with a stop list and scores. TODAY: keyword pipeline; scores and stop lists removed by doctrine.
 - `extract_basic_entities` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): EMAIL, URL, DATE, PHONE and multi-capital names by pattern, with positions. GAP: today's entity types have no EMAIL / URL / PHONE and no pattern nominator. RESTORE as nominators with positions.
 - `detect_topics` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): 10 topics by word lists. REPLACED BY model topics; the lists, if wanted, are graph data.
 
 ## assets/pipelines/general/theme_loader/main.rs (6)
 - `get_pipelines_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): path helper.
 - `get_pipeline_folder_name` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): id to folder; legacy.
 - `load_pipeline_ui_schema` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): a pipeline's own UI schema.json. INTENT: each pipeline ships its UI; TODAY: host / UI component viewers (NOT CHECKED per pipeline).
 - `load_pipeline_ui_component` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): a pipeline's own component.js loaded at run time. Same intent (native viewers per modality, intake).
 - `list_pipeline_uis` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): list which pipelines have a UI. Graph native: a UI edge on the pipeline node.
 - `get_builtin_themes` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): themes (home dashboard, code editor) with required pipelines and tabs. INTENT: the shell is assembled from a theme; whether themes exist today is NOT CHECKED.
 
 ## assets/pipelines/general/traversal_ml/main.rs (1)
 - `traverse_semantic` — removed by d7127c1 2026-11-08 THE KEYWORD PROGRAM — CC's Nov 7–8 arc captured in full at takeover (ZCode, after CC's weekly limit hit 1:04 PM mid-verification)
+  - VERDICT 2026-12-13 (read in full): containers similar to a start one by keyword overlap (embeddings intended). TODAY: host search and span-out; the pipeline remains.
 
 ## assets/pipelines/general/voice/avb.rs (1)
 - `word_units` — removed by f5e15af 2026-11-17 CC: native graphed Lexicon (shards, Lexeme containers on hit, hits, new captures, routes); voice front-end consumes it; planner use
+  - VERDICT 2026-12-13 (read in full): letter-to-sound rules. REMOVED BY OPERATOR ORDER (no letter-to-sound; missing words stay out).
 
 ## assets/pipelines/general/voice/main.rs (2)
 - `load_lexicon_dir` — removed by 611e98b 2026-11-23 CC: offline lexicon option removed; voice_render through Ozone; lexicon CLI; native Lexicons for 9 languages imported (WikiPron) + 
+  - VERDICT 2026-12-13 (read in full): read a Lexicon shard offline. TODAY: the graph Lexicon (flat to graph done).
 - `speak_locally_spd` — removed by 1bb8dab 2026-11-17 CC: native voice — VoiceProfile graph, voice_profile_select call site #23 + confirmation, voice loop, owned AVB renderer with profi
+  - VERDICT 2026-12-13 (read in full): speak via spd-say. REMOVED BY OPERATOR ORDER (voice is the native renderer; no spd-say).
 
 ## assets/pipelines/general/workspace_tab/ui/component.js (1)
 - `ProjectChat` — removed by b4675ce 2026-10-18 Project-view layout fix: viewer owns the dominant middle region (flex 1 1 auto, internal scroll) — content no longer renders below 
+  - VERDICT 2026-12-13 (read in full): chat scoped to one project, using its files and URLs as context. INTENT (operator: chat is a scoped graph entity). It sent a fixed token budget and user id 1: not to be restored as written.
 
 ## assets/pipelines/general/zero_shot_simulation/main.rs (7)
 - `llm_configured` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): no paid models. Rule kept in the host.
 - `call_prompt_pipeline` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): free models only, through the prompt pipeline. Rule kept.
 - `load_methodology` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): read one. Host.
 - `load_blueprint` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): read one. Host.
 - `validate_with_llm` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): before running: can these methodologies do this task? (feasible, coverage, steps, missing, warnings, adjustments). An unreadable reply became feasible=true, coverage 0.8: that must not return. TODAY: capability-gap identification and branch coverage in the walk; a standalone feasibility check is NOT FOUND.
 - `validate_blueprint_with_llm` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): is this blueprint complete and ordered? unreadable became valid=true. TODAY: rule-carry and branch-coverage checks in the walk.
 - `basic_validation` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): keyword-overlap estimate without a model, with invented coverage numbers. Not to return.
 
 ## assets/pipelines/general/zsei_query/main.rs (5)
 - `load_global_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): read a container from a binary tree file. REPLACED BY the host store.
 - `load_child_ids` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): children from a binary index. REPLACED BY the host store.
 - `load_local_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): metadata and context. Host.
 - `query_by_type` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): children of a type. Host query; a by-type query is NOT CHECKED.
 - `container_exists` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): Host.
 
 ## assets/pipelines/general/zsei_write/main.rs (8)
 - `zsei_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): path helper.
 - `ensure_dirs` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): layout. Host.
 - `atomic_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): temp, fsync, rename, fsync directory. CAPTURE: every graph-native write needs this; `source_graph` saves without fsync.
 - `save_global` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): Host.
 - `save_local` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): Host.
 - `container_exists` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): Host.
 - `would_create_cycle` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): refuse a move that makes a container its own ancestor. GAP unless the host store does it (no cycle check found in src/zsei). CANDIDATE TO BUILD.
 - `generate_container_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13 (read in full): clock ids. Host allocates.
 
 ## assets/pipelines/modalities/3D/main.rs (7)
 - `mean_rgb` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
