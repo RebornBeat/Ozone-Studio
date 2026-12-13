@@ -16,6 +16,8 @@ mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipelin
 mod jsflow;    // 2026-12-02: native JS / TS tokenizer + data flow (the counterpart of pysyn's scan_flow)
 mod pysyn;     // 2026-12-01: native tokenizer + block scanner for Python (counterpart of rustsyn; parity target = tools/code-graph-mcp/code_worker.py)
 mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: a source file as graph segments — edit on the graph, render, optionally sync to disk
 use regex::Regex;
 
 #[path = "../../shared/supplied_records.rs"]
@@ -1815,6 +1817,15 @@ pub enum CodeModalityAction {
         file_container_ids: Vec<(u64, u64)>, // provisional_id -> actual_id
     },
     
+    /// Read a file into the graph as segments (each definition, and what lies between)
+    ImportSource { file_path: String, language: String },
+    /// Edit on the graph: replace a node's text, or (with `insert_after`) add one, or (with no text) remove it
+    EditSource { graph_id: u64, node_id: u64, text: Option<String>, #[serde(default)] insert_after: bool },
+    /// The file as the graph now holds it
+    RenderSource { graph_id: u64 },
+    /// Write the rendering to the file it came from (refused if the file changed since)
+    SyncSource { graph_id: u64 },
+
     /// Rollback provisional nodes on failure
     RollbackProvisional {
         session_id: String,
@@ -1856,6 +1867,9 @@ pub enum AnalysisDepth {
 pub struct CodeModalityOutput {
     pub success: bool,
     pub error: Option<String>,
+    /// a source document held on the graph: its id, segments and (RenderSource) text
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Value>,
     /// 2026-11-25: native exact Rust parse (ParseRust)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_parse: Option<Value>,
@@ -2607,6 +2621,23 @@ impl CodeModalityPipeline {
                 self.finalize_provisional(&session_id, file_container_ids)
             }
             
+            CodeModalityAction::ImportSource { file_path, language } => source_reply(import_source(&file_path, &language)),
+            CodeModalityAction::EditSource { graph_id, node_id, text, insert_after } => source_reply(load_source(graph_id).and_then(|mut d| {
+                match text {
+                    Some(t) if insert_after => { d.insert_after(node_id, None, &t)?; }
+                    Some(t) => d.replace(node_id, &t)?,
+                    None => { d.remove(node_id)?; }
+                }
+                save_source(graph_id, &d)?;
+                Ok((graph_id, d, None))
+            })),
+            CodeModalityAction::RenderSource { graph_id } => source_reply(load_source(graph_id).map(|d| { let text = d.render(); (graph_id, d, Some(text)) })),
+            CodeModalityAction::SyncSource { graph_id } => source_reply(load_source(graph_id).and_then(|mut d| {
+                d.sync_to_file()?;
+                save_source(graph_id, &d)?;
+                Ok((graph_id, d, None))
+            })),
+
             CodeModalityAction::RollbackProvisional { session_id } => {
                 self.rollback_provisional(&session_id)
             }
@@ -4242,6 +4273,60 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let inner = v.get("data").cloned().unwrap_or(v);
     serde_json::from_value(inner).map_err(|e| e.to_string())
+}
+
+/// Where each definition starts, from this crate's own parsers. A language without one gives no names: the file is one segment.
+fn definition_starts(text: &str, language: &str) -> Vec<(usize, String)> {
+    match language.to_ascii_lowercase().as_str() {
+        "rust" | "rs" => {
+            let f = rustsyn::parse_file(text);
+            f.functions.iter().map(|x| (x.line, x.name.clone())).chain(f.types.iter().map(|t| (t.2, format!("{} {}", t.0, t.1)))).collect()
+        }
+        "python" | "py" => {
+            let f = pysyn::parse_file(text);
+            f.functions.iter().map(|x| (x.line, x.name.clone())).chain(f.classes.iter().map(|c| (c.line, c.name.clone()))).collect()
+        }
+        "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" => jsflow::definitions(text).into_iter().map(|d| (d.line, d.name)).chain(jsflow::function_flows(text).into_iter().map(|d| (d.line, d.name))).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn source_path(graph_id: u64) -> std::path::PathBuf {
+    std::path::Path::new(&std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join(format!("graphs/source_{graph_id}.json"))
+}
+
+fn load_source(graph_id: u64) -> Result<source_graph::SourceDocument, String> {
+    let p = source_path(graph_id);
+    serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+fn save_source(graph_id: u64, d: &source_graph::SourceDocument) -> Result<(), String> {
+    let p = source_path(graph_id);
+    if let Some(dir) = p.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(d).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+type SourceResult = Result<(u64, source_graph::SourceDocument, Option<String>), String>;
+
+fn import_source(file_path: &str, language: &str) -> SourceResult {
+    let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
+    let d = source_graph::build(&text, &definition_starts(&text, language), Some(file_path.to_string()));
+    let graph_id = source_graph::hash(file_path);
+    save_source(graph_id, &d)?;
+    Ok((graph_id, d, None))
+}
+
+fn source_reply(r: SourceResult) -> CodeModalityOutput {
+    match r {
+        Ok((graph_id, d, rendered)) => CodeModalityOutput {
+            success: true,
+            source: Some(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments.iter().map(|s| serde_json::json!({ "node_id": s.node_id, "name": s.name, "text": s.text })).collect::<Vec<_>>(), "rendered": rendered })),
+            ..Default::default()
+        },
+        Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
+    }
 }
 
 #[tokio::main]

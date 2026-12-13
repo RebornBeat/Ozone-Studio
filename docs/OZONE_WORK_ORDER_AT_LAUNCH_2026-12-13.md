@@ -310,3 +310,13 @@ sourced body-segment table.
 Not graph work, still to write (each needs something fetched):
 - [ ] ITU-R P.528 (NTIA public-domain source, a port the size of ITM), ITU-R P.1546 (ITU's tables).
 - [ ] CAD solid volume from STEP / IGES: a geometry kernel library (none installed or cached). Triangle meshes need none.
+
+## 20. Graph-first editing and native geometry (design: text_modality_guide.md, "the graph IS the source of truth"; operator 2026-11-27)
+- [x] shared/source_graph.rs: a file as graph segments, byte-exact render, node replace / insert / remove, sync refused if the file changed.
+      Code modality: ImportSource, EditSource, RenderSource, SyncSource. EDITED, NOT compiled.
+- [x] Mesh volume and convex hull volume: already native (3D readers).
+- [x] STEP solid volume, native: planar faces and full cylinders, exact; other surfaces name themselves and give no value. EDITED, NOT compiled.
+- [ ] STEP volume for cone, sphere, torus, B-spline and partial cylinders (native tessellation); IGES.
+- [ ] Text modality write actions of the design (InsertSentence, ModifySentence, RenderDocument …) on the same segment graph.
+- [ ] Call-graph-driven editing: an edit to a definition names its callers for review; source segments linked to the code-graph nodes.
+- [ ] STILL BEFORE THE BUILD: ITU-R P.528 (port), ITU-R P.1546 (tables, then code).

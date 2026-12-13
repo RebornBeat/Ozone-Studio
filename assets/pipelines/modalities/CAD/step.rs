@@ -62,7 +62,7 @@ fn nums(v: &Val) -> Vec<f64> { if let Val::List(l) = v { l.iter().filter_map(|x|
 fn names(e: &Ent) -> Vec<String> { if e.name == "COMPLEX" { e.parts.iter().map(|p| p.0.clone()).collect() } else { vec![e.name.clone()] } }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct StepFace { pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64>, /// C4 (2026-11-25): each bound's vertex ids in loop order (orientation applied) + whether it is the outer bound + whether every edge of it is a LINE
+pub struct StepFace { pub reversed: bool, pub cylinder_radius_mm: Option<f64>, pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64>, /// C4 (2026-11-25): each bound's vertex ids in loop order (orientation applied) + whether it is the outer bound + whether every edge of it is a LINE
     pub loops: Vec<(bool, Vec<u64>, bool)>, /// exact area for a PLANE face bounded only by LINE edges (Newell, outer − holes); None otherwise
     pub area_mm2: Option<f64> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -82,6 +82,48 @@ fn unit_factor(ents: &BTreeMap<u64, Ent>) -> (f64, String) {
         }
     } }
     (1.0, "unknown (no length unit found — values treated as mm)".into())
+}
+
+/// Exact volume (mm³) of a closed body bounded by planar faces (line or full-circle loops) and full cylinder bands, by the divergence
+/// theorem: V = ⅓ Σ ∫ r·n dA. A plane gives (p·n)A/3; a full cylinder of radius R gives ±R·A/3 (its centre's part cancels round the
+/// turn). A body with any other face, or a void, has no value here — the reason names it.
+pub fn body_volume_mm3(b: &Brep, body: &StepBody) -> Result<f64, String> {
+    if !body.closed { return Err("the body is not closed".to_string()); }
+    let mut six = 0.0; // 3·V
+    for id in &body.faces {
+        let f = b.faces.iter().find(|f| f.id == *id).ok_or_else(|| format!("face #{id} was not read"))?;
+        let area = f.area_mm2.ok_or_else(|| format!("face #{id} ({}) has no exact area", f.surface))?;
+        let sense = if f.reversed { -1.0 } else { 1.0 };
+        if f.surface == "PLANE" {
+            let n = f.normal.ok_or_else(|| format!("face #{id}: no plane normal"))?;
+            let p = f.loops.iter().flat_map(|l| l.1.iter()).find_map(|v| b.vertices.get(v)).ok_or_else(|| format!("face #{id}: no vertex on the plane"))?;
+            six += sense * (p[0] * n[0] + p[1] * n[1] + p[2] * n[2]) * area;
+        } else if let Some(r) = f.cylinder_radius_mm {
+            six += sense * r * area;
+        } else {
+            return Err(format!("face #{id} is a {}: volume of such a surface is not built", f.surface));
+        }
+    }
+    Ok((six / 3.0).abs())
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+    /// a tube along z: outer radius 3, bore radius 1, length 5 — volume π(9-1)·5
+    #[test]
+    fn a_tube_has_its_exact_volume() {
+        let mut b = Brep::default();
+        let pi = std::f64::consts::PI;
+        b.vertices = [(1u64, [3.0, 0.0, 0.0]), (2, [3.0, 0.0, 5.0])].into_iter().collect();
+        let plane = |id: u64, nz: f64, v: u64| StepFace { id, surface: "PLANE".into(), normal: Some([0.0, 0.0, nz]), loops: vec![(true, vec![v], false)], area_mm2: Some(8.0 * pi), ..Default::default() };
+        let cyl = |id: u64, r: f64, reversed: bool| StepFace { id, surface: "CYLINDRICAL_SURFACE".into(), reversed, cylinder_radius_mm: Some(r), area_mm2: Some(2.0 * pi * r * 5.0), ..Default::default() };
+        b.faces = vec![plane(10, -1.0, 1), plane(11, 1.0, 2), cyl(12, 3.0, false), cyl(13, 1.0, true)];
+        let body = StepBody { id: 1, name: "tube".into(), closed: true, faces: vec![10, 11, 12, 13] };
+        assert!((body_volume_mm3(&b, &body).unwrap() - 40.0 * pi).abs() < 1e-9);
+        b.faces[2].cylinder_radius_mm = None;
+        assert!(body_volume_mm3(&b, &body).is_err());
+    }
 }
 
 pub fn brep(text: &str) -> Brep {
@@ -115,7 +157,8 @@ pub fn brep(text: &str) -> Brep {
     for (fid, e) in &ents {
         if e.name != "ADVANCED_FACE" && e.name != "FACE_SURFACE" { continue; }
         let (surface, normal) = e.args.get(2).and_then(r).map(surface_of).unwrap_or(("Unrecognised".into(), None));
-        let mut f = StepFace { id: *fid, body: face_body.get(fid).copied().unwrap_or(0), surface, normal, ..Default::default() };
+        let reversed = matches!(e.args.get(3), Some(Val::Enum(s)) if s == "F"); // ADVANCED_FACE same_sense
+        let mut f = StepFace { reversed, id: *fid, body: face_body.get(fid).copied().unwrap_or(0), surface, normal, ..Default::default() };
         for bound in e.args.get(1).map(refs).unwrap_or_default() {
             let Some(bd) = get(bound) else { continue }; let outer = bd.name == "FACE_OUTER_BOUND";
             let Some(lp) = bd.args.get(1).and_then(r).and_then(get) else { continue };
@@ -180,11 +223,17 @@ pub fn brep(text: &str) -> Brep {
             let others_are_lines = f.edges.iter().all(|&eid| circle(eid).is_some() || get(eid).and_then(|ec| get(ec.args.get(3).and_then(r)?)).map_or(false, |c| c.name == "LINE"));
             if circ.len() == 2 && circ.iter().all(|c| c.3) && others_are_lines && (circ[0].2 - circ[1].2).abs() <= 1e-6 * circ[0].2.max(1.0) {
                 let (c1, c2, ax) = (circ[0].0, circ[1].0, circ[0].1); let h = ((c2[0] - c1[0]) * ax[0] + (c2[1] - c1[1]) * ax[1] + (c2[2] - c1[2]) * ax[2]).abs();
-                if h > 0.0 { f.area_mm2 = Some(2.0 * std::f64::consts::PI * circ[0].2 * h); c5 += 1; }
+                if h > 0.0 { f.area_mm2 = Some(2.0 * std::f64::consts::PI * circ[0].2 * h); f.cylinder_radius_mm = Some(circ[0].2); c5 += 1; }
             }
         }
     }
     b.notes.push(format!("C5 analytic: {c5} faces got exact areas (full-circle discs/washers, full cylinder bands); other curved faces, centroids and volumes absent (tessellation not built)"));
+    for body in b.bodies.clone() {
+        match body_volume_mm3(&b, &body) {
+            Ok(v) => b.notes.push(format!("body #{}: volume {v:.3} mm³ (exact: planar and full-cylinder faces)", body.id)),
+            Err(why) => b.notes.push(format!("body #{}: no volume — {why}", body.id)),
+        }
+    }
     b.notes.push("Tier 1 (read + topology): face areas beyond the C4/C5 exact cases, surface centroids, solid volume and arc/spline edge lengths are NOT measured here — left absent".into());
     b
 }
