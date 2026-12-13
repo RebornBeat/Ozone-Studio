@@ -91,7 +91,15 @@ impl Surface {
             Surface::Plane(_) => (Some(x), y),
             Surface::Cylinder(..) | Surface::Cone(..) => (u, z),
             Surface::Sphere(_, r) => (u, (z / r).clamp(-1.0, 1.0).asin()),
-            Surface::Torus(_, big, _) => (u, z.atan2(rho - big)),
+            // A spindle torus (tube wider than the ring) passes through its axis: there the signed radius `big + small·cos v` is
+            // negative, the point's azimuth is half a turn from u. Take whichever reading puts the point on the tube.
+            Surface::Torus(_, big, small) => {
+                let off = |signed: f64| ((signed - big).hypot(z) - small).abs();
+                match u {
+                    Some(u) if off(-rho) < off(rho) => (Some(u + PI), z.atan2(-rho - big)),
+                    _ => (u, z.atan2(rho - big)),
+                }
+            }
         }
     }
 
@@ -455,6 +463,18 @@ mod tests {
         // hemisphere radius 2 on its disc
         let dome = Face { surface: Surface::Sphere(frame(0.0), 2.0), loops: vec![ring(0.0, 2.0, true)], reversed: false };
         close(volume(&[dome, disc(0.0, 2.0, false)]).unwrap(), 2.0 / 3.0 * PI * 8.0);
+    }
+
+    /// Ring 1, tube 2: at tube angle 150° the signed radius is 1 + 2·cos 150° < 0, so the point lies across the axis from u = 0.
+    #[test]
+    fn a_point_on_the_inner_sheet_of_a_spindle_torus_keeps_its_place() {
+        let torus = Surface::Torus(frame(0.0), 1.0, 2.0);
+        let v = 150f64.to_radians();
+        let p = [1.0 + 2.0 * v.cos(), 0.0, 2.0 * v.sin()];
+        assert!(p[0] < 0.0);
+        let (u, back_v) = torus.uv(p);
+        let back = torus.at(u.unwrap(), back_v).0;
+        for k in 0..3 { assert!((back[k] - p[k]).abs() < 1e-9, "{p:?} -> {back:?}"); }
     }
 
     #[test]
