@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Blocks a commit that adds a key, token, private key or a file that must never be committed. Enable once per clone:
+#   git config core.hooksPath .githooks
+# The scanner never prints a secret, only the file, line, rule and a masked prefix. Bypass (--no-verify) only for a documented placeholder.
+exec node "$(git rev-parse --show-toplevel)/tools/secret-scan/scan.mjs" --staged
