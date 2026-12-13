@@ -218,3 +218,31 @@ Fine as they are: published constants (key profiles, XML entities, protocol flag
 - [x] hyperspectral MapChemistry, Indian Pines, release binary: angle map equals numpy to 0.0000 deg; ROC area of "small angle to the
       class mean" 0.83 / 0.68 / 0.98 (classes 11 / 2 / 14). The reference is the mean of the same labelled pixels, so this is not a held-out score.
 - [x] Store merge (repo zsei_data → host): 428 methodologies added by name (registers at next start); 63 tools.
+
+## 16. Missing from the sections above until checked on 2026-12-13
+Operator asks:
+- [ ] Judge the 314 removed functions (docs/OZONE_DROPPED_FUNCTIONS_2026-12-13.md) against real-data evidence; relabel register rows that are
+      wrongly marked invented / canned / dropped / real.
+- [ ] Review ZCode's modality work and mine for numbers worked out by hand; replace each expectation with an independent reference.
+- [ ] Review every modality's action arms again, not only the rows the register lists.
+- [ ] Confirmation requests UI: the look and the buttons are dated. The listed ones are from October / November, matched on "child" / "minor"
+      for a clock model, and their judgement failed (0 of 1 chunks) — show that, and review the matching.
+- [ ] Link docs/, the source and pipeline folders and the transcript digests into the workspace so they are graphed.
+- [ ] Create or refine methodologies from the project guides (zero-shot expansion, call-site review, live surgery, test guides, span-out,
+      compaction, reverse engineering) through methodology creation; confirm retrieval (a keyword query for six topics returned nothing).
+- [ ] The work order: the walk started today was lost to the usage switch and restarts; it must hold this checklist natively.
+Seen live, not fixed:
+- [ ] Paused queue full of "Resolve overdue item: Resolve overdue item: …" nested into itself.
+- [ ] Stale-code signals point at throwaway files under /tmp/e2e_*.
+- [ ] UI screen error: Cannot read properties of undefined (reading 'providers').
+- [ ] An absent agent costs 305 s on EVERY call: once known absent it should be skipped at once.
+- [ ] OpenRouter free daily quota runs out; local bitnet is slow.
+- [ ] audio chords not compared on real music; EKF / UKF noise values not fitted; thresholds of today's rules not calibrated.
+Today's changes not yet checked:
+- [ ] Fields that became absent (null) may still be read as numbers by the UI, the host or other pipelines; `notes` is not shown anywhere.
+- [ ] The desktop AppImage must be repackaged to carry the connect retry and lane settings (the web build alone does not).
+- [ ] uidocument/py needs the pyo3 crate.
+- [ ] Release the file claims held in the shared context.
+Old repo store (do not delete yet):
+- [ ] Only methodologies, tools, rule sets and pipelines were compared. Graphs, history, tasks, chat, consciousness files and captures in
+      zsei_data were NOT compared with the host store.
