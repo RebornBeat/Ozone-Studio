@@ -3630,7 +3630,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let faces: Vec<FaceInfo> = b.faces.iter().map(|f| {
         let pts: Vec<[f64; 3]> = f.edges.iter().filter_map(|eid| b.edges.iter().find(|e| e.id == *eid)).flat_map(|e| [e.v1, e.v2]).filter_map(|v| b.vertices.get(&v).copied()).collect();
         let c = if pts.is_empty() { [f64::NAN; 3] } else { let n = pts.len() as f64; [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n, pts.iter().map(|p| p[2]).sum::<f64>() / n] };
-        FaceInfo { face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, center_mm: c, adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
+        FaceInfo { face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, center_mm: f.centroid_mm.unwrap_or(c), adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
     }).collect();
     let edges: Vec<CADEdgeInfo> = b.edges.iter().map(|e| CADEdgeInfo { edge_id: e.id, body_id: e.faces.first().and_then(|f| face_body.get(f)).copied().unwrap_or(0), curve_type: ct(&e.curve), length_mm: e.length.unwrap_or(f64::NAN), start_vertex_id: e.v1, end_vertex_id: e.v2, adjacent_face_ids: e.faces.clone(), ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = b.vertices.iter().map(|(id, p)| VertexInfo { vertex_id: *id, position_mm: *p, adjacent_edge_ids: vedges.get(id).cloned().unwrap_or_default() }).collect();
@@ -3640,7 +3640,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         let pts: Vec<[f64; 3]> = vs.iter().filter_map(|v| b.vertices.get(v).copied()).collect();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for p in &pts { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
         let bb = if pts.is_empty() { CADBoundingBox::default() } else { let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]; CADBoundingBox { min_mm: lo, max_mm: hi, center_mm: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } };
-        SolidBodyInfo { open_surface_judgement: None, centroid_mm: None, body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: bd.volume_mm3.unwrap_or(f64::NAN), surface_area_mm2: { let fa: Vec<Option<f64>> = b.faces.iter().filter(|f| f.body == bd.id).map(|f| f.area_mm2).collect(); if !fa.is_empty() && fa.iter().all(|x| x.is_some()) { fa.iter().map(|x| x.unwrap()).sum() } else { f64::NAN } }, is_closed: bd.closed, bounding_box: bb }
+        SolidBodyInfo { open_surface_judgement: None, centroid_mm: bd.centroid_mm, body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: bd.volume_mm3.unwrap_or(f64::NAN), surface_area_mm2: bd.area_mm2.unwrap_or(f64::NAN), is_closed: bd.closed, bounding_box: bb }
     }).collect();
     let unrec: Vec<String> = b.faces.iter().filter(|f| matches!(st(&f.surface), SurfaceType::Unrecognised)).map(|f| format!("face #{}: {}", f.id, f.surface)).collect();
     // F9 (EDITED 2026-11-25): TOPOLOGY CHECKS (never a repair) — in a CLOSED solid every edge is run along exactly twice (two faces, or one face at its seam): once = open (gap), more = non-manifold
@@ -3648,8 +3648,8 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let bad: Vec<String> = b.edges.iter().filter(|e| e.faces.iter().any(|f| closed_bodies.contains(face_body.get(f).unwrap_or(&0))) && e.uses != 2).map(|e| format!("edge #{} used {} time(s)", e.id, e.uses)).collect();
     let mut notes = b.notes.clone();
     notes.push(format!("engine: native STEP Part-21 reader; {} entities; length unit {} (×{} → mm)", b.entity_count, b.unit, b.unit_to_mm));
-    notes.push(format!("C4: exact areas for {} of {} faces (PLANE faces bounded only by LINE edges, Newell); curved face areas are absent", b.faces.iter().filter(|f| f.area_mm2.is_some()).count(), b.faces.len()));
-    notes.push("face center_mm = mean of boundary vertices (not the surface centroid); body bounding box = vertex bounding box (curved faces may bulge beyond it)".into());
+    notes.push(format!("C4: exact areas for {} of {} faces (a face without one is on a surface or edge the integration does not build)", b.faces.iter().filter(|f| f.area_mm2.is_some()).count(), b.faces.len()));
+    notes.push("face center_mm = centroid of the face area where integrated, else mean of boundary vertices; body bounding box = vertex bounding box (curved faces may bulge beyond it)".into());
     notes.push(if bad.is_empty() { "topology check: every edge of the closed solids is used exactly twice".to_string() } else { format!("topology check: {} edges of closed solids are open or non-manifold (evidence, not repaired): {}", bad.len(), bad.join("; ")) });
     if !unrec.is_empty() { notes.push(format!("{} faces on surface entities the reader does not map (kept as Unrecognised): {}", unrec.len(), unrec.join("; "))); }
     if !b.parse_errors.is_empty() { notes.push(format!("{} instances could not be parsed (kept out of the topology, listed): {}", b.parse_errors.len(), b.parse_errors.join(" | "))); }
@@ -3742,11 +3742,21 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let r = iges::read(&text);
     if r.type_counts.is_empty() { return CADModalityOutput { success: false, error: Some(format!("{file_path}: no IGES directory entries found")), ..Default::default() }; }
     let st = |n: &str| match n { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised };
-    let faces: Vec<FaceInfo> = r.faces.iter().map(|f| FaceInfo { face_id: f.de, body_id: f.shell.unwrap_or(0), surface_type: st(&f.surface), area_mm2: f64::NAN, center_mm: [f64::NAN; 3], adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.iter().map(|(e, i)| e * 10_000 + *i as u64).collect(), ..Default::default() }).collect();
+    let mut faces: Vec<FaceInfo> = r.faces.iter().map(|f| FaceInfo { face_id: f.de, body_id: f.shell.unwrap_or(0), surface_type: st(&f.surface), area_mm2: f64::NAN, center_mm: [f64::NAN; 3], adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.iter().map(|(e, i)| e * 10_000 + *i as u64).collect(), ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = r.vertices.iter().enumerate().map(|(i, p)| VertexInfo { vertex_id: i as u64 + 1, position_mm: *p, adjacent_edge_ids: vec![] }).collect();
     let mut notes = r.notes.clone(); notes.push(format!("engine: native IGES reader; entity types {:?}; {} solids; {} faces; unit ×{} → mm; edge ids = edge-list DE × 10000 + index", r.type_counts, r.solids, r.faces.len(), r.unit_to_mm));
-    for (de, v) in iges::solid_volumes(&text) {
-        match v { Ok(v) => notes.push(format!("solid {de}: volume {v:.3} mm³ (integrated over its faces)")), Err(why) => notes.push(format!("solid {de}: no volume — {why}")) }
+    let mut bodies: Vec<SolidBodyInfo> = Vec::new();
+    for (de, v) in iges::solid_properties(&text) {
+        match v {
+            Ok(p) => {
+                notes.push(format!("solid {de}: volume {:.3} mm³, area {:.3} mm², centre of mass [{:.4}, {:.4}, {:.4}] mm, moments of inertia at unit density [{:.3}, {:.3}, {:.3}] mm⁵", p.volume, p.area, p.centroid[0], p.centroid[1], p.centroid[2], p.inertia[0], p.inertia[1], p.inertia[2]));
+                for (&id, &(area, centre)) in p.face_ids.iter().zip(&p.faces) {
+                    if let Some(f) = faces.iter_mut().find(|f| f.face_id == id) { f.area_mm2 = area; f.center_mm = centre; f.body_id = de; }
+                }
+                bodies.push(SolidBodyInfo { body_id: de, is_solid: true, is_closed: true, face_count: p.faces.len() as u32, volume_mm3: p.volume, surface_area_mm2: p.area, centroid_mm: Some(p.centroid), ..Default::default() });
+            }
+            Err(why) => notes.push(format!("solid {de}: no volume — {why}")),
+        }
     }
     if r.solids == 0 {
         for (n, v) in iges::skin_volumes(&text).into_iter().enumerate() {
@@ -3754,7 +3764,7 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         }
     }
     notes.push("face areas and centroids are not computed".into());
-    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "IGES".into(), source_path: Some(file_path.to_string()), faces, vertices, processing_notes: notes, ..Default::default() };
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "IGES".into(), source_path: Some(file_path.to_string()), faces, vertices, bodies, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 

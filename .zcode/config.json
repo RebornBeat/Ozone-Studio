@@ -11,7 +11,8 @@
           "OZONE_HOST": "http://127.0.0.1:50051",
           "OZONE_AGENT_NAME": "zcode",
           "OZONE_CONTEXT_DIR": "/home/rebornbeat/Projects/Ozone-Studio/.ozone-context"
-        }
+        },
+        "enabled": false
       },
       "ozone-mcp": {
         "type": "stdio",
@@ -24,7 +25,8 @@
           "OZONE_AGENT_NAME": "zcode",
           "OZONE_CONTEXT_DIR": "/home/rebornbeat/Projects/Ozone-Studio/.ozone-context",
           "OZONE_MCP_LINK_ROOTS": "/home/rebornbeat/Projects/Ozone-Studio"
-        }
+        },
+        "enabled": false
       }
     }
   }

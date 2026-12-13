@@ -116,32 +116,45 @@ impl Surface {
         match self { Surface::Free(s) => if along_u { s.breaks_u() } else { s.breaks_v() }, _ => Vec::new() }
     }
 
-    fn integrand(&self, u: f64, v: f64) -> f64 {
+    /// Every property's surface integrand: the first seven are fluxes of the outward normal (volume, ∫x dV, ∫x² dV per axis), the
+    /// last four are over the area itself.
+    fn integrand(&self, u: f64, v: f64) -> Sums {
         let (r, ru, rv) = self.at(u, v);
-        dot(r, cross(ru, rv)) / 3.0
+        let n = cross(ru, rv);
+        let a = dot(n, n).sqrt();
+        [dot(r, n) / 3.0, r[0] * r[0] * n[0] / 2.0, r[1] * r[1] * n[1] / 2.0, r[2] * r[2] * n[2] / 2.0, r[0].powi(3) * n[0] / 3.0, r[1].powi(3) * n[1] / 3.0, r[2].powi(3) * n[2] / 3.0, a, r[0] * a, r[1] * a, r[2] * a]
     }
 }
 
+pub type Sums = [f64; 11];
+const ZERO: Sums = [0.0; 11];
+fn add(a: Sums, b: Sums, k: f64) -> Sums { std::array::from_fn(|i| a[i] + k * b[i]) }
+
 /// 8-point Gauss-Legendre over [a, b], in 4 pieces
-fn integrate(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
+fn integrate(a: f64, b: f64, f: impl Fn(f64) -> Sums) -> Sums {
     const X: [f64; 4] = [0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363];
     const W: [f64; 4] = [0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
     let h = (b - a) / 4.0;
-    (0..4).map(|k| {
+    let mut out = ZERO;
+    for k in 0..4 {
         let (mid, half) = (a + h * (k as f64 + 0.5), h / 2.0);
-        (0..4).map(|i| W[i] * (f(mid + half * X[i]) + f(mid - half * X[i]))).sum::<f64>() * half
-    }).sum()
+        for i in 0..4 {
+            out = add(out, f(mid + half * X[i]), W[i] * half);
+            out = add(out, f(mid - half * X[i]), W[i] * half);
+        }
+    }
+    out
 }
 
 /// `integrate`, split at the places the surface is not smooth
-fn integrate_split(a: f64, b: f64, breaks: &[f64], f: impl Fn(f64) -> f64) -> f64 {
+fn integrate_split(a: f64, b: f64, breaks: &[f64], f: impl Fn(f64) -> Sums) -> Sums {
     let (lo, hi) = (a.min(b), a.max(b));
     let mut cuts: Vec<f64> = breaks.iter().copied().filter(|x| *x > lo && *x < hi).collect();
     cuts.sort_by(f64::total_cmp);
     cuts.dedup();
     let pts: Vec<f64> = std::iter::once(lo).chain(cuts).chain([hi]).collect();
-    let sum: f64 = pts.windows(2).map(|w| integrate(w[0], w[1], &f)).sum();
-    if a <= b { sum } else { -sum }
+    let sum = pts.windows(2).fold(ZERO, |acc, w| add(acc, integrate(w[0], w[1], &f), 1.0));
+    if a <= b { sum } else { add(ZERO, sum, -1.0) }
 }
 
 /// One trimming loop as points in order along it (closed: the last joins the first).
@@ -189,26 +202,30 @@ fn unwrap(s: &Surface, pts: &[P]) -> Result<(Vec<(f64, f64)>, i32, i32), String>
     Ok((out, tu, tv))
 }
 
-/// The face's share of the volume.
-fn flux(face: &Face) -> Result<f64, String> {
+/// A closed sphere or torus with no edges: the whole parameter rectangle.
+fn whole(s: &Surface, sense: f64) -> Result<Sums, String> {
+    let (lo, hi) = match s { Surface::Sphere(..) => (-PI / 2.0, PI / 2.0), Surface::Torus(..) => (0.0, TAU), _ => return Err("a face with no boundary that is not a whole sphere or torus".to_string()) };
+    let mut total = ZERO;
+    for k in 0..4 {
+        let (from, to) = (TAU * k as f64 / 4.0, TAU * (k + 1) as f64 / 4.0);
+        total = add(total, integrate(from, to, |u| integrate(lo, hi, |v| s.integrand(u, v))), 1.0);
+    }
+    Ok(std::array::from_fn(|i| if i < 7 { sense * total[i] } else { total[i] }))
+}
+
+/// The face's share of every property. Area terms come out positive whatever way the face points.
+fn flux(face: &Face) -> Result<Sums, String> {
     let s = &face.surface;
     let sense = if face.reversed { -1.0 } else { 1.0 };
     if face.loops.iter().all(|l| l.len() < 2) {
-        // no trimming: a closed surface on its own
-        return match *s {
-            Surface::Sphere(_, r) => Ok(sense * (4.0 / 3.0 * PI * r.powi(3))),
-            Surface::Torus(_, big, small) => Ok(sense * 2.0 * PI * PI * big * small * small),
-            _ => Err("a face with no boundary that is not a whole sphere or torus".to_string()),
-        };
+        return whole(s, sense);
     }
     let loops: Vec<(Vec<(f64, f64)>, i32, i32)> = face.loops.iter().filter(|l| l.len() > 1).map(|l| unwrap(s, l)).collect::<Result<_, _>>()?;
     let winds_u: i32 = loops.iter().map(|l| l.1).sum();
     let winds_v = loops.iter().any(|l| l.2 != 0);
     // a sphere bounded only by its own seam (one meridian, out and back) is the whole sphere
-    if let Surface::Sphere(_, r) = *s {
-        if winds_u == 0 && loops.iter().all(|l| l.0.iter().all(|p| (p.0 - l.0[0].0).abs() < 1e-6)) {
-            return Ok(sense * (4.0 / 3.0 * PI * r.powi(3)));
-        }
+    if matches!(s, Surface::Sphere(..)) && winds_u == 0 && loops.iter().all(|l| l.0.iter().all(|p| (p.0 - l.0[0].0).abs() < 1e-6)) {
+        return whole(s, sense);
     }
     if matches!(s, Surface::Free(_)) && winds_u != 0 {
         return Err("a spline or swept face that closes on a pole is not built".to_string());
@@ -222,14 +239,14 @@ fn flux(face: &Face) -> Result<f64, String> {
         _ => loops.first().and_then(|l| l.0.first()).map_or(0.0, |p| p.1),
     };
     let base_u = loops.first().and_then(|l| l.0.first()).map_or(0.0, |p| p.0);
-    let mut total = 0.0;
+    let mut total = ZERO;
     for (uv, _, _) in &loops {
         // the antiderivative across the direction of travel, and which coordinate travels
-        let at = |p: (f64, f64)| -> (f64, f64) {
+        let at = |p: (f64, f64)| -> (Sums, f64) {
             if winds_v {
                 (integrate_split(base_u, p.0, &breaks_u, |t| s.integrand(t, p.1)), p.1)
             } else {
-                (-integrate_split(base_v, p.1, &breaks_v, |t| s.integrand(p.0, t)), p.0)
+                (add(ZERO, integrate_split(base_v, p.1, &breaks_v, |t| s.integrand(p.0, t)), -1.0), p.0)
             }
         };
         // every edge is sampled in an even number of equal steps: each pair is one quadratic arc (exact to fourth order)
@@ -238,23 +255,52 @@ fn flux(face: &Face) -> Result<f64, String> {
             let (fa, a) = at(uv[k]);
             if k + 2 < uv.len() {
                 let ((fm, m), (fb, b)) = (at(uv[k + 1]), at(uv[k + 2]));
-                total += (fa * (-3.0 * a + 4.0 * m - b) + 4.0 * fm * (b - a) + fb * (a - 4.0 * m + 3.0 * b)) / 6.0;
+                total = add(total, fa, (-3.0 * a + 4.0 * m - b) / 6.0);
+                total = add(total, fm, 4.0 * (b - a) / 6.0);
+                total = add(total, fb, (a - 4.0 * m + 3.0 * b) / 6.0);
                 k += 2;
             } else {
                 let (fb, b) = at(uv[k + 1]);
-                total += (fa + fb) / 2.0 * (b - a);
+                total = add(total, add(fa, fb, 1.0), (b - a) / 2.0);
                 k += 1;
             }
         }
     }
-    Ok(total)
+    // the boundary runs counter-clockwise about the face's own normal: seen from the surface's normal that flips with the face
+    Ok(std::array::from_fn(|i| if i < 7 { total[i] } else { sense * total[i] }))
 }
 
-pub fn volume(faces: &[Face]) -> Result<f64, String> {
-    let mut v = 0.0;
-    for f in faces { v += flux(f)?; }
-    Ok(v.abs())
+/// Properties of one solid at unit density.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Properties {
+    pub volume: f64,
+    pub area: f64,
+    pub centroid: P,
+    /// moments of inertia about the axes through the centroid
+    pub inertia: P,
+    /// (area, centroid of the area) per face, in the order given
+    pub faces: Vec<(f64, P)>,
+    /// the file's ids of those faces, where the caller knows them
+    pub face_ids: Vec<u64>,
 }
+
+pub fn properties(faces: &[Face]) -> Result<Properties, String> {
+    let mut total = ZERO;
+    let mut per_face = Vec::new();
+    for f in faces {
+        let one = flux(f)?;
+        per_face.push((one[7], [one[8] / one[7], one[9] / one[7], one[10] / one[7]]));
+        total = add(total, one, 1.0);
+    }
+    // an inside-out shell gives every volume integral the other sign
+    let sign = if total[0] < 0.0 { -1.0 } else { 1.0 };
+    let volume = sign * total[0];
+    let centroid = [0, 1, 2].map(|i| sign * total[1 + i] / volume);
+    let second = [0, 1, 2].map(|i| sign * total[4 + i] - volume * centroid[i] * centroid[i]);
+    Ok(Properties { volume, area: total[7], centroid, inertia: [second[1] + second[2], second[0] + second[2], second[0] + second[1]], faces: per_face, face_ids: Vec::new() })
+}
+
+pub fn volume(faces: &[Face]) -> Result<f64, String> { Ok(properties(faces)?.volume) }
 
 /// Points along a circle of `frame` from `a` to `b`, counter-clockwise about its axis (a == b: the whole circle).
 pub fn arc(frame: &Frame, radius: f64, a: P, b: P) -> Loop {
@@ -428,10 +474,10 @@ impl Reader<'_> {
 }
 
 /// Volume (mm³) of the body whose faces are `faces`; `k` converts the file's length unit to mm.
-pub fn step_volume(ents: &BTreeMap<u64, Ent>, faces: &[u64], k: f64) -> Result<f64, String> {
+pub fn step_properties(ents: &BTreeMap<u64, Ent>, faces: &[u64], k: f64) -> Result<Properties, String> {
     let r = Reader { ents, k };
     let built: Vec<Face> = faces.iter().map(|&f| r.face(f)).collect::<Result<_, _>>()?;
-    volume(&built)
+    properties(&built)
 }
 
 #[cfg(test)]

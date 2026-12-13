@@ -90,6 +90,7 @@ impl Records {
 
     fn surface(&self, de: u64) -> Result<Surface, String> {
         let kind = self.kind(de);
+        if kind == 128 { return Ok(Surface::Free(std::rc::Rc::new(self.spline_surface(de)?))); }
         if !matches!(kind, 190 | 192 | 194 | 196 | 198) { return Err(format!("surface type {kind} is not built")); }
         let origin = self.triple(self.ptr(de, 1)?, 1)?.map(|c| c * self.k);
         // the direction entity at parameter `i`, or the given default when it is absent
@@ -128,6 +129,13 @@ impl Records {
                 let f = Frame::new(place([cx, cy, z]), turn([0.0, 0.0, 1.0]), turn([1.0, 0.0, 0.0])).ok_or("an arc with no plane")?;
                 Ok(solid::arc(&f, radius, at(4)?, at(6)?))
             }
+            126 => {
+                // between its own parameter limits; the matrix applies to the control points
+                let (curve, range) = self.spline_curve(de)?;
+                let Curve::Spline { degree, ctrl, weights, knots } = curve else { return Err("not a spline".to_string()) };
+                let curve = Curve::Spline { degree, ctrl: ctrl.into_iter().map(place).collect(), weights, knots };
+                Ok((0..=180).map(|i| curve.at(range.0 + (range.1 - range.0) * i as f64 / 180.0)).collect())
+            }
             other => Err(format!("curve type {other} is not built")),
         }
     }
@@ -156,13 +164,15 @@ impl Records {
         Ok((surface, loops, uses))
     }
 
-    fn solid_volume(&self, de: u64) -> Result<f64, String> {
+    fn solid_properties(&self, de: u64) -> Result<solid::Properties, String> {
         let mut shells = vec![(self.ptr(de, 1)?, self.num(de, 2)? != 0.0)];
         for i in 0..self.num(de, 3).unwrap_or(0.0) as usize { shells.push((self.ptr(de, 4 + 2 * i)?, self.num(de, 5 + 2 * i)? != 0.0)); }
         let mut raw = Vec::new();
+        let mut ids = Vec::new();
         for (shell, shell_same) in shells {
             for i in 0..self.num(shell, 1)? as usize {
                 let (face, same) = (self.ptr(shell, 2 + 2 * i)?, self.num(shell, 3 + 2 * i)? != 0.0);
+                ids.push(face);
                 raw.push((self.face(face).map_err(|w| format!("face {face}: {w}"))?, same != shell_same));
             }
         }
@@ -183,7 +193,9 @@ impl Records {
             if flip && reversed { for l in loops.iter_mut() { l.reverse(); if !l.is_empty() { l.rotate_right(1); } } }
             Face { surface, loops, reversed }
         }).collect();
-        solid::volume(&faces)
+        let mut p = solid::properties(&faces)?;
+        p.face_ids = ids;
+        Ok(p)
     }
 }
 
@@ -218,6 +230,19 @@ impl Records {
         Ok(Free::Spline { du: m1, dv: m2, control, weights, ku, kv })
     }
 
+    /// a 126 spline as written (no matrix, no units) and its parameter limits
+    fn spline_curve(&self, de: u64) -> Result<(Curve, (f64, f64)), String> {
+        let (k, deg) = (self.num(de, 1)? as usize, self.num(de, 2)? as usize);
+        let mut at = 7;
+        let mut take = |n: usize| -> Result<Vec<f64>, String> { let v = (at..at + n).map(|i| self.num(de, i)).collect(); at += n; v };
+        let knots = take(k + deg + 2)?;
+        let weights = take(k + 1)?;
+        let pts = take(3 * (k + 1))?;
+        let range = take(2)?;
+        let ctrl = pts.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+        Ok((Curve::Spline { degree: deg, ctrl, weights, knots }, (range[0], range[1])))
+    }
+
     /// a parameter-space curve as (u, v) samples, one list per boundary curve (model units are NOT applied: these are parameters)
     fn parameter_pieces(&self, de: u64, out: &mut Vec<Vec<(f64, f64)>>) -> Result<(), String> {
         match self.kind(de) {
@@ -227,15 +252,8 @@ impl Records {
                 out.push((0..=64).map(|i| { let t = i as f64 / 64.0; (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) }).collect());
             }
             126 => {
-                let (k, deg) = (self.num(de, 1)? as usize, self.num(de, 2)? as usize);
-                let mut at = 7;
-                let mut take = |n: usize| -> Result<Vec<f64>, String> { let v = (at..at + n).map(|i| self.num(de, i)).collect(); at += n; v };
-                let knots = take(k + deg + 2)?;
-                let weights = take(k + 1)?;
-                let pts = take(3 * (k + 1))?;
-                let range = take(2)?;
-                let ctrl = pts.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
-                out.push(iges_skin::sample(&Curve::Spline { degree: deg, ctrl, weights, knots }, range[0], range[1]));
+                let (curve, range) = self.spline_curve(de)?;
+                out.push(iges_skin::sample(&curve, range.0, range.1));
             }
             100 => {
                 let (cx, cy) = (self.num(de, 2)?, self.num(de, 3)?);
@@ -287,11 +305,11 @@ pub fn skin_volumes(text: &str) -> Vec<Result<f64, String>> {
 }
 
 /// (solid DE, its volume in mm³ or why there is none)
-pub fn solid_volumes(text: &str) -> Vec<(u64, Result<f64, String>)> {
+pub fn solid_properties(text: &str) -> Vec<(u64, Result<solid::Properties, String>)> {
     let r = Records::new(text);
     let mut solids: Vec<u64> = r.ent.iter().filter(|(_, e)| e.0 == 186).map(|(de, _)| *de).collect();
     solids.sort_unstable();
-    solids.into_iter().map(|de| (de, r.solid_volume(de))).collect()
+    solids.into_iter().map(|de| (de, r.solid_properties(de))).collect()
 }
 
 #[cfg(test)]
@@ -377,9 +395,9 @@ mod volume_tests {
             (514, "3,27,1,29,0,31,1".into()),  // 33
             (186, "33,1,0".into()),            // 35
         ];
-        let v = solid_volumes(&file(&ent));
+        let v = solid_properties(&file(&ent));
         assert_eq!(v.len(), 1);
-        let got = v[0].1.clone().unwrap();
+        let got = v[0].1.clone().unwrap().volume;
         assert!((got - 20.0 * std::f64::consts::PI).abs() < 1e-6, "{got}");
     }
 }

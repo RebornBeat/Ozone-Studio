@@ -64,12 +64,15 @@ fn names(e: &Ent) -> Vec<String> { if e.name == "COMPLEX" { e.parts.iter().map(|
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct StepFace { pub reversed: bool, pub cylinder_radius_mm: Option<f64>, pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64>, /// C4 (2026-11-25): each bound's vertex ids in loop order (orientation applied) + whether it is the outer bound + whether every edge of it is a LINE
     pub loops: Vec<(bool, Vec<u64>, bool)>, /// exact area for a PLANE face bounded only by LINE edges (Newell, outer − holes); None otherwise
-    pub area_mm2: Option<f64> }
+    pub area_mm2: Option<f64>, /// centroid of the face's own area
+    pub centroid_mm: Option<[f64; 3]> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct StepEdge { pub id: u64, pub v1: u64, pub v2: u64, pub curve: String, pub length: Option<f64>, pub faces: Vec<u64>, /// how many times face loops run along it (a seam: twice by one face)
     pub uses: usize }
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct StepBody { pub id: u64, pub name: String, pub closed: bool, pub faces: Vec<u64>, pub volume_mm3: Option<f64> }
+pub struct StepBody { pub id: u64, pub name: String, pub closed: bool, pub faces: Vec<u64>, pub volume_mm3: Option<f64>,
+    /// area, centre of mass and moments of inertia at unit density, from the same integration as the volume
+    pub area_mm2: Option<f64>, pub centroid_mm: Option<[f64; 3]>, pub inertia_mm5: Option<[f64; 3]> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Brep { pub bodies: Vec<StepBody>, pub faces: Vec<StepFace>, pub edges: Vec<StepEdge>, pub vertices: BTreeMap<u64, [f64; 3]>, pub unit_to_mm: f64, pub unit: String, pub entity_count: usize, pub entity_types: BTreeMap<String, usize>, pub parse_errors: Vec<String>, pub notes: Vec<String> }
 
@@ -120,7 +123,7 @@ mod volume_tests {
         let plane = |id: u64, nz: f64, v: u64| StepFace { id, surface: "PLANE".into(), normal: Some([0.0, 0.0, nz]), loops: vec![(true, vec![v], false)], area_mm2: Some(8.0 * pi), ..Default::default() };
         let cyl = |id: u64, r: f64, reversed: bool| StepFace { id, surface: "CYLINDRICAL_SURFACE".into(), reversed, cylinder_radius_mm: Some(r), area_mm2: Some(2.0 * pi * r * 5.0), ..Default::default() };
         b.faces = vec![plane(10, -1.0, 1), plane(11, 1.0, 2), cyl(12, 3.0, false), cyl(13, 1.0, true)];
-        let body = StepBody { id: 1, name: "tube".into(), closed: true, faces: vec![10, 11, 12, 13], volume_mm3: None };
+        let body = StepBody { id: 1, name: "tube".into(), closed: true, faces: vec![10, 11, 12, 13], volume_mm3: None, area_mm2: None, centroid_mm: None, inertia_mm5: None };
         assert!((body_volume_mm3(&b, &body).unwrap() - 40.0 * pi).abs() < 1e-9);
         b.faces[2].cylinder_radius_mm = None;
         assert!(body_volume_mm3(&b, &body).is_err());
@@ -151,7 +154,7 @@ pub fn brep(text: &str) -> Brep {
             "SHELL_BASED_SURFACE_MODEL" => (false, e.args.get(1).map(refs).unwrap_or_default()),
             _ => continue,
         };
-        let mut body = StepBody { id: *id, name: match e.args.first() { Some(Val::Str(s)) => s.clone(), _ => String::new() }, closed, faces: vec![], volume_mm3: None };
+        let mut body = StepBody { id: *id, name: match e.args.first() { Some(Val::Str(s)) => s.clone(), _ => String::new() }, closed, faces: vec![], volume_mm3: None, area_mm2: None, centroid_mm: None, inertia_mm5: None };
         for sh in shells { if let Some(s) = get(sh) { if s.name == "CLOSED_SHELL" || s.name == "OPEN_SHELL" || s.name == "ORIENTED_CLOSED_SHELL" { for f in s.args.get(1).map(refs).unwrap_or_default() { body.faces.push(f); face_body.insert(f, *id); } } } }
         b.bodies.push(body);
     }
@@ -230,17 +233,26 @@ pub fn brep(text: &str) -> Brep {
     }
     b.notes.push(format!("C5 analytic: {c5} faces got exact areas (full-circle discs/washers, full cylinder bands); the areas of other curved faces and all centroids are absent"));
     for body in b.bodies.clone() {
-        // the general integral (any trim); the earlier closed form for planes and full bands stays as the fallback
-        match super::solid::step_volume(&ents, &body.faces, k).or_else(|why| body_volume_mm3(&b, &body).map_err(|_| why)) {
-            Ok(v) if body.closed => {
-                if let Some(held) = b.bodies.iter_mut().find(|x| x.id == body.id) { held.volume_mm3 = Some(v); }
-                b.notes.push(format!("body #{}: volume {v:.3} mm³ (integrated over its faces)", body.id));
+        // the general integral (any trim); the earlier closed form for planes and full bands stays as the volume's fallback
+        match super::solid::step_properties(&ents, &body.faces, k) {
+            Ok(p) => {
+                for (&face, &(area, centroid)) in body.faces.iter().zip(&p.faces) {
+                    if let Some(f) = b.faces.iter_mut().find(|f| f.id == face) { f.area_mm2 = Some(area); f.centroid_mm = Some(centroid); }
+                }
+                if let Some(held) = b.bodies.iter_mut().find(|x| x.id == body.id) {
+                    held.area_mm2 = Some(p.area);
+                    if body.closed { held.volume_mm3 = Some(p.volume); held.centroid_mm = Some(p.centroid); held.inertia_mm5 = Some(p.inertia); }
+                }
+                if body.closed { b.notes.push(format!("body #{}: volume {:.3} mm³, area {:.3} mm², centre of mass [{:.4}, {:.4}, {:.4}] mm, moments of inertia at unit density [{:.3}, {:.3}, {:.3}] mm⁵", body.id, p.volume, p.area, p.centroid[0], p.centroid[1], p.centroid[2], p.inertia[0], p.inertia[1], p.inertia[2])); }
+                else { b.notes.push(format!("body #{}: area {:.3} mm²; no volume — the body is not closed", body.id, p.area)); }
             }
-            Ok(_) => b.notes.push(format!("body #{}: no volume — the body is not closed", body.id)),
-            Err(why) => b.notes.push(format!("body #{}: no volume — {why}", body.id)),
+            Err(why) => match body_volume_mm3(&b, &body) {
+                Ok(v) if body.closed => { if let Some(held) = b.bodies.iter_mut().find(|x| x.id == body.id) { held.volume_mm3 = Some(v); } b.notes.push(format!("body #{}: volume {v:.3} mm³ (planes and full bands)", body.id)); }
+                _ => b.notes.push(format!("body #{}: no volume — {why}", body.id)),
+            },
         }
     }
-    b.notes.push("Tier 1 (read + topology): face areas beyond the C4/C5 exact cases, surface centroids and arc/spline edge lengths are NOT measured here — left absent".into());
+    b.notes.push("Tier 1 (read + topology): arc/spline edge lengths are NOT measured here — left absent".into());
     b
 }
 
