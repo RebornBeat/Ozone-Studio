@@ -8,6 +8,8 @@
 //!
 //! Exit code 0 on success, 1 on any failure (the JSON still says why).
 
+#[path = "../../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 use std::io::Read;
 
 use serde_json::{json, Value};
@@ -42,6 +44,10 @@ fn read_input() -> Result<String, String> {
 }
 
 fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("uidocument", source_graph::record_starts) {
+        return;
+    }
     let raw = match read_input() {
         Ok(r) => r,
         Err(e) => {

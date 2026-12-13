@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 mod pcap;    // 2026-12-03: native pcap / pcapng reader
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 mod mrt;      // 2026-12-03: native MRT (RFC 6396) routing-table reader
@@ -3743,6 +3745,10 @@ fn segment_from_edges(nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge], se
 }
 
 fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("network", source_graph::record_starts) {
+        return;
+    }
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
     let mut i = 1;

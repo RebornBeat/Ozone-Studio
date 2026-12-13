@@ -181,6 +181,42 @@ pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::V
     Ok(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments, "rendered": rendered, "affected": affected }))
 }
 
+/// The parts of a record-shaped file: FASTA records, SDF molecules, otherwise every line (formats whose unit is the line, or XML / JSON
+/// text where a line is the finest safe unit).
+pub fn record_starts(text: &str, _kind: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.iter().any(|l| l.starts_with('>')) {
+        return lines.iter().enumerate().filter_map(|(i, l)| l.strip_prefix('>').map(|h| (i + 1, h.split_whitespace().next().unwrap_or("").to_string()))).collect();
+    }
+    if lines.iter().any(|l| l.trim() == "$$$$") {
+        return std::iter::once(0).chain(lines.iter().enumerate().filter(|(_, l)| l.trim() == "$$$$").map(|(i, _)| i + 1))
+            .filter_map(|i| lines.get(i).map(|l| (i + 1, l.trim().to_string()))).collect();
+    }
+    (0..lines.len()).map(|i| (i + 1, String::new())).collect()
+}
+
+/// A `Source` action given to any modality pipeline, handled before the crate reads its own actions: `{"action":{"Source":{"op":…}}}`
+/// (or `{"type":"Source","op":…}`), bare or inside the host's `{data, context}` envelope. True = handled and printed.
+pub fn intercept(modality: &str, starts: Starts) -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(raw) = args.windows(2).find(|w| w[0] == "--input").map(|w| w[1].clone()) else { return false };
+    let raw = match raw.strip_prefix('@') {
+        Some(p) => match std::fs::read_to_string(p) { Ok(t) => t, Err(_) => return false },
+        None => raw,
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return false };
+    let v = v.get("data").filter(|_| v.get("context").is_some()).unwrap_or(&v);
+    let action = v.get("action").unwrap_or(v);
+    let op = action.get("Source").and_then(|s| s.get("op")).or_else(|| action.get("op").filter(|_| action.get("type").and_then(|t| t.as_str()) == Some("Source")));
+    let Some(op) = op else { return false };
+    let out = match serde_json::from_value::<SourceOp>(op.clone()).map_err(|e| e.to_string()).and_then(|op| run(modality, op, starts)) {
+        Ok(source) => serde_json::json!({ "success": true, "source": source }),
+        Err(e) => serde_json::json!({ "success": false, "error": e }),
+    };
+    println!("{out}");
+    true
+}
+
 /// Text: one segment per sentence or line, losslessly (a cut after `. ! ?` followed by white space, and at every line start).
 pub fn sentence_starts(text: &str) -> Vec<usize> {
     let b = text.as_bytes();
@@ -237,6 +273,13 @@ mod tests {
     fn an_edit_names_the_parts_that_mention_it() {
         let d = build("fn a() {}\nfn b() { a() }\nfn ab() {}\n", &[(1, "a".into()), (2, "b".into()), (3, "ab".into())], None);
         assert_eq!(mentions(&d, "a", 1), vec![2], "whole words only");
+    }
+
+    #[test]
+    fn records_are_the_parts_of_record_files() {
+        assert_eq!(record_starts(">a x\nAC\n>b\nGT\n", ""), vec![(1, "a".to_string()), (3, "b".to_string())]);
+        assert_eq!(record_starts("m1\n$$$$\nm2\n$$$$\n", ""), vec![(1, "m1".to_string()), (3, "m2".to_string())]);
+        assert_eq!(record_starts("x\ny\n", "").len(), 2);
     }
 
     #[test]

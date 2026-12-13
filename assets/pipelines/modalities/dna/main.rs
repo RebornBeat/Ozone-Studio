@@ -20,6 +20,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo parse for the graph tool)
 #[path = "../../shared/xml.rs"]
 mod xml;       // the shared native XML reader
@@ -3456,6 +3458,10 @@ fn generate_graph_id() -> u64 {
 
 #[tokio::main]
 async fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("dna", source_graph::record_starts) {
+        return;
+    }
     let args: Vec<String> = env::args().collect();
     let mut input_json = String::new();
     let mut ai = 1usize;

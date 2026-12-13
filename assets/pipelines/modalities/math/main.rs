@@ -33,6 +33,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
@@ -4259,6 +4261,10 @@ fn parse_cli_input() -> Result<Value, String> {
 
 #[tokio::main]
 async fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("math", source_graph::record_starts) {
+        return;
+    }
     let input: Value = match parse_cli_input() {
         Ok(v) => v,
         Err(e) => {

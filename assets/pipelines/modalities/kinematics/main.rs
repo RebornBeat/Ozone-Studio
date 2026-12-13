@@ -23,6 +23,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Kinematics/
 
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/capture.rs"]
@@ -3273,6 +3275,10 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("kinematics", source_graph::record_starts) {
+        return;
+    }
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
     let mut i = 1;

@@ -26,6 +26,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 mod structure;   // 2026-11-26: WIRED — native PDB / mmCIF / FASTA parsing, chain geometry, every CA–CA contact, secondary structure, mass, pI, global alignment (was written but never declared, so never compiled or used)
 mod seqprops;   // 2026-11-25: native protein sequence properties (port of the Biopython ProtParam methods; RDKit/Biopython removed path)
 use std::env;
@@ -3410,6 +3412,10 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("proteomics", source_graph::record_starts) {
+        return;
+    }
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
     let mut i = 1;

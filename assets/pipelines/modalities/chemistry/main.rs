@@ -21,6 +21,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: edit the file on the graph
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
@@ -2300,6 +2302,10 @@ fn generate_graph_id() -> u64 {
 
 #[tokio::main]
 async fn main() {
+    // graph-first editing, shared by every modality (shared/source_graph.rs)
+    if source_graph::intercept("chemistry", source_graph::record_starts) {
+        return;
+    }
     let args: Vec<String> = env::args().collect();
     let mut input_json = String::new();
     let mut ai = 1usize;
