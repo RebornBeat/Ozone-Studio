@@ -1069,6 +1069,25 @@ struct SpanOutRequest {
     workspace_id: Option<u64>,
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct InScopeRequest {
+    ids: Vec<u64>,
+    #[serde(default)]
+    project_id: Option<u64>,
+    #[serde(default)]
+    workspace_id: Option<u64>,
+}
+
+/// POST /context/in_scope — which of these containers belong to the project / workspace (or are global). Read-only.
+async fn context_in_scope(State(state): State<Arc<AppState>>, Json(req): Json<InScopeRequest>) -> Json<serde_json::Value> {
+    let runtime = state.runtime.read().await;
+    let store: Arc<dyn crate::orchestrator::StoreAccess> = Arc::new(crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() });
+    drop(runtime);
+    let scope = crate::orchestrator::span_out::SpanScope { project_id: req.project_id, workspace_id: req.workspace_id };
+    let kept = crate::orchestrator::span_out::in_scope(&store, &scope, req.ids).await;
+    Json(serde_json::json!({"success": true, "ids": kept}))
+}
+
 /// POST /context/span_out — run the ONE span-out algorithm (best-first, token-budgeted, per-modality
 /// fan-out of modality graph files) from given seeds and return what it packed: each item with its
 /// score, hops, how it was reached and — for modality graphs — the `fanout` evidence (entries,
@@ -6530,6 +6549,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/task/resume_run", post(resume_paused_run))
         .route("/task/pause_info", post(task_pause_info))
         .route("/context/span_out", post(context_span_out))
+        .route("/context/in_scope", post(context_in_scope))
         .route("/graph/component", post(graph_component))
         .route("/ripple/meta/status", get(ripple_meta_status))
         .route("/marketplace/overview", get(marketplace_overview))

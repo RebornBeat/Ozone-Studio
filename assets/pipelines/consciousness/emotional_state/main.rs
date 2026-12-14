@@ -56,7 +56,9 @@ impl EmotionalStore {
         }
         
         if let Ok(content) = std::fs::read_to_string(path.join("emotional_history.json")) {
-            if let Ok(history) = serde_json::from_str(&content) {
+            if let Ok(mut history) = serde_json::from_str::<Vec<EmotionalState>>(&content) {
+                // oldest first, whatever order the file holds (it used to be written newest first, so the order flipped on every load)
+                history.sort_by_key(|s| (s.timestamp, s.state_id));
                 self.history = history;
             }
         }
@@ -77,8 +79,7 @@ impl EmotionalStore {
         }
         
         // the whole history is kept (the old write deleted all but the last 100)
-        let recent_history: Vec<_> = self.history.iter().rev().cloned().collect();
-        if let Ok(content) = serde_json::to_string_pretty(&recent_history) {
+        if let Ok(content) = serde_json::to_string_pretty(&self.history) {
             let _ = std::fs::write(path.join("emotional_history.json"), content);
         }
         

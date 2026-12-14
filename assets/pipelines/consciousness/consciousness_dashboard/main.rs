@@ -77,6 +77,23 @@ impl DashboardStore {
     }
     
     /// `None` = no emotional state has been written yet (was a canned "curious" 0.6).
+    /// Every recorded emotional state, oldest first: its leading emotion and intensity. A state with no emotion is left out, not filled.
+    fn load_emotional_history(&self) -> Vec<EmotionalHistoryEntry> {
+        let path = Path::new(&self.storage_path).join("emotional_history.json");
+        let states: Vec<serde_json::Value> = std::fs::read_to_string(path).ok().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
+        let mut entries: Vec<EmotionalHistoryEntry> = states.iter().filter_map(|s| {
+            let first = s.get("primary_emotions")?.get(0)?;
+            let emotion = first.get("emotion")?;
+            Some(EmotionalHistoryEntry {
+                timestamp: s.get("timestamp")?.as_u64()?,
+                emotion: emotion.as_str().map(str::to_string).unwrap_or_else(|| emotion.to_string()),
+                intensity: first.get("intensity")?.as_f64()? as f32,
+            })
+        }).collect();
+        entries.sort_by_key(|e| e.timestamp);
+        entries
+    }
+
     fn load_emotional_state(&self) -> Option<EmotionalDisplayState> {
         let path = Path::new(&self.storage_path);
         
@@ -134,7 +151,7 @@ impl DashboardStore {
                             if status == "pending" {
                                 Some(PendingDecisionSummary {
                                     task_summary: d.get("task_summary")?.as_str()?.to_string(),
-                                    ethical_score: d.get("ethical_score")?.as_f64()? as f32,
+                                    ethical_score: d.get("ethical_score").and_then(|x| x.as_f64()).map(|x| x as f32),
                                     emotional_response: d.get("emotional_response").and_then(|e| e.as_str()).map(str::to_string),
                                     decision_status: "pending".to_string(),
                                 })
@@ -199,7 +216,8 @@ pub struct EmotionalHistoryEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingDecisionSummary {
     pub task_summary: String,
-    pub ethical_score: f32,
+    /// absent: the records carry no score since 2026-12-14 (older ones may)
+    pub ethical_score: Option<f32>,
     pub emotional_response: Option<String>,
     pub decision_status: String,
 }
@@ -357,7 +375,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
             
             let expanded = ExpandedConsciousnessView {
                 full_emotional_state: store.load_emotional_state(),
-                emotional_history: Vec::new(), // no history is read here (two invented entries removed)
+                emotional_history: store.load_emotional_history(),
                 thought_stream_preview: None,
                 current_i_loop_question: None,
                 pending_decisions: store.get_pending_decisions(),

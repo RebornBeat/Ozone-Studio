@@ -177,7 +177,7 @@ pub mod consciousness_hooks {
     /// gate-decision history (the old hook record carried no task id).
     pub fn gate_for_task(task_id: u64, task_summary: &str, user_id: u64) -> GateDecision {
         let rec = crate::consciousness::store::pre_task_gate(task_id, task_summary, user_id);
-        let proceed = rec.decision == "proceed";
+        let proceed = rec.decision != "decline";
         GateDecision {
             proceed,
             decision: if proceed { "Proceed" } else { "Decline" }.to_string(),

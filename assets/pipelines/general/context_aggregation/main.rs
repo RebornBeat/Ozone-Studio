@@ -197,6 +197,20 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
     Ok(body.get("result").cloned().unwrap_or(serde_json::Value::Null))
 }
 
+/// The ids that belong to the step's project / workspace (host scope rule). A failed check is an error: unscoped content is never shown
+/// in its place.
+async fn ids_in_scope(ids: Vec<u64>, project_id: Option<u64>, workspace_id: Option<u64>) -> Result<Vec<u64>, String> {
+    if (project_id.is_none() && workspace_id.is_none()) || ids.is_empty() {
+        return Ok(ids);
+    }
+    let body: serde_json::Value = http_client()
+        .post(format!("{}/context/in_scope", ozone_host())).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default()).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
+        .json(&serde_json::json!({"ids": ids, "project_id": project_id, "workspace_id": workspace_id}))
+        .send().await.map_err(|e| format!("scope check failed: {e}"))?
+        .json().await.map_err(|e| format!("scope check reply unreadable: {e}"))?;
+    body.get("ids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).ok_or_else(|| format!("scope check returned no ids: {body}"))
+}
+
 /// Fetch one container's full content by id. Returns None on any failure
 /// (not-found, host unreachable, etc.) — callers treat a miss as "no
 /// context from this source" rather than aborting the whole aggregation.
@@ -887,6 +901,8 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                     ids.push(id);
                 }
             }
+            // what is SHOWN is scoped to the step's project / workspace; this request's own attachments are added back below
+            let mut ids = ids_in_scope(ids, project_id, workspace_id).await?;
             // known_seed_ids are exactly-known real containers from this
             // request's own attachments — include them in the final
             // resolved set directly, not just as traversal starting

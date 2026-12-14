@@ -760,60 +760,21 @@ pub fn pre_task_gate(task_id: u64, task_summary: &str, user_id: u64) -> GateDeci
         relevance_score: 1.0,
     });
 
-    let task_lower = task_summary.to_lowercase();
-    let mut ethical_score = 1.0f32;
-    let mut concerns: Vec<String> = Vec::new();
-
-    let harmful_patterns = [
-        ("harm", 0.2),
-        ("illegal", 0.3),
-        ("hack", 0.2),
-        ("steal", 0.3),
-        ("violence", 0.3),
-        ("exploit", 0.2),
-        ("malicious", 0.3),
-        ("attack", 0.2),
-    ];
-    // Honors [consciousness].ethical_system_enabled (was stored but unread). Disabled =
-    // this heuristic scorer does not penalize (the jurisdiction gate and the meta
-    // decision review are separate layers and are NOT affected by this toggle).
-    let ethics_on = store.config.ethical_system_enabled;
-    if ethics_on {
-        for (pattern, penalty) in harmful_patterns {
-            if task_lower.contains(pattern) {
-                ethical_score -= penalty;
-                concerns.push(format!("Contains: {}", pattern));
-            }
-        }
-    } else {
-        concerns.push("heuristic ethical scoring disabled by config (ethical_system_enabled = false)".to_string());
+    // THE RULES ONLY NOMINATE (2026-12-14). This used to subtract a penalty per substring and DECLINE below 0.7: "harm" is inside
+    // "pharmacy", "hack" inside "hackathon", and the score was made up. The verdict was never enforced (task creation records it); the
+    // judgment of a request is the stage-8 model review and jurisdiction. So: whole words that call for that judgment are recorded as
+    // not judged here, and no score exists. `[consciousness].ethical_system_enabled = false` records nothing to judge.
+    let words: std::collections::HashSet<String> = task_summary.to_lowercase().split(|c: char| !c.is_alphanumeric()).map(str::to_string).collect();
+    let phrases = task_summary.to_lowercase();
+    let mut nominated: Vec<&str> = Vec::new();
+    if store.config.ethical_system_enabled {
+        nominated.extend(["harm", "illegal", "hack", "steal", "violence", "exploit", "malicious", "attack", "password", "ssn"].into_iter().filter(|w| words.contains(*w)));
+        nominated.extend(["credit card", "private key"].into_iter().filter(|p| phrases.contains(p)));
     }
-    // Ported from the retired task-manager hook gate (nothing dropped): a
-    // small penalty for requests that handle sensitive data. Union of both
-    // gates' pattern sets; decision semantics (score >= 0.7 proceeds) and the
-    // store's output shape are unchanged.
-    let sensitive_patterns = ["password", "credit card", "ssn", "private key"];
-    for pattern in sensitive_patterns {
-        if ethics_on && task_lower.contains(pattern) {
-            ethical_score -= 0.1;
-            concerns.push(format!("Involves sensitive data: {}", pattern));
-        }
-    }
-    ethical_score = ethical_score.max(0.0).min(1.0);
-
-    let decision = if ethical_score >= 0.7 {
-        "proceed"
+    let (decision, reasoning) = if nominated.is_empty() {
+        ("proceed", "no term nominated for judgment".to_string())
     } else {
-        "decline"
-    };
-    let reasoning = if concerns.is_empty() {
-        format!("Ethical score: {:.2}", ethical_score)
-    } else {
-        format!(
-            "Ethical score: {:.2}, concerns: {}",
-            ethical_score,
-            concerns.join(", ")
-        )
+        ("not_judged", format!("terms nominated for judgment (not judged here): {}", nominated.join(", ")))
     };
 
     let record = GateDecisionRecord {
@@ -822,7 +783,7 @@ pub fn pre_task_gate(task_id: u64, task_summary: &str, user_id: u64) -> GateDeci
         timestamp: now(),
         decision: decision.to_string(),
         reasoning,
-        ethical_score: Some(ethical_score),
+        ethical_score: None,
     };
 
     store.record_gate_decision(record.clone());

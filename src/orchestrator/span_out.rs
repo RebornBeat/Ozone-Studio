@@ -339,6 +339,28 @@ impl SpanScope {
 }
 
 /// Walk a container's ancestry (cycle-guarded, no depth cap) to its first Project and first Workspace ancestor; memoised per call.
+/// The ids of `ids` that belong to the scope (their own project / workspace, or global). An id whose container does not load is kept:
+/// this is a scope check, and the reader reports what it cannot read. The keyword searches stay host-wide (their hits are training signal);
+/// only what is shown to a model is scoped.
+pub async fn in_scope(store: &Arc<dyn StoreAccess>, scope: &SpanScope, ids: Vec<u64>) -> Vec<u64> {
+    if !scope.active() {
+        return ids;
+    }
+    let mut cache = std::collections::HashMap::new();
+    let mut kept = Vec::with_capacity(ids.len());
+    for id in ids {
+        match store.get_container(id).await {
+            Ok(Some(c)) => {
+                if scope.admits(ancestry_scope(store, &c, &mut cache).await) {
+                    kept.push(id);
+                }
+            }
+            _ => kept.push(id),
+        }
+    }
+    kept
+}
+
 async fn ancestry_scope(
     store: &Arc<dyn StoreAccess>,
     container: &serde_json::Value,
