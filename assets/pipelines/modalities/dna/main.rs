@@ -3062,7 +3062,9 @@ async fn create_graph(
             content: format!("{:?}", variant.variant_type),
             position: Some(SequencePosition {
                 start: variant.position,
-                end: variant.position + variant.alternate.len() - 1,
+                // positions are on the REFERENCE: a variant covers its REF letters, whatever its alternate is (was the alternate's length:
+                // a long insertion then "contained" its neighbours)
+                end: variant.position + variant.reference.len().max(1) - 1,
             }),
             strand: None,
             properties: { let mut p = HashMap::new(); p.insert("qual".to_string(), serde_json::json!(variant.quality)); p },
