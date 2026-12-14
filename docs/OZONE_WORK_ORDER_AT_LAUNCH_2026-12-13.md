@@ -579,3 +579,7 @@ Still open here: GenBank feature annotations are not read; the reply does not na
 | math (expression study) | 5/5 symbolic derivatives equal sympy. Line-to-line equivalence is only reported through derivative source candidates, not scored here. `sweep_math.py` |
 | code, Python (306 repo files vs `ast`) | functions 1043/1043 and classes 60/60 from the start. Imports 1503 -> 1547/1547 (dots were dropped from `from a.b`; `;` and one-line `if x: import` were unread). Calls 8382 -> all (same-line bodies, f-string expressions, `match` as a name). `sweep_code.py` |
 | EEG (PhysioNet EDF, 64 ch) | channels, samples, rate, 30 annotations = mne; 320 band powers = scipy Welch (8e-8). Fixed: relative power used a 0.5–45 Hz total while gamma runs to 100 Hz (added to up to 123.6 %); total now spans the bands measured. `sweep_eeg.py` |
+
+### §34 where the sweep stands (2026-12-13)
+Swept with an outside reference: CAD, electromagnetic (§31.3), network, DNA, proteomics, chemistry, geospatial, 3D, audio, video (frames), PCB, biology (regulatory network only), IMU, math, code (Python only), EEG.
+NOT yet swept: control, haptic, thermal, radar, sonar (no EK80 reader), depth (only one view of each Middlebury pair held), sound (27 animal recordings: no detector), uidocument, text, voice, BCI (1 subject), kinematics (timing only), hyperspectral (FCLS failure open), image art measures (no reference), Rust / JS code, Java / Kotlin / Go parsing (B9), biology beyond the network.
