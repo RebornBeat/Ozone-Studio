@@ -54,6 +54,7 @@ mod capture;
 
 #[path = "../../shared/acoustics.rs"]
 mod acoustics;
+mod tonal;   // 2026-12-14: tonal contours (whistles) that the energy detector cannot see
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -327,6 +328,9 @@ pub struct SoundAnalysisResult {
 
     // SOUND EVENTS
     pub sound_events: Vec<SoundEvent>,
+    /// tonal contours (time, frequency points), computed when vocalization detection is asked for; no call type or species is claimed
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tonal_contours: Vec<tonal::Contour>,
     pub background_events: Vec<BackgroundSoundEvent>,
 
     // VOCALIZATIONS
@@ -2297,6 +2301,7 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
                 other => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("source kind not analysed natively yet ({}): array localisation, spectrogram images and live streams are not implemented — NO analysis was performed", match other { SoundDataSource::ArrayFiles { .. } => "array", SoundDataSource::SpectrogramFile { .. } => "spectrogram", _ => "live stream" })), ..Default::default() }),
             };
             let bytes = match std::fs::read(&path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+            let truncated = acoustics::wav_truncation(&bytes);
             let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
             let sr = (m.sr as f64 * tef).round() as u32;
             let fm = if m.sr > 96000 { 1.0 } else { 10.0 }; // ultrasonic pulses are 1–3 ms: a 10 ms frame cannot see them
@@ -2312,12 +2317,19 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
                 modulation::envelope_modulation(&m.x[a..b.max(a)], m.sr).map(|(rate, depth)| EventModulation { event_id: e.event_id, rate_hz: rate * tef, depth })
             }).collect();
             let mut notes = vec![format!("decoded {} ({} ch mixed to mono, {} Hz{}, {} decode errors); spec {}", m.codec, m.channels, sr, if tef > 1.0 { format!(", time-expansion ×{tef}") } else { String::new() }, m.decode_errors, acoustics::ACOUSTICS_SPEC), format!("{} events found by energy threshold (floor = 10th percentile of 10 ms frame levels, +12 dB); band edges / peak / rms measured; `biotic` is not determined", events.len())];
-            for (asked, what) in [(detect_vocalizations, "vocalization detection"), (identify_species, "species identification"), (decompose_units, "unit decomposition"), (reconstruct_scene, "scene reconstruction"), (extract_signatures, "signature extraction")] {
+            let tonal_contours = if detect_vocalizations {
+                let mut c = tonal::contours(&m.x, m.sr);
+                if tef > 1.0 { for t in &mut c { t.start_s /= tef; t.end_s /= tef; t.low_hz *= tef; t.high_hz *= tef; for p in &mut t.points { p.0 /= tef; p.1 *= tef; } } }
+                notes.push(format!("{} tonal contour(s): spectral peaks {} dB above each bin's median, at least {} s; clicks and noise are not contours", c.len(), tonal::SNR_DB, tonal::MIN_DURATION_S));
+                c
+            } else { Vec::new() };
+            if let Some((declared, present)) = truncated { notes.push(format!("THE FILE IS TRUNCATED: it declares {declared:.1} s and holds {present:.1} s; only what is there was analysed")); }
+            for (asked, what) in [(identify_species, "species identification"), (decompose_units, "unit decomposition"), (reconstruct_scene, "scene reconstruction"), (extract_signatures, "signature extraction")] {
                 if asked { notes.push(format!("{what}: requested but NOT performed — no native detector yet (absent, not guessed)")); }
             }
             Ok(SoundReconstructionOutput {
                 success: true,
-                analysis: Some(SoundAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, modulations, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, ..Default::default() }),
+                analysis: Some(SoundAnalysisResult { tonal_contours, analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, modulations, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, ..Default::default() }),
                 ..Default::default()
             })
         }

@@ -957,11 +957,6 @@ impl<'a> Engine<'a> {
             .as_ref()
             .map(|cs| cs.matched_rules.clone())
             .unwrap_or_default();
-        self.facts.notes.push(format!(
-            "STYLE-DEBUG: stats_present={} matched_set_len={}",
-            self.facts.cascade_stats.is_some(),
-            matched.len()
-        ));
         let mut unmatched = 0usize;
         for sheet in sheets {
             let mut props: BTreeMap<String, Value> = BTreeMap::new();

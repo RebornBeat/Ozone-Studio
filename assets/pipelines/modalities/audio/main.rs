@@ -2403,6 +2403,12 @@ async fn analyze_audio(
     let (segments, threshold_db, noise_floor_db, peak_db) = activity_segments(&feats, duration);
     let mut absent: HashMap<String, String> = HashMap::new();
     let mut metadata: HashMap<String, Value> = HashMap::new();
+    // an interrupted copy decodes without complaint: say how much is missing
+    if let AudioData::FilePath(p) = audio_data {
+        if let Some((declared, present)) = std::fs::read(p).ok().and_then(|b| acoustics::wav_truncation(&b)) {
+            absent.insert("truncated_input".to_string(), format!("the file declares {declared:.1} s and holds {present:.1} s: only what is there was analysed"));
+        }
+    }
 
     // per-channel measurements
     let mut per_channel = Vec::new();

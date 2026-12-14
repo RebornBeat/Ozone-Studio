@@ -2575,6 +2575,25 @@ pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]
 fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
 
+/// One transition per RUN of frame pairs above the clip's threshold (pairs at most two apart belong to one run): listing every frame of a
+/// fade or of fast motion counted 114 "boundaries" in a trailer with about twenty. A run of one or two pairs standing CUT_RATIO times above
+/// its neighbours is a `cut`; anything longer or less abrupt is a `sustained_change` (fade, dissolve, flash or motion — not told apart).
+fn transitions(d: &[f64], thr: Option<f64>, time: &dyn Fn(usize) -> f64) -> Vec<serde_json::Value> {
+    const CUT_RATIO: f64 = 3.0;
+    let Some(t) = thr else { return Vec::new() };
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for i in (0..d.len()).filter(|&i| d[i] > t) {
+        match runs.last_mut() { Some(r) if i - r.1 <= 2 => r.1 = i, _ => runs.push((i, i)) }
+    }
+    runs.into_iter().map(|(a, b)| {
+        let peak = (a..=b).max_by(|&x, &y| d[x].total_cmp(&d[y])).unwrap_or(a);
+        let near: Vec<f64> = (a.saturating_sub(4)..a).chain(b + 1..(b + 5).min(d.len())).map(|i| d[i]).collect();
+        let level = if near.is_empty() { 0.0 } else { near.iter().sum::<f64>() / near.len() as f64 };
+        let cut = b - a < 2 && d[peak] >= CUT_RATIO * level;
+        serde_json::json!({ "start_s": time(a + 1), "end_s": time(b + 1), "peak_s": time(peak + 1), "distance": d[peak], "kind": if cut { "cut" } else { "sustained_change" } })
+    }).collect()
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeasureFrame { pub timestamp_s: f64, pub width: u32, pub height: u32, pub rgb_base64: String }
 /// Video spans from RAW RGB frames (decoded by the media tool; a frame whose byte count is not width×height×3 is an ERROR, never guessed): per frame mean luma (BT.601) and a 32-bin luma histogram; between consecutive frames the histogram distance d = ½ Σ|hᵢ − hᵢ₋₁| (0..1). SHOT BOUNDARIES = frame pairs with d above the clip's OWN threshold, median(d) + 4 × 1.4826 × MAD(d) (data-derived; needs ≥ 8 pairs, else no boundaries are reported and the reason says so). Per span: frames, estimated fps, median luma, median d (motion proxy), boundary timestamps inside the span.
@@ -2592,7 +2611,8 @@ fn measure_video(frames: &[MeasureFrame], items: &[MeasureSpan]) -> Result<serde
     let d: Vec<f64> = (1..hist.len()).map(|i| 0.5 * (0..32).map(|b| (hist[i][b] - hist[i - 1][b]).abs()).sum::<f64>()).collect();
     let med = |v: &[f64]| { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); if s.is_empty() { f64::NAN } else { s[(s.len() - 1) / 2] } };
     let (thr, why) = if d.len() >= 8 { let m = med(&d); let mad = med(&d.iter().map(|x| (x - m).abs()).collect::<Vec<_>>()); (Some(m + 4.0 * 1.4826 * mad), "median + 4 × 1.4826 × MAD of the clip's own frame-pair distances".to_string()) } else { (None, format!("only {} frame pairs (< 8): no boundary threshold can be derived", d.len())) };
-    let bounds: Vec<f64> = match thr { Some(t) => (0..d.len()).filter(|&i| d[i] > t).map(|i| fs[i + 1].timestamp_s).collect(), None => vec![] };
+    let found = transitions(&d, thr, &|i| fs[i].timestamp_s);
+    let bounds: Vec<f64> = found.iter().filter_map(|t| t["peak_s"].as_f64()).collect();
     let mut out = Vec::new();
     for it in items {
         let idx: Vec<usize> = (0..fs.len()).filter(|&i| fs[i].timestamp_s >= it.start_s && fs[i].timestamp_s < it.end_s).collect();
@@ -2600,7 +2620,7 @@ fn measure_video(frames: &[MeasureFrame], items: &[MeasureSpan]) -> Result<serde
         let dd: Vec<f64> = idx.windows(2).filter(|w| w[1] == w[0] + 1).map(|w| d[w[0]]).collect(); let t0 = fs[idx[0]].timestamp_s; let t1 = fs[idx[idx.len() - 1]].timestamp_s;
         out.push(serde_json::json!({ "id": it.id, "status": "ok", "frames": idx.len(), "fps_estimate": if t1 > t0 { (idx.len() - 1) as f64 / (t1 - t0) } else { f64::NAN }, "median_luma": med(&idx.iter().map(|&i| luma[i]).collect::<Vec<_>>()), "median_hist_distance": med(&dd), "shot_boundaries_s": bounds.iter().cloned().filter(|t| *t >= it.start_s && *t < it.end_s).collect::<Vec<_>>() }));
     }
-    Ok(serde_json::json!({ "spans": out, "boundary_threshold": thr, "boundary_threshold_basis": why, "frames": fs.len(), "frame_pairs": d.len(), "shot_boundaries_s": bounds }))
+    Ok(serde_json::json!({ "spans": out, "boundary_threshold": thr, "boundary_threshold_basis": why, "frames": fs.len(), "frame_pairs": d.len(), "shot_boundaries_s": bounds, "transitions": found }))
 }
 
 /// 2026-11-25 (EDITED, uncompiled/untested): MeasureFile core — histograms per decoded frame (ffmpeg rawvideo pipe), then the same boundary rule as `measure_video`.
@@ -2626,14 +2646,15 @@ fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -
     let d: Vec<f64> = (1..hist.len()).map(|i| 0.5 * (0..32).map(|b| (hist[i][b] - hist[i - 1][b]).abs()).sum::<f64>()).collect();
     let med = |v: &[f64]| { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); if s.is_empty() { f64::NAN } else { s[(s.len() - 1) / 2] } };
     let (thr, why) = if d.len() >= 8 { let m = med(&d); let mad = med(&d.iter().map(|x| (x - m).abs()).collect::<Vec<_>>()); (Some(m + 4.0 * 1.4826 * mad), "median + 4 × 1.4826 × MAD of the clip's own frame-pair distances".to_string()) } else { (None, format!("only {} frame pairs (< 8)", d.len())) };
-    let bounds: Vec<f64> = match thr { Some(t) => (0..d.len()).filter(|&i| d[i] > t).map(|i| ts[i + 1]).collect(), None => vec![] };
+    let found = transitions(&d, thr, &|i| ts[i]);
+    let bounds: Vec<f64> = found.iter().filter_map(|t| t["peak_s"].as_f64()).collect();
     let spans: Vec<serde_json::Value> = items.iter().map(|it| {
         let idx: Vec<usize> = (0..ts.len()).filter(|&i| ts[i] >= it.start_s && ts[i] < it.end_s).collect();
         if idx.len() < 2 { return serde_json::json!({"id": it.id, "status": "too_short", "frames": idx.len()}); }
         let dd: Vec<f64> = idx.windows(2).map(|w| d[w[0]]).collect();
         serde_json::json!({"id": it.id, "status": "ok", "frames": idx.len(), "median_luma": med(&idx.iter().map(|&i| luma[i]).collect::<Vec<_>>()), "median_hist_distance": med(&dd), "shot_boundaries_s": bounds.iter().cloned().filter(|t| *t >= it.start_s && *t < it.end_s).collect::<Vec<_>>()})
     }).collect();
-    Ok(serde_json::json!({"pair_distances": d, "spans": spans, "fps": fps, "frames": hist.len(), "analysis_resolution": [w, h], "boundary_threshold": thr, "boundary_threshold_basis": why, "shot_boundaries_s": bounds, "scene_count": bounds.len() + 1, "decoder": "ffmpeg (external, labelled)"}))
+    Ok(serde_json::json!({"pair_distances": d, "spans": spans, "fps": fps, "frames": hist.len(), "analysis_resolution": [w, h], "boundary_threshold": thr, "boundary_threshold_basis": why, "transitions": found, "shot_boundaries_s": bounds, "scene_count": bounds.len() + 1, "decoder": "ffmpeg (external, labelled)"}))
 }
 
 /// F3 switch (shared contract semantics, local copy): OZONE_FEEDBACK=off kills it; it is computed only when OZONE_FEEDBACK_VIDEO=on (off until its gate passes)

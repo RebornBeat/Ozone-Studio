@@ -103,7 +103,7 @@ pub enum HyperspectralModalityAction {
         wavelengths_nm: Vec<f32>,
         endmember_library: Vec<Endmember>,
         method: UnmixingMethod,
-        /// "first_derivative" or "absorbance", applied to the pixel and every endmember before solving; absent = as given.
+        /// "first_derivative", "second_derivative" or "absorbance", applied to the pixel and every endmember before solving; absent = as given.
         /// The answer states which was used. (On measured plastic mixtures the derivative found far more trace material.)
         #[serde(default)]
         preprocessing: Option<String>,
@@ -4911,8 +4911,17 @@ fn preprocess(v: &[f32], kind: &str) -> std::result::Result<Vec<f32>, String> {
             let norm: f64 = (1..=HALF).map(|k| 2.0 * (k * k) as f64).sum();
             Ok((HALF..v.len() - HALF).map(|i| ((1..=HALF).map(|k| k as f64 * (v[i + k] as f64 - v[i - k] as f64)).sum::<f64>() / norm) as f32).collect())
         }
+        // Savitzky-Golay second derivative, window 15, quadratic: 2·Σ(k² − S)·y / Σ(k² − S)², S = the mean of k² over the window
+        "second_derivative" => {
+            const HALF: usize = 7;
+            if v.len() < 2 * HALF + 2 { return Err("too few bands for a second derivative".to_string()); }
+            let mean = (1..=HALF).map(|k| 2.0 * (k * k) as f64).sum::<f64>() / (2 * HALF + 1) as f64;
+            let w: Vec<f64> = (0..=2 * HALF).map(|i| (i as f64 - HALF as f64).powi(2) - mean).collect();
+            let norm: f64 = w.iter().map(|x| x * x).sum();
+            Ok((HALF..v.len() - HALF).map(|i| (2.0 * w.iter().enumerate().map(|(j, c)| c * v[i + j - HALF] as f64).sum::<f64>() / norm) as f32).collect())
+        }
         "absorbance" => v.iter().map(|x| if *x > 0.0 { Ok(-x.log10()) } else { Err("absorbance needs positive reflectance".to_string()) }).collect(),
-        other => Err(format!("preprocessing `{other}` is not one of first_derivative, absorbance")),
+        other => Err(format!("preprocessing `{other}` is not one of first_derivative, second_derivative, absorbance")),
     }
 }
 
@@ -4922,7 +4931,11 @@ fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     if n == 0 || rows == 0 || b.len() != rows || a.iter().any(|r| r.len() != n) { return None; }
     let ata: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| (0..rows).map(|r| a[r][i] * a[r][j]).sum::<f64>()).collect()).collect();
     let atb: Vec<f64> = (0..n).map(|i| (0..rows).map(|r| a[r][i] * b[r]).sum::<f64>()).collect();
+    // two tolerances with different units: `eps` judges the GRADIENT and scales with Aᵀb; `zero` judges a SOLUTION component and does not.
+    // With one for both, the FCLS sum-to-one weight (δ = 1e4, so Aᵀb ≈ 1e8) made every abundance under 1e-4 count as zero, and a component
+    // that solves to such a value left no feasible step: "linear solver failed" on real pixels.
     let eps = 1e-12 * (1.0 + atb.iter().fold(0.0f64, |m, v| m.max(v.abs())));
+    let zero = 1e-12;
     let mut passive = vec![false; n];
     let mut x = vec![0.0f64; n];
     let mut optimal = false;
@@ -4947,7 +4960,7 @@ fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
             let m: Vec<Vec<f64>> = p.iter().map(|&i| p.iter().map(|&j| ata[i][j]).collect()).collect();
             let rhs: Vec<f64> = p.iter().map(|&i| atb[i]).collect();
             let z = solve_linear_system(&m, &rhs)?;
-            if z.iter().all(|&v| v > eps) {
+            if z.iter().all(|&v| v > zero) {
                 for (k, &j) in p.iter().enumerate() { x[j] = z[k]; }
                 feasible = true;
                 break;
@@ -4955,7 +4968,7 @@ fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
             // step α along (z − x) until a component hits zero
             let mut alpha = f64::INFINITY;
             for (k, &j) in p.iter().enumerate() {
-                if z[k] <= eps {
+                if z[k] <= zero {
                     let den = x[j] - z[k];
                     if den > 0.0 { alpha = alpha.min(x[j] / den); }
                 }
@@ -4964,7 +4977,7 @@ fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
             for (k, &j) in p.iter().enumerate() { x[j] += alpha * (z[k] - x[j]); }
             let mut removed = false;
             for &j in p.iter() {
-                if x[j] <= eps { x[j] = 0.0; passive[j] = false; removed = true; }
+                if x[j] <= zero { x[j] = 0.0; passive[j] = false; removed = true; }
             }
             if !removed { return None; }
         }
@@ -5532,6 +5545,23 @@ mod arm_computation_tests {
         assert!((u[0] - 2.0).abs() < 1e-12 && (u[1] + 3.0).abs() < 1e-12, "{u:?}");
     }
 
+    #[test]
+    fn second_derivative_of_a_parabola_is_constant() {
+        let v: Vec<f32> = (0..40).map(|i| 3.0 * (i as f32) * (i as f32) + i as f32).collect();
+        let d = preprocess(&v, "second_derivative").unwrap();
+        assert_eq!(d.len(), 26);
+        assert!(d.iter().all(|x| (x - 6.0).abs() < 1e-3), "{d:?}");
+    }
+
+    #[test]
+    fn a_trace_abundance_below_the_gradient_tolerance_still_solves() {
+        // two materials, one present at 5e-5, under the FCLS weighting
+        let g: Vec<Vec<f64>> = (0..200).map(|i| { let t = i as f64 / 200.0; vec![0.2 + 0.6 * t, 0.9 - 0.5 * t * t] }).collect();
+        let s: Vec<f64> = g.iter().map(|r| (1.0 - 5e-5) * r[0] + 5e-5 * r[1]).collect();
+        let (ga, sa) = fcls_augmented(&g, &s, FCLS_DELTA);
+        let x = nnls(&ga, &sa).expect("solves");
+        assert!((x[1] - 5e-5).abs() < 1e-6, "{x:?}");
+    }
     #[test]
     fn fcls_abundances_stay_non_negative_and_sum_to_one() {
         // Endmembers = the identity (2 bands), s = [1.2, −0.1]. With the sum-to-one row δ·[1,1]

@@ -18,6 +18,25 @@ pub struct Mono {
     pub decode_errors: u32,
 }
 
+/// A WAV whose `data` chunk declares more bytes than the file holds (an interrupted copy): (declared seconds, seconds present). Decoders read
+/// what is there without complaint, so callers must say it. `None` = not a WAV, or complete.
+pub fn wav_truncation(b: &[u8]) -> Option<(f64, f64)> {
+    if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
+    let le = |o: usize| b.get(o..o + 4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize);
+    let (mut pos, mut bytes_per_s) = (12usize, 0usize);
+    while pos + 8 <= b.len() {
+        let n = le(pos + 4)?;
+        if &b[pos..pos + 4] == b"fmt " { bytes_per_s = le(pos + 16)?; }
+        if &b[pos..pos + 4] == b"data" {
+            let present = b.len() - (pos + 8);
+            // 0xFFFFFFFF = length not known when written (streamed): nothing to compare
+            return (bytes_per_s > 0 && n != u32::MAX as usize && present < n).then(|| (n as f64 / bytes_per_s as f64, present as f64 / bytes_per_s as f64));
+        }
+        pos += 8 + n + (n & 1);
+    }
+    None
+}
+
 /// Decode ANY supported container/codec by content into mono f32 at the file's own rate. See the module header for the supported list and the error contract.
 pub fn decode(bytes: Vec<u8>) -> Result<Mono, String> {
     let keep = bytes.clone();

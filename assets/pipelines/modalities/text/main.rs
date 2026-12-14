@@ -1967,6 +1967,9 @@ pub enum EntityType {
     Event,
     Technology,
     Concept,
+    Email,
+    Url,
+    Phone,
     Custom(String),
 }
 
@@ -1977,6 +1980,9 @@ impl EntityType {
             "ORGANIZATION" | "ORG" => EntityType::Organization,
             "LOCATION" | "LOC" | "GPE" => EntityType::Location,
             "DATE" => EntityType::Date,
+            "EMAIL" => EntityType::Email,
+            "URL" => EntityType::Url,
+            "PHONE" => EntityType::Phone,
             "TIME" => EntityType::Time,
             "MONEY" | "CURRENCY" => EntityType::Money,
             "PERCENTAGE" | "PERCENT" => EntityType::Percentage,
@@ -6422,6 +6428,28 @@ Return ONLY valid JSON with a single one-word answer:
             }
         }
 
+        // PATTERN NOMINATORS (B3, 2026-12-14): e-mail / web addresses, telephone numbers and dates the traversal does not propose, with their
+        // positions in the chunk. The pattern names the kind; the same strength-N yes/no decides. A candidate the extraction already names
+        // gains nothing. Switched off with the traversal above (`OZONE_TEXT_ENTITY_TRAVERSAL=0`).
+        if std::env::var("OZONE_TEXT_ENTITY_TRAVERSAL").map(|v| v != "0").unwrap_or(true) {
+            for ci in 0..chunks.len() {
+                let text = chunks[ci].cleaned_text.clone();
+                let seen: std::collections::HashSet<String> = chunks[ci].entities.iter().map(|e| e.text.trim().to_lowercase()).collect();
+                for c in nominators::nominate(&text) {
+                    if seen.contains(&c.text.to_lowercase()) { continue; }
+                    let line = text.lines().find(|l| l.contains(&c.text)).unwrap_or(&c.text).to_string();
+                    let q = format!(r#"TEXT: "{line}"
+
+QUESTION: is "{}" really a {} in this text (not a version, a reference number or part of something else)?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#, c.text, match c.kind { "URL" => "web address", "EMAIL" => "e-mail address", "PHONE" => "telephone number", _ => "date" });
+                    if !self.confirm_times_yes(q, k_validation::configured_strength()).await { continue; }
+                    chunks[ci].entities.push(ExtractedEntity { text: c.text, entity_type: c.kind.to_string(), start_offset: Some(c.start), end_offset: Some(c.end) });
+                }
+            }
+        }
+
         // TOPICS BY TRAVERSAL (2026-12-01, same pattern as entities): a grammar subject that recurs in MORE THAN ONE sentence of the whole text is a topic CANDIDATE (the count is a
         // measured fact; it nominates, it does not decide). One the extraction already lists as a topic is agreement. Otherwise a strength-N yes/no over the sentences it appears in
         // (as many as fit a quarter of the reading window, in text order — the budget is the window, not a count) decides whether it is a topic of the text. A topic is added
@@ -10460,6 +10488,7 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     serde_json::from_value(inner).map_err(|e| e.to_string())
 }
 
+mod nominators;   // 2026-12-14 (B3): EMAIL / URL / PHONE / DATE pattern nominators with positions
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: graph-first editing
 #[path = "../../shared/supplied_records.rs"]
