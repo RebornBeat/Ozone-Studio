@@ -35,9 +35,9 @@ pub fn parse(text: &str) -> Result<Vec<Spectrum>, String> {
                 precursor_mz: value(cv(s, "MS:1000744")),
                 charge: value(cv(s, "MS:1000041")).map(|v| v as i32),
                 points: s.attr("defaultArrayLength").and_then(|v| v.parse().ok()).or_else(|| {
-                    let mut data = Vec::new();
-                    s.descendants("data", &mut data);
-                    data.iter().find_map(|d| d.attr("length")).and_then(|v| v.parse().ok())
+                    let mut arrays = Vec::new();
+                    s.descendants("binaryDataArray", &mut arrays);
+                    arrays.iter().find_map(|d| d.attr("arrayLength")).and_then(|v| v.parse().ok())
                 }),
             }
         })
