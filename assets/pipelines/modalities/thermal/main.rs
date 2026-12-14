@@ -36,6 +36,7 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
+mod flir;   // 2026-12-14: native FLIR radiometric JPEG reader (counts + calibration → kelvin)
 
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
@@ -309,6 +310,12 @@ pub struct ThermalStatedLinks {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalAnalysisResult {
+    /// calibration constants read from the file
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_constants: Option<serde_json::Value>,
+    /// hot and cold regions of the temperature grid as a graph (native region finder: nodes and edges)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_graph: Option<serde_json::Value>,
     pub analysis_id: u64,
     pub source_description: String,
 
@@ -1747,6 +1754,39 @@ fn fuse_with_visible(graph: &mut ThermalGraph, visible_image_path: &str, method:
     }))
 }
 
+/// Temperatures of a FLIR radiometric JPEG, their statistics, and (asked for) the hot / cold regions.
+fn analyze_flir(executor: &PipelineExecutor, path: &str, regions: bool) -> Result<ThermalAnalysisResult, String> {
+    let f = flir::read(path)?;
+    let n = f.temps_k.len();
+    let finite: Vec<f64> = f.temps_k.iter().map(|&t| t as f64).filter(|t| t.is_finite()).collect();
+    if finite.len() != n || n == 0 { return Err(format!("{path}: {} of {n} pixels have no temperature (counts outside the calibration)", n - finite.len())); }
+    let mean = finite.iter().sum::<f64>() / n as f64;
+    let mut sorted = finite.clone();
+    sorted.sort_by(f64::total_cmp);
+    let mut histogram: std::collections::BTreeMap<i64, u32> = Default::default();
+    for t in &finite { *histogram.entry(t.floor() as i64).or_insert(0) += 1; }
+    let region_graph = if regions {
+        let grid: Vec<Vec<f32>> = f.temps_k.chunks(f.width as usize).map(<[f32]>::to_vec).collect();
+        let request = serde_json::json!({ "type": "ComputeGridRegions", "grid": grid, "unit": "K", "grid_id": path });
+        real::try_handle(&request.to_string()).and_then(|s| serde_json::from_str(&s).ok())
+    } else { None };
+    Ok(ThermalAnalysisResult {
+        analysis_id: executor.generate_id(),
+        source_description: format!("FLIR Radiometric: {path}"),
+        width_pixels: f.width,
+        height_pixels: f.height,
+        min_temp_k: sorted[0] as f32,
+        max_temp_k: sorted[n - 1] as f32,
+        mean_temp_k: mean as f32,
+        std_temp_k: (finite.iter().map(|t| (t - mean).powi(2)).sum::<f64>() / n as f64).sqrt() as f32,
+        median_temp_k: if n % 2 == 1 { sorted[n / 2] as f32 } else { ((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0) as f32 },
+        temperature_histogram: histogram.into_iter().map(|(k, c)| (k as f32, c)).collect(),
+        calibration_constants: Some(f.constants),
+        region_graph,
+        ..Default::default()
+    })
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram"]);
@@ -2265,6 +2305,10 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             }
         }
         ThermalModalityAction::Analyze { data, detect_hotspots, detect_coldspots, compute_gradients, classify_materials, detect_anomalies } => {
+            if let ThermalDataSource::FLIRRadiometric { file_path, .. } = &data {
+                let analysis = analyze_flir(&executor, file_path, detect_hotspots || detect_coldspots)?;
+                return Ok(ThermalModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
