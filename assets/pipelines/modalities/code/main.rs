@@ -2696,7 +2696,9 @@ impl CodeModalityPipeline {
                 let _ = writeln!(f, "{}", row);
             }
         }
-        let native_py = language == "python" && std::env::var("OZONE_CODE_PYTHON_NATIVE").map(|v| v == "1").unwrap_or(false);
+        // NATIVE BY DEFAULT (2026-12-14, measured over this repository: the line patterns miss 863 Rust and 4 Python function names, the
+        // native parsers none). `OZONE_CODE_PYTHON_NATIVE=0` / `OZONE_CODE_RUST_NATIVE=0` run the pattern path for comparison.
+        let native_py = language == "python" && std::env::var("OZONE_CODE_PYTHON_NATIVE").map(|v| v != "0").unwrap_or(true);
         let (functions, classes, imports) = if native_py {
             let r = pysyn::parse_file(code);
             let fns: Vec<FunctionDef> = r.functions.iter().map(|f| FunctionDef {
@@ -2740,8 +2742,8 @@ impl CodeModalityPipeline {
                 module: module.clone(), items: alias.iter().map(|a| format!("{module} as {a}")).collect(), is_external: true, line: *line,
             }).collect();
             (fns, cls, imps)
-        } else if language == "rust" && std::env::var("OZONE_CODE_RUST_NATIVE").map(|v| v == "1").unwrap_or(false) {
-            // NATIVE RUST FUNCTIONS (2026-12-01, behind `OZONE_CODE_RUST_NATIVE=1`; default OFF = regex path kept for comparison): functions come from `rustsyn` (syn, exact —
+        } else if language == "rust" && std::env::var("OZONE_CODE_RUST_NATIVE").map(|v| v != "0").unwrap_or(true) {
+            // NATIVE RUST FUNCTIONS (2026-12-01, default since 2026-12-14; `OZONE_CODE_RUST_NATIVE=0` = the pattern path, kept for comparison): functions come from `rustsyn` (syn, exact —
             // multi-line signatures, impl / trait methods, nested fns, closures counted into their fn) with exact parameter / return types, async, pub, doc attributes, calls,
             // complexity and DATA FLOW. Classes (`struct` / `enum` / `trait`) and imports stay on the regex path: rustsyn's type / `use` lists carry no end line / line numbers, and none is invented.
             let r = rustsyn::parse_file(code);
