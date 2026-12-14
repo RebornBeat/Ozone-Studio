@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
 mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
+mod jvmgo;     // 2026-12-13: native definitions for Java, Go and Kotlin
 mod jsflow;    // 2026-12-02: native JS / TS tokenizer + data flow (the counterpart of pysyn's scan_flow)
 mod pysyn;     // 2026-12-01: native tokenizer + block scanner for Python (counterpart of rustsyn; parity target = tools/code-graph-mcp/code_worker.py)
 mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
@@ -2723,6 +2724,22 @@ impl CodeModalityPipeline {
                 }
             }).collect();
             (fns, cls, imps)
+        } else if matches!(language.as_str(), "java" | "go" | "kotlin") {
+            let r = jvmgo::parse(code, &language);
+            let fns: Vec<FunctionDef> = r.functions.iter().map(|f| FunctionDef {
+                name: f.name.clone(), start_line: f.line, end_line: f.end_line,
+                parameters: f.params.iter().map(|p| Parameter { name: p.clone(), param_type: None, default_value: None }).collect(),
+                return_type: None, is_async: false, is_public: f.public, doc_comment: None, calls: f.calls.clone(), complexity: f.complexity,
+                call_order: None, is_entry_point: false, data_flow: Vec::new(),
+            }).collect();
+            let cls: Vec<ClassDef> = r.types.iter().map(|c| ClassDef {
+                name: c.name.clone(), start_line: c.line, end_line: c.end_line, methods: Vec::new(), fields: Vec::new(),
+                extends: None, implements: Vec::new(), is_public: true, doc_comment: None,
+            }).collect();
+            let imps: Vec<ImportDef> = r.imports.iter().map(|(module, alias, line)| ImportDef {
+                module: module.clone(), items: alias.iter().map(|a| format!("{module} as {a}")).collect(), is_external: true, line: *line,
+            }).collect();
+            (fns, cls, imps)
         } else if language == "rust" && std::env::var("OZONE_CODE_RUST_NATIVE").map(|v| v == "1").unwrap_or(false) {
             // NATIVE RUST FUNCTIONS (2026-12-01, behind `OZONE_CODE_RUST_NATIVE=1`; default OFF = regex path kept for comparison): functions come from `rustsyn` (syn, exact —
             // multi-line signatures, impl / trait methods, nested fns, closures counted into their fn) with exact parameter / return types, async, pub, doc attributes, calls,
@@ -2743,6 +2760,9 @@ impl CodeModalityPipeline {
         // so there is no switch; a function the extractor does not find (arrow function, class method) gets none.
         let mut functions = functions;
         if language == "javascript" || language == "typescript" {
+            // the pattern match above also sees `function` written inside strings and comments: kept only where the tokens declare it
+            let real = jsflow::declared(code);
+            functions.retain(|f| real.contains(&(f.name.clone(), f.start_line)));
             let flows = jsflow::function_flows(code);
             for f in functions.iter_mut() {
                 if let Some(j) = flows.iter().find(|j| j.name == f.name && j.line == f.start_line) {

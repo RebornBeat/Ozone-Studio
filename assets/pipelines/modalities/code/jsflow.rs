@@ -81,8 +81,10 @@ fn lex(c: &[char], mut i: usize, line: &mut usize, in_interpolation: bool) -> (V
             }
             i += 1;
             K::Tmpl(inner)
-        } else if ch.is_alphabetic() || ch == '_' || ch == '$' {
+        } else if ch.is_alphabetic() || ch == '_' || ch == '$' || (ch == '#' && c.get(i + 1).is_some_and(|n| n.is_alphabetic() || *n == '_')) {
+            // `#name` is a private class member: the `#` is part of the name
             let s = i;
+            if c[i] == '#' { i += 1; }
             while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '$') { i += 1; }
             K::Name(c[s..i].iter().collect())
         } else if ch.is_ascii_digit() {
@@ -450,6 +452,16 @@ fn body_at(t: &[Tok], b: usize, params: Vec<String>) -> (Vec<JFlow>, usize) {
 
 /// `const|let|var NAME [: type] = [async] (…) => …`, `… = [async] x => …`, `… = [async] function (…) {…}`, and the methods of `class NAME { … }` bodies
 /// (`[static] [async] [get|set] [*] name(…) {…}`). Anything else (object-literal methods, callbacks passed as arguments) is not a named definition and is not listed.
+pub fn declared(code: &str) -> std::collections::HashSet<(String, usize)> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut line = 1usize;
+    let (t, _) = lex(&chars, 0, &mut line, false);
+    (1..t.len()).filter_map(|i| {
+        let after = t[i - 1].name() == Some("function") || (i > 1 && t[i - 1].is("*") && t[i - 2].name() == Some("function"));
+        if after { t[i].name().map(|n| (n.to_string(), t[i].line)) } else { None }
+    }).collect()
+}
+
 pub fn definitions(code: &str) -> Vec<JDef> {
     let chars: Vec<char> = code.chars().collect();
     let mut line = 1usize;
@@ -458,11 +470,36 @@ pub fn definitions(code: &str) -> Vec<JDef> {
     let name_at = |i: usize| t.get(i).and_then(|x| x.name());
     let is_at = |i: usize, p: &str| t.get(i).map(|x| x.is(p)).unwrap_or(false);
     for i in 0..t.len() {
+        // `function name(…) {…}` declarations, read from the tokens: defaults and destructuring in the parameters are no obstacle
+        if name_at(i) == Some("function") {
+            let n = if is_at(i + 1, "*") { i + 2 } else { i + 1 };
+            if let Some(name) = name_at(n).map(String::from) {
+                let mut open = n + 1;
+                while open < t.len() && !t[open].is("(") { open += 1; }
+                if open < t.len() {
+                    let close = matching(&t, open);
+                    let mut b = close.saturating_add(1);
+                    if is_at(b, ":") && is_at(b + 1, "{") { b = matching(&t, b + 1).saturating_add(1); }
+                    while b < t.len() && !t[b].is("{") && !t[b].is(";") { b += 1; }
+                    let assigned = i > 0 && (is_at(i - 1, "=") || (name_at(i - 1) == Some("async") && i > 1 && is_at(i - 2, "=")));
+                    if b < t.len() && t[b].is("{") && !assigned {
+                        let params = parameters(&t, open, close.min(t.len()));
+                        let (flows, last) = body_at(&t, b, params.clone());
+                        let is_async = i > 0 && name_at(i - 1) == Some("async");
+                        let start = if is_async { i - 1 } else { i };
+                        let exported = start > 0 && matches!(name_at(start - 1), Some("export" | "default"));
+                        out.push(JDef { name, line: t[i].line, end_line: t[last].line, params, is_async, exported, owner: None, flows });
+                    }
+                }
+            }
+        }
         // bound expressions
         if matches!(name_at(i), Some("const" | "let" | "var")) {
             let Some(name) = name_at(i + 1).map(String::from) else { continue };
             let mut k = i + 2;
             let mut d = 0i32;
+            // only `NAME =` or `NAME: Type =` binds the name (`for (const p of list)` does not)
+            if !is_at(k, "=") && !is_at(k, ":") { continue; }
             while k < t.len() && !(d == 0 && (t[k].is("=") || t[k].is(";"))) {
                 if t[k].is("(") || t[k].is("{") || t[k].is("[") || t[k].is("<") { d += 1; } else if t[k].is(")") || t[k].is("}") || t[k].is("]") || t[k].is(">") { d -= 1; }
                 k += 1;

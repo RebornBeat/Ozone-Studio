@@ -7,7 +7,8 @@ use syn::visit::Visit;
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct RFn { pub params: Vec<(String, Option<String>)>, pub returns: Option<String>, pub is_async: bool, pub is_pub: bool, pub doc: Option<String>, pub flows: Vec<RFlow>, pub name: String, pub line: usize, pub lines: usize, pub complexity: usize, pub calls: Vec<String>, pub owner: Option<String>, pub is_test: bool }
+pub struct RFn { pub params: Vec<(String, Option<String>)>, pub returns: Option<String>, pub is_async: bool, pub is_pub: bool, pub doc: Option<String>, pub flows: Vec<RFlow>, pub name: String, /// line of the function name itself (`line` is where the item starts: attributes and doc comment included)
+    pub name_line: usize, pub line: usize, pub lines: usize, pub complexity: usize, pub calls: Vec<String>, pub owner: Option<String>, pub is_test: bool }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RFile { pub functions: Vec<RFn>, pub types: Vec<(String, String, usize)>, pub uses: Vec<String>, pub error: Option<String> }
 
@@ -98,7 +99,7 @@ impl FileV {
         let returns = match &sig.output { syn::ReturnType::Type(_, t) => Some(quote_type_any(t)), syn::ReturnType::Default => None };
         let doc_lines: Vec<String> = attrs.iter().filter(|a| a.path().is_ident("doc")).filter_map(|a| if let syn::Meta::NameValue(nv) = &a.meta { if let syn::Expr::Lit(l) = &nv.value { if let syn::Lit::Str(s) = &l.lit { return Some(s.value().trim().to_string()); } } None } else { None }).collect();
         let doc = if doc_lines.is_empty() { None } else { Some(doc_lines.join("\n")) };
-        self.out.functions.push(RFn { params, returns, is_async: sig.asyncness.is_some(), is_pub, doc, flows: b.flows, is_test: is_test_attr(attrs) || name.starts_with("test"), name, line, lines, complexity: b.cx, calls: b.calls.into_iter().collect(), owner: self.owner.clone() });
+        self.out.functions.push(RFn { params, returns, is_async: sig.asyncness.is_some(), is_pub, doc, flows: b.flows, is_test: is_test_attr(attrs) || name.starts_with("test"), name_line: sig.ident.span().start().line, name, line, lines, complexity: b.cx, calls: b.calls.into_iter().collect(), owner: self.owner.clone() });
     }
 }
 impl<'a> Visit<'a> for FileV {
