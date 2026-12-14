@@ -1582,7 +1582,10 @@ fn measure_spans(eeg: &EEGData, items: &[MeasureSpan], bands: &[FrequencyBand], 
             for v in psd.iter_mut() { *v /= nseg as f64; }
             nseg_used = nseg_used.max(nseg);
             let integ = |lo: f64, hi: f64| -> f64 { (0..psd.len()).filter(|k| { let f = *k as f64 * df; f >= lo && f < hi }).map(|k| psd[k] * df).sum() };
-            let total = integ(0.5, 45.0);
+            // the total spans every band measured (was a fixed 0.5–45 Hz while gamma runs to 100 Hz: relative powers added to 123 %)
+            let lowest = bands.iter().map(|b| b.low_freq as f64).fold(f64::INFINITY, f64::min);
+            let highest = bands.iter().map(|b| b.high_freq as f64).fold(0.0, f64::max);
+            let total = integ(lowest, highest);
             for band in &bands {
                 let ab = integ(band.low_freq as f64, band.high_freq as f64);
                 powers.push(BandPower { band: band.clone(), channel: ch.name.clone(), absolute_power: ab as f32, relative_power: if total > 0.0 { (100.0 * ab / total) as f32 } else { 0.0 }, psd: None, time_window: Some(TimeWindow { start: it.start_s as f32, end: it.end_s as f32 }) });
