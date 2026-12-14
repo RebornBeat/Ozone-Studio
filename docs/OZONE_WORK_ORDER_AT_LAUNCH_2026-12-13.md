@@ -577,3 +577,4 @@ Still open here: GenBank feature annotations are not read; the reply does not na
 | biology, regulatory network (Alon yeast) | 688 genes, 1079 edges, 70 feed-forward loops = networkx. No change |
 | PCB (5 KiCad boards, both formats) | footprints, pads, nets, segments, vias, zones = independent s-expression count, all 5. `sweep_pcb.py`. No change |
 | math (expression study) | 5/5 symbolic derivatives equal sympy. Line-to-line equivalence is only reported through derivative source candidates, not scored here. `sweep_math.py` |
+| code, Python (306 repo files vs `ast`) | functions 1043/1043 and classes 60/60 from the start. Imports 1503 -> 1547/1547 (dots were dropped from `from a.b`; `;` and one-line `if x: import` were unread). Calls 8382 -> all (same-line bodies, f-string expressions, `match` as a name). `sweep_code.py` |

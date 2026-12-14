@@ -33,7 +33,7 @@ pub struct PFile { pub functions: Vec<PFn>, pub classes: Vec<PClass>, pub import
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tk { Name(String), Num, Str(String), Op(String) }
-struct Logical { indent: usize, line: usize, last_line: usize, toks: Vec<Tk> }
+struct Logical { indent: usize, line: usize, last_line: usize, toks: Vec<Tk>, fcalls: Vec<String> }
 
 /// Every identifier USED in the file (2026-12-03): names outside comments and strings, except members (`x.name`) and the names on `import` / `from … import` statements.
 pub fn identifiers(src: &str) -> Vec<String> {
@@ -54,6 +54,31 @@ pub fn identifiers(src: &str) -> Vec<String> {
 }
 
 /// Tokenise into LOGICAL lines (a logical line ends at a newline outside brackets / continuations).
+/// Is this the `:` of a compound statement's header, with more code after it on the same line?
+fn header_with_body(cur: Option<&Logical>, rest: &[char]) -> bool {
+    let Some(l) = cur else { return false };
+    let header = matches!(l.toks.first(), Some(Tk::Name(n)) if ["def", "async", "class", "if", "for", "while", "with", "try", "else", "elif", "except", "finally"].contains(&n.as_str()));
+    let lambda = l.toks.iter().any(|t| matches!(t, Tk::Name(n) if n == "lambda"));
+    header && !lambda && rest.iter().find(|c| !matches!(c, ' ' | '\t' | '\r')).is_some_and(|c| !matches!(c, '\n' | '#' | '\\'))
+}
+
+/// Names called inside the `{…}` expressions of an f-string (`{{` is a literal brace).
+fn fstring_calls(body: &str, out: &mut Vec<String>) {
+    let c: Vec<char> = body.chars().collect();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] != '{' { i += 1; continue; }
+        if c.get(i + 1) == Some(&'{') { i += 2; continue; }
+        let (mut d, mut j) = (1, i + 1);
+        while j < c.len() { match c[j] { '{' => d += 1, '}' => { d -= 1; if d == 0 { break; } } _ => {} } j += 1; }
+        let expr: String = c[i + 1..j.min(c.len())].iter().collect();
+        let mut calls = std::collections::BTreeSet::new(); let mut cx = 0usize;
+        for l in logical_lines(&format!("({expr})")).0 { scan_line(&l.toks, &mut calls, &mut cx); out.extend(l.fcalls); }
+        out.extend(calls);
+        i = j + 1;
+    }
+}
+
 fn logical_lines(src: &str) -> (Vec<Logical>, Option<String>) {
     let b: Vec<char> = src.chars().collect();
     let (mut i, mut line) = (0usize, 1usize);
@@ -73,7 +98,7 @@ fn logical_lines(src: &str) -> (Vec<Logical>, Option<String>) {
                 i = j; if i < b.len() { i += 1; line += 1; } continue;
             }
             if j >= b.len() { break; }
-            cur = Some(Logical { indent: col, line, last_line: line, toks: Vec::new() });
+            cur = Some(Logical { indent: col, line, last_line: line, toks: Vec::new(), fcalls: Vec::new() });
             i = j; at_line_start = false; continue;
         }
         match c {
@@ -81,13 +106,36 @@ fn logical_lines(src: &str) -> (Vec<Logical>, Option<String>) {
             '\r' | ' ' | '\t' | '\x0c' => i += 1,
             '\\' if i + 1 < b.len() && (b[i + 1] == '\n' || b[i + 1] == '\r') => { i += 2; if b[i - 1] == '\r' && i < b.len() && b[i] == '\n' { i += 1; } line += 1; }
             '#' => { while i < b.len() && b[i] != '\n' { i += 1; } }
+            // `a; b` is two statements at the same depth
+            ';' if depth == 0 => {
+                i += 1;
+                if let Some(mut l) = cur.take() {
+                    l.last_line = line;
+                    let indent = l.indent;
+                    out.push(l);
+                    cur = Some(Logical { indent, line, last_line: line, toks: Vec::new(), fcalls: Vec::new() });
+                }
+            }
+            // a body written on its header's line (`def f(): return g()`, `if x: import a`) is read as an indented line
+            ':' if depth == 0 && b.get(i + 1) != Some(&'=') && header_with_body(cur.as_ref(), &b[i + 1..]) => {
+                i += 1;
+                if let Some(mut l) = cur.take() {
+                    l.toks.push(Tk::Op(":".into()));
+                    l.last_line = line;
+                    let indent = l.indent + 1;
+                    out.push(l);
+                    cur = Some(Logical { indent, line, last_line: line, toks: Vec::new(), fcalls: Vec::new() });
+                }
+            }
             '"' | '\'' => { let (s, ni, nl, e) = read_string(&b, i, line); if let Some(e) = e { err.get_or_insert(e); } if let Some(l) = cur.as_mut() { l.toks.push(Tk::Str(s)); } i = ni; line = nl; }
             c if c.is_alphabetic() || c == '_' => {
                 let st = i; while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_') { i += 1; }
                 let word: String = b[st..i].iter().collect();
                 // string prefix (r, b, f, u, rb, br, fr, rf …) directly followed by a quote
                 if i < b.len() && (b[i] == '"' || b[i] == '\'') && word.len() <= 2 && word.chars().all(|c| "rRbBfFuU".contains(c)) {
-                    let (s, ni, nl, e) = read_string(&b, i, line); if let Some(e) = e { err.get_or_insert(e); } if let Some(l) = cur.as_mut() { l.toks.push(Tk::Str(s)); } i = ni; line = nl;
+                    let (s, ni, nl, e) = read_string(&b, i, line); if let Some(e) = e { err.get_or_insert(e); }
+                    if let Some(l) = cur.as_mut() { if word.contains(['f', 'F']) { fstring_calls(&s, &mut l.fcalls); } l.toks.push(Tk::Str(s)); }
+                    i = ni; line = nl;
                 } else if let Some(l) = cur.as_mut() { l.toks.push(Tk::Name(word)); }
             }
             c if c.is_ascii_digit() => { while i < b.len() && (b[i].is_alphanumeric() || b[i] == '.' || b[i] == '_') { i += 1; } if let Some(l) = cur.as_mut() { l.toks.push(Tk::Num); } }
@@ -129,6 +177,15 @@ fn text(toks: &[Tk]) -> String {
     out
 }
 
+/// The `:` ending a `def` header: the first one outside every bracket at or after `from`.
+fn signature_colon(t: &[Tk], from: usize) -> Option<usize> {
+    let mut d = 0i32;
+    for (j, x) in t.iter().enumerate().skip(from) {
+        if let Tk::Op(o) = x { match o.as_str() { "(" | "[" | "{" => d += 1, ")" | "]" | "}" => d -= 1, ":" if d <= 0 => return Some(j), _ => {} } }
+    }
+    None
+}
+
 /// Split tokens on top-level commas (depth 0 of (), [], {}).
 fn split_commas(toks: &[Tk]) -> Vec<Vec<Tk>> {
     let (mut out, mut cur, mut d) = (Vec::new(), Vec::new(), 0i32);
@@ -152,7 +209,10 @@ fn scan_line(toks: &[Tk], calls: &mut std::collections::BTreeSet<String>, cx: &m
                 "case" if first => *cx += 1,
                 _ => {}
             }
-            if !KW.contains(&n.as_str()) && matches!(toks.get(k + 1), Some(Tk::Op(o)) if o == "(") && !matches!(toks.get(k.wrapping_sub(1)), Some(Tk::Name(p)) if p == "def" || p == "class") { calls.insert(n.clone()); }
+            let member = k > 0 && matches!(toks.get(k - 1), Some(Tk::Op(o)) if o == ".");   // `re.match(…)` is a call
+            // `match` / `case` are keywords only when they open a statement that ends in `:`; elsewhere they are ordinary names
+            let soft = (n == "match" || n == "case") && !(k == 0 && matches!(toks.last(), Some(Tk::Op(o)) if o == ":"));
+            if (member || soft || !KW.contains(&n.as_str())) && matches!(toks.get(k + 1), Some(Tk::Op(o)) if o == "(") && !matches!(toks.get(k.wrapping_sub(1)), Some(Tk::Name(p)) if p == "def" || p == "class") { calls.insert(n.clone()); }
         }
         first = false;
     }
@@ -240,7 +300,7 @@ pub fn parse_file(src: &str) -> PFile {
                             p.default = def.map(|d| text(d));
                             params.push(p);
                         }
-                        if let Some(ar) = t.iter().skip(cl).position(|x| matches!(x, Tk::Op(o) if o == "->")) { let from = cl + ar + 1; let to = t.len().saturating_sub(1); if to > from { returns = Some(text(&t[from..to])); } }
+                        if let Some(ar) = t.iter().skip(cl).position(|x| matches!(x, Tk::Op(o) if o == "->")) { let from = cl + ar + 1; let to = signature_colon(t, cl).unwrap_or(t.len().saturating_sub(1)); if to > from { returns = Some(text(&t[from..to])); } }
                     }
                 }
                 // body: lines after this one that are indented deeper
@@ -257,6 +317,7 @@ pub fn parse_file(src: &str) -> PFile {
                     if first_body { if let (Some(Tk::Str(s)), 1) = (bl.toks.first(), bl.toks.len()) { doc = Some(s.clone()); } first_body = false; }
                     if nested { let ni = bl.indent; j += 1; while j < lines.len() && lines[j].indent > ni { j += 1; } continue; }
                     scan_line(&bl.toks, &mut calls, &mut cx);
+                    calls.extend(bl.fcalls.iter().cloned());
                     while matches!(cond.last(), Some(&c) if bl.indent <= c) { cond.pop(); }
                     scan_flow(bl, &mut tracked, !cond.is_empty(), &mut flows);
                     if matches!(bl.toks.first(), Some(Tk::Name(n)) if n == "if" || n == "elif" || n == "else") { cond.push(bl.indent); }
@@ -293,8 +354,10 @@ pub fn parse_file(src: &str) -> PFile {
                 pending_decorators.clear();
                 let imp = t.iter().position(|x| matches!(x, Tk::Name(n) if n == "import")).unwrap_or(t.len());
                 let head = &t[1..imp.min(t.len())];
-                let level = head.iter().map(|x| match x { Tk::Op(o) if o == "." => 1, Tk::Op(o) if o == "..." => 3, _ => 0 }).sum::<usize>();
-                let module: String = head.iter().filter_map(|x| match x { Tk::Name(n) => Some(n.clone()), Tk::Op(o) if o != "." => Some(o.clone()), _ => None }).collect();
+                // leading dots are the relative level; dots inside the module name stay part of it
+                let dots = head.iter().take_while(|x| matches!(x, Tk::Op(o) if o == "." || o == "...")).count();
+                let level = head[..dots].iter().map(|x| match x { Tk::Op(o) if o == "..." => 3, _ => 1 }).sum::<usize>();
+                let module: String = head[dots..].iter().filter_map(|x| match x { Tk::Name(n) => Some(n.clone()), Tk::Op(o) => Some(o.clone()), _ => None }).collect();
                 let mut names = Vec::new();
                 let body: Vec<Tk> = t.get(imp + 1..).unwrap_or(&[]).iter().filter(|x| !matches!(x, Tk::Op(o) if o == "(" || o == ")")).cloned().collect();
                 for part in split_commas(&body) {
