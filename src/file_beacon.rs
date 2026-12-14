@@ -147,7 +147,7 @@ pub(crate) async fn discover_file_references(store: &dyn StoreAccess) -> Vec<(u6
     // user ids {0, 1} -> workspaces -> projects -> children, so a link under another user, or one attached to a fallback root instead of
     // a project, was never watched (stated as a limitation then; closed now).
     let mut out = Vec::new();
-    for child_id in query_container_ids(store, &ZSEIQuery::ListContainersByType { container_type: "FileReference".to_string() }).await {
+    for child_id in query_container_ids(store, &ZSEIQuery::ListContainersByType { container_type: "FileReference".to_string(), by_use: false }).await {
         let Some(child) = get_container(store, child_id).await else { continue };
         if let Some(path) = child.local_state.metadata.name.as_deref().and_then(|n| n.strip_prefix(FILE_NAME_PREFIX)) {
             out.push((child_id, path.to_string()));

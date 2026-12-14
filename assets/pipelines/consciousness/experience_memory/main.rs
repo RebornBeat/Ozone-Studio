@@ -302,7 +302,6 @@ pub struct DetailedRecord {
 pub struct ActionRecord {
     pub action: String,
     pub reasoning: String,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -324,7 +323,6 @@ pub struct Lesson {
     pub lesson_id: u64,
     pub content: String,
     pub applicable_to: Vec<String>,
-    pub confidence: f32,
     pub validated: bool,
 }
 

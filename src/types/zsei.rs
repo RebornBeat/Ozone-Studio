@@ -164,7 +164,8 @@ pub enum ZSEIQuery {
     /// never a silent unfiltered list. Added 2026-11-26 when pipelines 11 / 13 were removed: their recent / popular / by-category views read
     /// a legacy side index; callers now list by type and read the stored hints (last_accessed, access_frequency, hotness: as stored) and
     /// context.categories themselves. Also closes the "no list-all-of-type query" gap named in file_beacon.rs.
-    ListContainersByType { container_type: String },
+    /// `by_use`: order by observed use (stored hotness, highest first) instead of by id. Computed at read time; nothing is written.
+    ListContainersByType { container_type: String, #[serde(default)] by_use: bool },
 
     /// Generic keyword search over all containers, optionally filtered by
     /// container type (parsed by name; unknown names match unfiltered).

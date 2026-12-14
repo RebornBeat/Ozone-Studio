@@ -113,7 +113,7 @@ impl QueryProcessor {
                 scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
                 Ok(ZSEIQueryResult::Containers(scored.into_iter().map(|(id, _)| id).collect()))
             }
-            ZSEIQuery::ListContainersByType { container_type } => {
+            ZSEIQuery::ListContainersByType { container_type, by_use } => {
                 let ct = serde_json::from_value::<ContainerType>(serde_json::Value::String(container_type.clone()))
                     .map_err(|_| crate::types::OzoneError::ZSEIError(format!("unknown container type {container_type:?}")))?;
                 let mut ids = Vec::new();
@@ -121,6 +121,7 @@ impl QueryProcessor {
                     if let Some(c) = storage.load(id)? { if c.local_state.metadata.container_type == ct { ids.push(id); } }
                 }
                 ids.sort_unstable();
+                if by_use { Self::order_by_use(storage, &mut ids)?; }
                 Ok(ZSEIQueryResult::Containers(ids))
             }
 
@@ -438,7 +439,7 @@ impl QueryProcessor {
                 scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
                 Ok(ZSEIQueryResult::Containers(scored.into_iter().map(|(id, _)| id).collect()))
             }
-            ZSEIQuery::ListContainersByType { container_type } => {
+            ZSEIQuery::ListContainersByType { container_type, by_use } => {
                 let ct = serde_json::from_value::<ContainerType>(serde_json::Value::String(container_type.clone()))
                     .map_err(|_| crate::types::OzoneError::ZSEIError(format!("unknown container type {container_type:?}")))?;
                 let mut ids = Vec::new();
@@ -446,6 +447,7 @@ impl QueryProcessor {
                     if let Some(c) = storage.load(id)? { if c.local_state.metadata.container_type == ct { ids.push(id); } }
                 }
                 ids.sort_unstable();
+                if by_use { Self::order_by_use(storage, &mut ids)?; }
                 Ok(ZSEIQueryResult::Containers(ids))
             }
 
@@ -1067,8 +1069,8 @@ impl QueryProcessor {
                     
                     let final_score = if factors > 0 { score / factors as f32 } else { 0.0 };
                     
-                    // Only include blueprints with score > 0.3
-                    if final_score > 0.3 {
+                    // every blueprint that matches anything, best first (was cut at 0.3)
+                    if final_score > 0.0 {
                         results.push((id, final_score));
                     }
                 }
@@ -1081,6 +1083,17 @@ impl QueryProcessor {
         Ok(results.into_iter().map(|(id, _)| id).collect())
     }
     
+    /// Highest stored hotness first, ties by id (the ids are already sorted).
+    fn order_by_use(storage: &ContainerStorage, ids: &mut Vec<ContainerID>) -> OzoneResult<()> {
+        let mut ranked = Vec::with_capacity(ids.len());
+        for &id in ids.iter() {
+            ranked.push((storage.load(id)?.map(|c| c.local_state.hints.hotness_score).unwrap_or(0.0), id));
+        }
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        *ids = ranked.into_iter().map(|r| r.1).collect();
+        Ok(())
+    }
+
     /// Verify container integrity
     fn verify_integrity(
         &self,
@@ -1152,6 +1165,25 @@ impl QueryProcessor {
             });
         }
         
+        // Content file: present, and well formed when it is JSON. No stored content hash exists to compare (no writer records one).
+        if let Some(rel) = container.local_state.storage.object_store_path.as_deref() {
+            let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+            let path = resolve_body_path(&data_dir, rel);
+            let fault = match std::fs::read(&path) {
+                Err(e) => Some(format!("content file {rel} cannot be read: {e}")),
+                Ok(bytes) if path.ends_with(".json") => serde_json::from_slice::<serde_json::Value>(&bytes).err().map(|e| format!("content file {rel} is not valid JSON: {e}")),
+                Ok(_) => None,
+            };
+            if let Some(description) = fault {
+                issues.push(IntegrityIssue {
+                    issue_type: crate::types::zsei::IntegrityIssueType::ReconstructionFailure,
+                    description,
+                    severity: crate::types::Severity::Critical,
+                    auto_repairable: false,
+                });
+            }
+        }
+
         Ok(IntegrityCheckResult {
             container_id,
             passed: issues.is_empty(),

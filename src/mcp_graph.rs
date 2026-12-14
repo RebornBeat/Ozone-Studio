@@ -7,7 +7,7 @@
 //!
 //! Block shape (all keys validated here, never trusted):
 //!   { "nodes": [{"key", "kind", "label", "parent"?, "attributes"?}],
-//!     "edges": [{"from", "to", "relation", "confidence"?}] }
+//!     "edges": [{"from", "to", "relation"}] }
 //!
 //! Allowed relations: Contains, PartOf, RelatedTo, References, ImportsFrom,
 //! CallsTo, and the spatial set Above, Below, NearTo, InFrontOf, Overlaps,
@@ -552,11 +552,6 @@ async fn persist(
         let from = edge.get("from").and_then(|v| v.as_str()).unwrap_or("");
         let to = edge.get("to").and_then(|v| v.as_str()).unwrap_or("");
         let name = edge.get("relation").and_then(|v| v.as_str()).unwrap_or("");
-        let confidence = edge
-            .get("confidence")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(1.0)
-            .clamp(0.0, 1.0) as f32;
         let from_id = *key_to_id
             .get(from)
             .ok_or_else(|| format!("edge source '{from}' is not a node"))?;
@@ -579,7 +574,6 @@ async fn persist(
         by_source[idx].1.push(Relation {
             target_id: to_id,
             relation_type,
-            confidence,
             discovered_via: DiscoveryMethod::ToolOutput,
             graph_hops: None,
             verification: None,
@@ -642,8 +636,6 @@ async fn persist(
 // build gate. Pure functions, no I/O. See docs/SPATIAL_GEOMETRY_LAYER.md.
 // ============================================================================
 
-/// Nearest neighbours per box that get NearTo / directional edges.
-const SPATIAL_NEAR_K: usize = 4;
 /// A box covering more grid cells than this is treated as "big" and compared
 /// against every box instead of being indexed cell by cell.
 const SPATIAL_MAX_CELLS_PER_BOX: i64 = 1024;
@@ -722,19 +714,22 @@ fn push_spatial_edge(
     i: usize,
     j: usize,
     rel: &'static str,
-    confidence: f64,
+    gap: Option<f64>,
 ) {
     if !seen.insert((i, j, rel)) {
         return;
     }
-    out.push(serde_json::json!({
+    let mut edge = serde_json::json!({
         "from": boxes[i].key,
         "to": boxes[j].key,
         "relation": rel,
-        "confidence": confidence,
         "frame": frame,
         "derived": "spatial",
-    }));
+    });
+    if let Some(gap) = gap {
+        edge["gap"] = serde_json::json!(gap); // measured distance between the two boxes, in the frame's units
+    }
+    out.push(edge);
 }
 
 /// Relations for the boxes of ONE frame. Exact relations (Overlaps / Encloses /
@@ -810,8 +805,8 @@ fn frame_relations(
                     } else {
                         ("Overlaps", "Overlaps")
                     };
-                    push_spatial_edge(exact, &mut seen, frame, boxes, i, j, r_ab, 1.0);
-                    push_spatial_edge(exact, &mut seen, frame, boxes, j, i, r_ba, 1.0);
+                    push_spatial_edge(exact, &mut seen, frame, boxes, i, j, r_ab, None);
+                    push_spatial_edge(exact, &mut seen, frame, boxes, j, i, r_ba, None);
                     if exact.len() >= max_edges {
                         return true;
                     }
@@ -826,9 +821,8 @@ fn frame_relations(
             }
         }
         nearby.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
-        for &(dist, j) in nearby.iter().take(SPATIAL_NEAR_K) {
+        for &(dist, j) in nearby.iter() {
             let b = &boxes[j];
-            let conf = (1.0 - dist / cell).clamp(0.1, 1.0);
             let gx = (a.x.max(b.x) - a.x2().min(b.x2())).max(0.0);
             let gy = (a.y.max(b.y) - a.y2().min(b.y2())).max(0.0);
             let mut rels: Vec<&'static str> = vec!["NearTo"];
@@ -838,8 +832,8 @@ fn frame_relations(
                 rels.push(if a.x2() <= b.x { "LeftOf" } else { "RightOf" });
             }
             for rel in rels {
-                push_spatial_edge(near, &mut seen, frame, boxes, i, j, rel, conf);
-                push_spatial_edge(near, &mut seen, frame, boxes, j, i, inverse_relation(rel), conf);
+                push_spatial_edge(near, &mut seen, frame, boxes, i, j, rel, Some(dist));
+                push_spatial_edge(near, &mut seen, frame, boxes, j, i, inverse_relation(rel), Some(dist));
             }
         }
     }

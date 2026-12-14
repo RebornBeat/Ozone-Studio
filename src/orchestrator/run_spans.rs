@@ -188,7 +188,6 @@ fn relation(target_id: u64, relation_type: RelationType) -> Relation {
     Relation {
         target_id,
         relation_type,
-        confidence: 1.0,
         discovered_via: DiscoveryMethod::Manual,
         graph_hops: None,
         verification: None,

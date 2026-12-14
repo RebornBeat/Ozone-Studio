@@ -36,7 +36,6 @@ pub struct CrossModalPair {
     /// The RelationType variant name as stored (e.g. "SimilarTo").
     pub relation_type: String,
     pub discovered_via: String,
-    pub confidence: f32,
 }
 
 /// Pure extraction: pairs from an id→container map. Separated from storage
@@ -71,7 +70,6 @@ pub fn pairs_from(containers: &[(u64, Container)]) -> Vec<CrossModalPair> {
                 target_label: target_label.clone(),
                 relation_type: format!("{:?}", rel.relation_type),
                 discovered_via: format!("{:?}", rel.discovered_via),
-                confidence: rel.confidence,
             });
         }
     }
@@ -153,7 +151,6 @@ mod tests {
         Relation {
             target_id: target,
             relation_type: rtype,
-            confidence: 1.0,
             discovered_via: DiscoveryMethod::Manual,
             graph_hops: None,
             verification: None,

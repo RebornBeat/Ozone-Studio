@@ -211,7 +211,6 @@ async function fetchProjectSubstrate(projectId: number, signal: { cancelled: boo
           pushLink(p.source_id, {
             target_id: p.target_id,
             relation_type: typeof p.relation_type === "string" ? p.relation_type : "SimilarTo",
-            confidence: typeof p.confidence === "number" ? p.confidence : 1.0,
             discovered_via: typeof p.discovered_via === "string" ? p.discovered_via : "CrossModalIndex",
           });
         }

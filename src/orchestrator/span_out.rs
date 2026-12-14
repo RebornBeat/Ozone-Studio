@@ -399,11 +399,23 @@ pub async fn span_out_scoped(
     token_budget: u32,
     scope: Option<SpanScope>,
 ) -> SpanOutResult {
+    span_out_excluding(store, data_dir, seeds, token_budget, scope, Default::default()).await
+}
+
+/// The same walk, not returning to anything in `seen` (what an earlier pass already packed): a further pass over what that pass left.
+pub async fn span_out_excluding(
+    store: &Arc<dyn StoreAccess>,
+    data_dir: &str,
+    seeds: Vec<SpanSeed>,
+    token_budget: u32,
+    scope: Option<SpanScope>,
+    exclude: HashSet<u64>,
+) -> SpanOutResult {
     let scope = scope.filter(|s| s.active());
     let mut scope_cache: std::collections::HashMap<u64, (Option<u64>, Option<u64>)> = std::collections::HashMap::new();
     let cap = fetch_cap(token_budget);
     let mut heap: BinaryHeap<Frontier> = BinaryHeap::new();
-    let mut seen: HashSet<u64> = HashSet::new();
+    let mut seen: HashSet<u64> = exclude;
     let mut result = SpanOutResult::default();
     let mut packed = String::new();
 
@@ -588,6 +600,48 @@ impl super::PromptOrchestrator {
             "span-out for step: context spanned out along captured relationships"
         );
         r
+    }
+
+    /// What the step's budgets left out, read back: one window-share block at a time (span-out from the left ids, not returning to what was
+    /// packed), each block judged yes/no on whether the step needs something in it. Reading goes on while the answer is yes and the walk
+    /// advances; what stays unread is recorded by id. A judge that cannot answer counts as no (nothing is added on a failed call).
+    pub(crate) async fn read_left_out(
+        &self,
+        state: &mut super::OrchestrationState,
+        step: &super::BlueprintStep,
+        first: &SpanOutResult,
+        omitted: Vec<u64>,
+        mut context: String,
+    ) -> String {
+        let mut packed: HashSet<u64> = first.items.iter().map(|i| i.id).collect();
+        let mut left: Vec<u64> = first.left.clone();
+        left.extend(omitted.into_iter().filter(|id| !left.contains(id)).collect::<Vec<_>>());
+        let strength = crate::shared_contracts::k_validation::configured_strength();
+        let scope = SpanScope { project_id: state.request.project_id, workspace_id: state.request.workspace_id };
+        let budget = (state.model_context_limit / 4).max(256);
+        let mut passes = 0u32;
+        while !left.is_empty() {
+            let n = left.len() as f32;
+            let seeds = left.iter().enumerate().map(|(k, &id)| SpanSeed::new(id, 1.0 - 0.5 * (k as f32) / n, "left-out")).collect();
+            let r = span_out_excluding(&self.store, &self.data_dir, seeds, budget, Some(scope.clone()), packed.clone()).await;
+            if r.items.is_empty() {
+                break; // nothing readable is left to advance on
+            }
+            let question = format!("STEP:\n{}\n\nFURTHER MATERIAL NOT YET IN THE STEP'S CONTEXT:\n{}\n\nQUESTION: Does this material hold information the step needs? Answer YES or NO.", step.description, r.text);
+            let needed = self.confirm_yes_no_batch(state, vec![question], strength).await.first().copied().unwrap_or(false);
+            if !needed {
+                break;
+            }
+            passes += 1;
+            context.push_str("\n[Further context — read from what the first pass left out]\n");
+            context.push_str(&r.text);
+            packed.extend(r.items.iter().map(|i| i.id));
+            left = r.left.into_iter().filter(|id| !packed.contains(id)).collect();
+        }
+        if passes > 0 || !left.is_empty() {
+            super::amt::record_intent_event(state, "context_left_read", serde_json::json!({"step": step.step_index, "further_passes": passes, "unread_ids": left}));
+        }
+        context
     }
 }
 

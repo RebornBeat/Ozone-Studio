@@ -281,7 +281,6 @@ pub struct TaskRecommendation {
     pub suggested_pipeline: Option<PipelineID>,
     pub observation_source: u64,
     pub reasoning: String,
-    pub confidence: f32,
     pub status: RecommendationStatus,
     pub presented_at: Option<u64>,
     pub response: Option<RecommendationResponse>,

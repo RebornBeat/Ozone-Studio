@@ -479,7 +479,6 @@ async fn create_global_amt(store: &dyn StoreAccess) -> Result<u64, String> {
         metadata: Default::default(),
         depth: 0,
         verified: true,
-        confidence: 1.0,
     };
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let store_dir = std::path::PathBuf::from(&data_dir).join("shared_context");
@@ -598,7 +597,6 @@ async fn resolve_or_create_finding_target(
         metadata: Default::default(),
         depth: 0,
         verified: true,
-        confidence: 1.0,
     };
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let rel_dir = "shared_context/findings".to_string();

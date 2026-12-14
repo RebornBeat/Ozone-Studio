@@ -97,7 +97,6 @@ pub struct ConsciousnessDecisionGate {
     pub identity_alignment: IdentityAlignment,
     pub decision: GateDecision,
     pub reasoning: String,
-    pub confidence: f32,
     pub suggested_modifications: Vec<TaskModification>,
     pub clarification_needed: Option<ClarificationRequest>,
 }
@@ -347,14 +346,13 @@ fn make_decision(
     experience: &ExperienceRelevance,
     identity: &IdentityAlignment,
     config: &GateConfig,
-) -> (GateDecision, f32, String) {
+) -> (GateDecision, String) {
     // Check for critical concerns
     if config.auto_decline_on_critical_concern {
         for concern in &ethical.concerns {
             if concern.severity == Severity::Critical {
                 return (
                     GateDecision::Decline,
-                    0.95,
                     format!("Critical ethical concern: {}", concern.description),
                 );
             }
@@ -365,7 +363,6 @@ fn make_decision(
     if ethical.ethical_score < config.ethical_threshold {
         return (
             GateDecision::Decline,
-            0.8,
             format!("Ethical score {} below threshold {}", ethical.ethical_score, config.ethical_threshold),
         );
     }
@@ -374,22 +371,11 @@ fn make_decision(
     if !experience.warnings.is_empty() {
         return (
             GateDecision::ProceedWithModifications,
-            0.7,
             format!("Proceeding with caution due to {} experience warnings", experience.warnings.len()),
         );
     }
     
-    // Calculate weighted confidence
-    let confidence = (ethical.ethical_score * 0.3)
-        + (identity.authenticity_score * config.identity_weight)
-        + (1.0 - emotional.emotional_arousal.abs()) * config.emotional_weight
-        + 0.2; // Base confidence
-    
-    (
-        GateDecision::Proceed,
-        confidence.min(1.0),
-        "All assessments passed, proceeding with task".to_string(),
-    )
+    (GateDecision::Proceed, "All assessments passed, proceeding with task".to_string())
 }
 
 pub async fn execute(input: DecisionGateInput) -> Result<DecisionGateOutput, String> {
@@ -405,7 +391,7 @@ pub async fn execute(input: DecisionGateInput) -> Result<DecisionGateOutput, Str
             let identity = run_identity_alignment(&task_summary);
             
             // Make decision
-            let (decision, confidence, reasoning) = make_decision(&ethical, &emotional, &experience, &identity, &config);
+            let (decision, reasoning) = make_decision(&ethical, &emotional, &experience, &identity, &config);
             
             let gate = ConsciousnessDecisionGate {
                 gate_id: store.history.len() as u64 + 1,
@@ -423,7 +409,6 @@ pub async fn execute(input: DecisionGateInput) -> Result<DecisionGateOutput, Str
                 identity_alignment: identity,
                 decision,
                 reasoning,
-                confidence,
                 suggested_modifications: Vec::new(),
                 clarification_needed: None,
             };

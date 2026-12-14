@@ -461,7 +461,6 @@ pub struct InternalThought {
     pub trigger: String,
     pub related_to: Option<u64>,
     pub clarity: f32,
-    pub confidence: f32,
     pub emotional_tone: Option<String>,
 }
 

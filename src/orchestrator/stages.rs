@@ -4092,7 +4092,11 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                 "query": format!("{} - {}", state.cleaned_prompt, step.description),
                 "session_context": session_context,
                 "prior_design_context": prior_design,
-                "token_budget": state.model_context_limit / 4,
+                // ONE CONTEXT SHARE (2026-12-14): input budget = window − window/4, of which previous outputs take window/4; every context layer
+                // (session window/8, span-out window/4, keyword containers, coordination) comes out of the remaining window/2.
+                "token_budget": state.model_context_limit / 2,
+                // already in the span-out block: the keyword search is unchanged (training signal), these are just not rendered twice
+                "exclude_ids": span.items.iter().map(|i| i.id).collect::<Vec<u64>>(),
                 "project_id": state.request.project_id,
                 "priority_order": step.context_requirements,
                 // Global consciousness state is a separate, explicitly-opt-in
@@ -4122,6 +4126,8 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                 .and_then(|t| t.as_str())
                 .unwrap_or("")
                 .to_string();
+            let omitted: Vec<u64> = context_result.get("context").and_then(|c| c.get("omitted")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let step_context = self.read_left_out(state, step, &span, omitted, step_context).await;
 
             state
                 .step_contexts
@@ -5203,7 +5209,6 @@ mod amt_relation_tests {
             metadata: Default::default(),
             depth: 1,
             verified: true,
-            confidence: 1.0,
         }
     }
 
@@ -5217,7 +5222,6 @@ mod amt_relation_tests {
         branch_a.relationships.push(AMTRelation {
             target_id: 2,
             relation_type: AMTRelationType::DependsOn,
-            confidence: 1.0,
         });
         let root = AMTNode {
             id: 0,
@@ -5230,7 +5234,6 @@ mod amt_relation_tests {
             metadata: Default::default(),
             depth: 0,
             verified: true,
-            confidence: 1.0,
         };
 
         let related = related_chunk_indices(&branch_a, &root);
@@ -5253,7 +5256,6 @@ mod amt_relation_tests {
             metadata: Default::default(),
             depth: 0,
             verified: true,
-            confidence: 1.0,
         };
 
         assert_eq!(related_chunk_indices(&branch_a, &root), Vec::<u32>::new());
@@ -5270,7 +5272,6 @@ mod amt_relation_tests {
         deep_branch.relationships.push(AMTRelation {
             target_id: 2,
             relation_type: AMTRelationType::RelatesTo,
-            confidence: 1.0,
         });
         let intent_node = AMTNode {
             id: 1,
@@ -5283,7 +5284,6 @@ mod amt_relation_tests {
             metadata: Default::default(),
             depth: 1,
             verified: true,
-            confidence: 1.0,
         };
         let root = AMTNode {
             id: 0,
@@ -5296,7 +5296,6 @@ mod amt_relation_tests {
             metadata: Default::default(),
             depth: 0,
             verified: true,
-            confidence: 1.0,
         };
 
         assert_eq!(related_chunk_indices(&deep_branch, &root), vec![99]);

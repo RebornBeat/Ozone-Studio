@@ -638,7 +638,6 @@ pub fn state_snapshot() -> serde_json::Value {
         "timestamp": g.timestamp,
         "decision": g.decision,
         "reasoning": g.reasoning,
-        "confidence": g.confidence,
         "ethical_score": g.ethical_score,
     }));
     let e = &s.current_emotional_state;
@@ -749,7 +748,6 @@ pub fn pre_task_gate(task_id: u64, task_summary: &str, user_id: u64) -> GateDeci
             timestamp: now(),
             decision: "proceed".to_string(),
             reasoning: "Consciousness disabled".to_string(),
-            confidence: None,
             ethical_score: None,
         };
     }
@@ -824,7 +822,6 @@ pub fn pre_task_gate(task_id: u64, task_summary: &str, user_id: u64) -> GateDeci
         timestamp: now(),
         decision: decision.to_string(),
         reasoning,
-        confidence: None,
         ethical_score: Some(ethical_score),
     };
 
@@ -1069,9 +1066,6 @@ pub struct GateDecisionRecord {
     pub timestamp: u64,
     pub decision: String,
     pub reasoning: String,
-    /// no confidence is measured: absent in new records (older stored ones keep what they had)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confidence: Option<f32>,
     /// the static heuristic's score when it ran; absent when nothing assessed the task
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ethical_score: Option<f32>,
@@ -1319,7 +1313,6 @@ fn migrate_hook_gate_decisions(content: &str) -> Option<Vec<GateDecisionRecord>>
             timestamp: d.get("timestamp").and_then(|t| t.as_u64()).unwrap_or(0),
             decision,
             reasoning,
-            confidence: None, // the hook's "confidence" was only a copy of the ethical score
             ethical_score: Some(ethical_score),
         });
     }

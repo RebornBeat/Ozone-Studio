@@ -403,7 +403,6 @@ impl PromptOrchestrator {
             amt.relationships.push(crate::orchestrator::AMTRelation {
                 target_id: prior,
                 relation_type: crate::orchestrator::AMTRelationType::Continues,
-                confidence: 1.0,
             });
             keywords.push(format!("amt-fork-of:{}", prior));
         } else {
@@ -2451,7 +2450,6 @@ Return ONLY valid JSON with a single one-word answer:
         root_node.methodology_ids = state.methodologies.clone();
         // Verification = has source provenance (uniform measured rule).
         root_node.verified = true;
-        root_node.confidence = 1.0;
         *node_id_counter += 1;
 
         let multiple_intents = state.intent_captures.len() > 1;
@@ -2466,7 +2464,6 @@ Return ONLY valid JSON with a single one-word answer:
                 );
                 intent_node.source_chunk_indices = intent_capture.source_chunk_indices.clone();
                 intent_node.verified = !intent_capture.source_chunk_indices.is_empty();
-                intent_node.confidence = if intent_node.verified { 1.0 } else { 0.0 };
                 for sentence in &intent_capture.source_sentences {
                     intent_node.metadata.insert(
                         format!("source_sentence_{}", intent_node.metadata.len()),
@@ -2555,7 +2552,6 @@ Return ONLY valid JSON with a single one-word answer:
         branch_node.methodology_ids = branch_capture.source_methodology_ids.clone();
         // Chunk evidence = verified; methodology-suggested-only = unverified.
         branch_node.verified = !branch_capture.source_chunk_indices.is_empty();
-        branch_node.confidence = if branch_node.verified { 1.0 } else { 0.0 };
         for sentence in &branch_capture.source_sentences {
             branch_node.metadata.insert(
                 format!("source_sentence_{}", branch_node.metadata.len()),
@@ -2585,7 +2581,6 @@ Return ONLY valid JSON with a single one-word answer:
                 .insert("type".to_string(), detail_capture.detail_type.clone());
             detail_node.source_chunk_indices = detail_capture.source_chunk_indices.clone();
             detail_node.verified = !detail_capture.source_chunk_indices.is_empty();
-            detail_node.confidence = if detail_node.verified { 1.0 } else { 0.0 };
             for sentence in &detail_capture.source_sentences {
                 detail_node.metadata.insert(
                     format!("source_sentence_{}", detail_node.metadata.len()),
@@ -2609,7 +2604,6 @@ Return ONLY valid JSON with a single one-word answer:
                         relation_type: cross_ref.relation_type.clone(),
                         // Established cross-sentence edge — exists in the
                         // graph, verified by construction.
-                        confidence: 1.0,
                     });
                 }
             }
@@ -4514,7 +4508,6 @@ mod tests {
             metadata: Default::default(),
             depth: 0,
             verified: true,
-            confidence: 1.0,
         }
     }
 
@@ -4799,7 +4792,6 @@ mod tests {
             metadata: Default::default(),
             depth: 1,
             verified: true,
-            confidence: 1.0,
         }
     }
 

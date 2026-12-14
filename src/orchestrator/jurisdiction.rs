@@ -1318,7 +1318,6 @@ mod graph_tests {
             vec![Relation {
                 target_id: 100,
                 relation_type: RelationType::RelatedTo,
-                confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,
@@ -1334,7 +1333,6 @@ mod graph_tests {
             vec![Relation {
                 target_id: 101,
                 relation_type: RelationType::RelatedTo,
-                confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,
@@ -1352,7 +1350,6 @@ mod graph_tests {
             vec![Relation {
                 target_id: 101,
                 relation_type: RelationType::RelatedTo,
-                confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,
@@ -1635,7 +1632,6 @@ mod graph_tests {
             vec![Relation {
                 target_id: 100,
                 relation_type: RelationType::RelatedTo,
-                confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,
@@ -1650,7 +1646,6 @@ mod graph_tests {
             vec![Relation {
                 target_id: 101,
                 relation_type: RelationType::RelatedTo,
-                confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,
@@ -1773,6 +1768,13 @@ mod graph_tests {
         assert_eq!(candidates.len(), 4, "every matched rule is a CANDIDATE law, whatever its listed action");
         assert_eq!(result.matched.len(), 4);
         assert!(!result.matched.iter().any(|(r, _)| r.condition == "irrelevant"));
+    }
+
+    #[test]
+    fn categorize_with_no_match_changes_nothing() {
+        let mut result = super::JurisdictionGateResult::default();
+        let candidates = super::categorize_jurisdiction_matches(&[rule("exploit", RuleAction::Block, "CRC Article 34")], "nothing of the kind", &mut result);
+        assert!(candidates.is_empty() && result.matched.is_empty() && result.warnings.is_empty() && !result.blocked);
     }
 
     #[test]

@@ -1015,6 +1015,38 @@ async fn task_pause_info(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+struct ComponentRequest {
+    /// the container whose modality graph file is read
+    container_id: u64,
+    node_id: u64,
+}
+
+/// POST /graph/component — one node of a modality graph with everything structurally under it. Read-only.
+async fn graph_component(State(state): State<Arc<AppState>>, Json(req): Json<ComponentRequest>) -> Json<serde_json::Value> {
+    let runtime = state.runtime.read().await;
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| runtime.config.general.data_dir.clone());
+    let store: Arc<dyn crate::orchestrator::StoreAccess> = Arc::new(crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() });
+    drop(runtime);
+    let fail = |e: String| Json(serde_json::json!({"success": false, "error": e}));
+    let container = match store.get_container(req.container_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return fail(format!("container {} not found", req.container_id)),
+        Err(e) => return fail(e.to_string()),
+    };
+    let Some(rel) = container.pointer("/local_state/storage/object_store_path").and_then(|p| p.as_str()) else {
+        return fail(format!("container {} has no graph file", req.container_id));
+    };
+    let graph: serde_json::Value = match std::fs::read_to_string(std::path::Path::new(&data_dir).join(rel)).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+        Ok(g) => g,
+        Err(e) => return fail(format!("{rel}: {e}")),
+    };
+    match crate::orchestrator::graph_fanout::extract_component(&graph, req.node_id) {
+        Some(component) => Json(serde_json::json!({"success": true, "container_id": req.container_id, "component": component})),
+        None => fail(format!("{rel} has no node {}", req.node_id)),
+    }
+}
+
 #[derive(Debug, serde::Deserialize)]
 struct SpanOutRequest {
     /// Container ids to span out from (score 1.0 unless given as `{id, score}` objects).
@@ -3716,7 +3748,6 @@ pub(crate) async fn link_containers(
     context.relationships.push(crate::types::container::Relation {
         target_id: to_id,
         relation_type,
-        confidence: 1.0,
         discovered_via: crate::types::container::DiscoveryMethod::ToolOutput,
         graph_hops: None,
         verification: None,
@@ -6499,6 +6530,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/task/resume_run", post(resume_paused_run))
         .route("/task/pause_info", post(task_pause_info))
         .route("/context/span_out", post(context_span_out))
+        .route("/graph/component", post(graph_component))
         .route("/ripple/meta/status", get(ripple_meta_status))
         .route("/marketplace/overview", get(marketplace_overview))
         .route("/marketplace/offers/decide", post(marketplace_offer_decide))

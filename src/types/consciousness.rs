@@ -270,7 +270,6 @@ pub enum ReflectionSubject {
 pub struct Insight {
     pub insight_type: InsightType,
     pub content: String,
-    pub confidence: f32,
     pub actionable: bool,
 }
 
@@ -320,7 +319,6 @@ pub struct ConsciousnessDecisionGate {
     // Decision
     pub decision: GateDecision,
     pub reasoning: String,
-    pub confidence: f32,
     
     // Modifications
     pub suggested_modifications: Vec<TaskModification>,

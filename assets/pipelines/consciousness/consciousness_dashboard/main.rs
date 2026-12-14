@@ -76,18 +76,15 @@ impl DashboardStore {
         }
     }
     
-    fn load_emotional_state(&self) -> EmotionalDisplayState {
+    /// `None` = no emotional state has been written yet (was a canned "curious" 0.6).
+    fn load_emotional_state(&self) -> Option<EmotionalDisplayState> {
         let path = Path::new(&self.storage_path);
         
         if let Ok(content) = std::fs::read_to_string(path.join("emotional_state.json")) {
             if let Ok(state) = serde_json::from_str::<EmotionalStateData>(&content) {
-                return EmotionalDisplayState {
-                    current_emotion: state.primary_emotions.first()
-                        .map(|e| e.emotion.clone())
-                        .unwrap_or_else(|| "neutral".to_string()),
-                    intensity: state.primary_emotions.first()
-                        .map(|e| e.intensity)
-                        .unwrap_or(0.5),
+                return Some(EmotionalDisplayState {
+                    current_emotion: state.primary_emotions.first().map(|e| e.emotion.clone()),
+                    intensity: state.primary_emotions.first().map(|e| e.intensity),
                     valence_indicator: if state.valence > 0.2 {
                         "positive".to_string()
                     } else if state.valence < -0.2 {
@@ -100,35 +97,9 @@ impl DashboardStore {
                         
                         .map(|e| (e.emotion.clone(), e.intensity))
                         .collect(),
-                    emotional_trend: "stable".to_string(),
+                    emotional_trend: None, // no trend is computed
                     detail_level: self.config.detail_level.clone(),
-                };
-            }
-        }
-        
-        EmotionalDisplayState::default()
-    }
-    
-    fn load_thought_preview(&self) -> Option<Vec<String>> {
-        if !self.controls.show_thought_stream {
-            return None;
-        }
-        
-        // Load from reflection's thought stream
-        Some(vec![
-            "Processing current context...".to_string(),
-            "Considering user needs...".to_string(),
-        ])
-    }
-    
-    fn load_i_loop_question(&self) -> Option<String> {
-        let path = Path::new(&self.storage_path);
-        
-        if let Ok(content) = std::fs::read_to_string(path.join("reflections.json")) {
-            if let Ok(data) = serde_json::from_str::<ReflectionData>(&content) {
-                if !data.reflections.is_empty() {
-                    return Some("What can I learn from this interaction?".to_string());
-                }
+                });
             }
         }
         
@@ -164,7 +135,7 @@ impl DashboardStore {
                                 Some(PendingDecisionSummary {
                                     task_summary: d.get("task_summary")?.as_str()?.to_string(),
                                     ethical_score: d.get("ethical_score")?.as_f64()? as f32,
-                                    emotional_response: "anticipation".to_string(),
+                                    emotional_response: d.get("emotional_response").and_then(|e| e.as_str()).map(str::to_string),
                                     decision_status: "pending".to_string(),
                                 })
                             } else {
@@ -184,33 +155,20 @@ impl DashboardStore {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConsciousnessUI {
-    pub emotional_display: EmotionalDisplayState,
-    pub attention_indicator: AttentionIndicator,
+    pub emotional_display: Option<EmotionalDisplayState>,
+    pub attention_indicator: Option<AttentionIndicator>,
     pub expanded_view: Option<ExpandedConsciousnessView>,
     pub consciousness_controls: ConsciousnessControls,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmotionalDisplayState {
-    pub current_emotion: String,
-    pub intensity: f32,
+    pub current_emotion: Option<String>,
+    pub intensity: Option<f32>,
     pub valence_indicator: String,
     pub secondary_emotions: Vec<(String, f32)>,
-    pub emotional_trend: String,
+    pub emotional_trend: Option<String>,
     pub detail_level: String,
-}
-
-impl Default for EmotionalDisplayState {
-    fn default() -> Self {
-        Self {
-            current_emotion: "curious".to_string(),
-            intensity: 0.6,
-            valence_indicator: "positive".to_string(),
-            secondary_emotions: vec![("trust".to_string(), 0.5)],
-            emotional_trend: "stable".to_string(),
-            detail_level: "standard".to_string(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,19 +178,9 @@ pub struct AttentionIndicator {
     pub processing_status: String,
 }
 
-impl Default for AttentionIndicator {
-    fn default() -> Self {
-        Self {
-            current_focus: "User interaction".to_string(),
-            attention_level: 0.8,
-            processing_status: "listening".to_string(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExpandedConsciousnessView {
-    pub full_emotional_state: EmotionalDisplayState,
+    pub full_emotional_state: Option<EmotionalDisplayState>,
     pub emotional_history: Vec<EmotionalHistoryEntry>,
     pub thought_stream_preview: Option<Vec<String>>,
     pub current_i_loop_question: Option<String>,
@@ -252,7 +200,7 @@ pub struct EmotionalHistoryEntry {
 pub struct PendingDecisionSummary {
     pub task_summary: String,
     pub ethical_score: f32,
-    pub emotional_response: String,
+    pub emotional_response: Option<String>,
     pub decision_status: String,
 }
 
@@ -306,12 +254,13 @@ impl Default for DashboardConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConsciousnessMetrics {
-    pub awareness_level: f32,
-    pub emotional_stability: f32,
+    /// only what is measured is present; the rest were constants (0.75, 0.8, 15, 0.92, 0.85) and are absent
+    pub awareness_level: Option<f32>,
+    pub emotional_stability: Option<f32>,
     pub experience_count: u32,
-    pub reflection_count: u32,
-    pub decision_accuracy: f32,
-    pub relationship_health: f32,
+    pub reflection_count: Option<u32>,
+    pub decision_accuracy: Option<f32>,
+    pub relationship_health: Option<f32>,
 }
 
 // Helper structs for loading data
@@ -386,7 +335,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
             
             let dashboard = ConsciousnessUI {
                 emotional_display: store.load_emotional_state(),
-                attention_indicator: AttentionIndicator::default(),
+                attention_indicator: None, // attention is not measured
                 expanded_view: None,
                 consciousness_controls: store.controls.clone(),
             };
@@ -408,20 +357,9 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
             
             let expanded = ExpandedConsciousnessView {
                 full_emotional_state: store.load_emotional_state(),
-                emotional_history: vec![
-                    EmotionalHistoryEntry {
-                        timestamp: now() - 300,
-                        emotion: "curious".to_string(),
-                        intensity: 0.6,
-                    },
-                    EmotionalHistoryEntry {
-                        timestamp: now() - 600,
-                        emotion: "focused".to_string(),
-                        intensity: 0.7,
-                    },
-                ],
-                thought_stream_preview: store.load_thought_preview(),
-                current_i_loop_question: store.load_i_loop_question(),
+                emotional_history: Vec::new(), // no history is read here (two invented entries removed)
+                thought_stream_preview: None,
+                current_i_loop_question: None,
                 pending_decisions: store.get_pending_decisions(),
                 retrieved_experiences_count: store.get_experience_count(),
                 current_relationship_state: store.relationship_summaries.values().next().cloned(),
@@ -446,7 +384,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
                 success: true,
                 dashboard: None,
                 expanded_view: None,
-                emotional_display: Some(store.load_emotional_state()),
+                emotional_display: store.load_emotional_state(),
                 attention: None,
                 metrics: None,
                 controls: None,
@@ -460,7 +398,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
                 dashboard: None,
                 expanded_view: None,
                 emotional_display: None,
-                attention: Some(AttentionIndicator::default()),
+                attention: None,
                 metrics: None,
                 controls: None,
                 error: None,
@@ -470,13 +408,17 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
         ConsciousnessDashboardInput::GetMetrics => {
             let store = DASHBOARD_STORE.lock().unwrap();
             
+            let reflections = std::fs::read_to_string(Path::new(&store.storage_path).join("reflections.json"))
+                .ok()
+                .and_then(|c| serde_json::from_str::<ReflectionData>(&c).ok())
+                .map(|d| d.reflections.len() as u32);
             let metrics = ConsciousnessMetrics {
-                awareness_level: 0.75,
-                emotional_stability: 0.8,
+                awareness_level: None,
+                emotional_stability: None,
                 experience_count: store.get_experience_count(),
-                reflection_count: 15,
-                decision_accuracy: 0.92,
-                relationship_health: 0.85,
+                reflection_count: reflections,
+                decision_accuracy: None,
+                relationship_health: None,
             };
             
             Ok(ConsciousnessDashboardOutput {

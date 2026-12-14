@@ -5,7 +5,7 @@
  *  - src/orchestrator/amt.rs:156-190 — the FIRST AMT of a project is MAIN
  *    (keyword `amt-main`); every later generation is a FORK carrying the
  *    keyword `amt-fork-of:<prior_id>` and, since this session's fix, a real
- *    `ForkOf` Relation {target_id:prior, confidence:1.0, discovered_via:"Manual"}.
+ *    `ForkOf` Relation {target_id:prior, discovered_via:"Manual"}.
  *  - src/orchestrator/amt.rs:274-335 — the same write also puts a real
  *    `ContinuedBy` Relation into the PRIOR container (reverse edge).
  *  - src/types/container.rs:305-308 — RelationType::ForkOf = 60, ContinuedBy = 61.

@@ -272,7 +272,6 @@ pub async fn mirror(zsei: &ZSEI, data_dir: &str, req: &MirrorRequest) -> Result<
                         rels.push(Relation {
                             target_id: prev,
                             relation_type: RelationType::ForkOf,
-                            confidence: 1.0,
                             discovered_via: DiscoveryMethod::Manual,
                             graph_hops: None,
                             verification: None,
@@ -290,7 +289,6 @@ pub async fn mirror(zsei: &ZSEI, data_dir: &str, req: &MirrorRequest) -> Result<
                         rels.push(Relation {
                             target_id: subj as _,
                             relation_type: RelationType::RelatedTo,
-                            confidence: 1.0,
                             discovered_via: DiscoveryMethod::Manual,
                             graph_hops: None,
                             verification: None,

@@ -238,7 +238,6 @@ pub fn compute_jurisdiction_edges_to_add(
             new_edges.push(Relation {
                 target_id: gid,
                 relation_type: RelationType::RelatedTo,
-                confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,
@@ -254,7 +253,6 @@ pub fn compute_jurisdiction_edges_to_add(
                 new_edges.push(Relation {
                     target_id: eid,
                     relation_type: RelationType::RelatedTo,
-                    confidence: 0.9,
                     discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
                 verification: None,

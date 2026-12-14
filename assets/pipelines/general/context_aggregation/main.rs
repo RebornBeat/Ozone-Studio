@@ -87,6 +87,9 @@ pub enum ContextAggInput {
         /// pipeline's own keyword-found containers. Optional so older callers stay valid.
         #[serde(default)]
         span_out_context: Option<String>,
+        /// containers the span-out block already holds: searched as before (the search is training signal), not rendered a second time
+        #[serde(default)]
+        exclude_ids: Vec<u64>,
     },
     /// Section S — reconstruct provided texts at a token limit, honoring
     /// sentence boundaries (greedy packing, ~4 chars/token). Session chunk
@@ -831,6 +834,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             known_seed_ids,
             prior_design_context,
             span_out_context,
+            exclude_ids,
         } => {
             // Container context (store side) — real keyword search now:
             // search for matching ids, then resolve each to full content.
@@ -894,6 +898,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                     ids.push(*id);
                 }
             }
+            ids.retain(|id| !exclude_ids.contains(id));
             let containers = resolve_containers(&ids, Some(token_budget)).await;
 
             // …merged with the SESSION graph reconstruction, session first.
@@ -959,7 +964,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             // /SharedContext graph: global events + this workspace's (+ this
             // project's). Own layer, newest first, capped hard.
             let coordination_context = if include_coordination {
-                build_coordination_layer(workspace_id, project_id, token_budget).await
+                build_coordination_layer(workspace_id, project_id, token_budget.saturating_sub(token_count)).await
             } else {
                 None
             };

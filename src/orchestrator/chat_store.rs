@@ -167,7 +167,6 @@ async fn link_related(store: &Arc<dyn StoreAccess>, from: u64, to: u64) -> Resul
     rels.push(serde_json::json!({
         "target_id": to,
         "relation_type": "RelatedTo",
-        "confidence": 1.0,
         "discovered_via": "ToolOutput",
         "graph_hops": null
     }));

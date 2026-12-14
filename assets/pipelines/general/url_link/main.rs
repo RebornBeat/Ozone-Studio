@@ -192,7 +192,9 @@ pub struct URLRefInfo {
     pub url: String,
     pub title: Option<String>,
     pub domain: String,
-    pub reachable: bool,
+    /// `None` = never checked (was assumed reachable)
+    #[serde(default)]
+    pub reachable: Option<bool>,
     pub last_fetched: u64,
     pub content_extracted: bool,
     pub created_at: u64,
@@ -225,7 +227,9 @@ fn load_url_refs(project_id: u64) -> Vec<URLRefInfo> {
     let path = storage_path().join(format!("urls_{}.json", project_id));
     if path.exists() {
         if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(refs) = serde_json::from_str(&content) {
+            if let Ok(mut refs) = serde_json::from_str::<Vec<URLRefInfo>>(&content) {
+                // records written before 2026-12-14 marked unfetched links reachable
+                for r in refs.iter_mut().filter(|r| r.last_fetched == 0) { r.reachable = None; }
                 return refs;
             }
         }
@@ -277,12 +281,12 @@ fn create_url_ref(project_id: u64, url: &str, analyze: bool) -> URLRefInfo {
         // Actually fetch the URL
         match fetch_url_content(url) {
             Ok((fetched_title, _content)) => {
-                (Some(fetched_title), true, true)
+                (fetched_title, Some(true), true)
             }
-            Err(_) => (None, false, false)
+            Err(_) => (None, Some(false), false)
         }
     } else {
-        (None, true, false) // Assume reachable, not fetched
+        (None, None, false) // not fetched: health unknown
     };
     
     URLRefInfo {
@@ -302,13 +306,14 @@ fn create_url_ref(project_id: u64, url: &str, analyze: bool) -> URLRefInfo {
 }
 
 /// Fetch URL content using curl
-fn fetch_url_content(url: &str) -> Result<(String, String), String> {
+/// A status of 400 or above is a failure (curl alone reports an error page as success). No `<title>` = no title.
+fn fetch_url_content(url: &str) -> Result<(Option<String>, String), String> {
     use std::process::Command;
     
     // Use curl to fetch the page
     let output = Command::new("curl")
         .args([
-            "-sL",                    // Silent, follow redirects
+            "-sfL",                   // Silent, fail on HTTP errors, follow redirects
             "-A", "Mozilla/5.0 OzoneStudio/0.4",  // User agent
             "--connect-timeout", "10",  // 10 second timeout
             "--max-time", "30",         // 30 second max
@@ -324,7 +329,7 @@ fn fetch_url_content(url: &str) -> Result<(String, String), String> {
     let html = String::from_utf8_lossy(&output.stdout).to_string();
     
     // Extract title from HTML
-    let title = extract_title_from_html(&html).unwrap_or_else(|| "Untitled".to_string());
+    let title = extract_title_from_html(&html);
     
     // Clean content (remove HTML tags for basic text)
     let content = extract_text_from_html(&html);
@@ -524,14 +529,14 @@ pub async fn execute(input: URLLinkInput) -> Result<URLLinkOutput, String> {
                                         // Actually fetch the URL to refresh
                                         match fetch_url_content(&url_ref.url) {
                                             Ok((title, _content)) => {
-                                                url_ref.title = Some(title);
+                                                url_ref.title = title;
                                                 url_ref.last_fetched = now();
-                                                url_ref.reachable = true;
+                                                url_ref.reachable = Some(true);
                                                 url_ref.content_extracted = true;
                                             }
                                             Err(_) => {
                                                 url_ref.last_fetched = now();
-                                                url_ref.reachable = false;
+                                                url_ref.reachable = Some(false);
                                                 url_ref.content_extracted = false;
                                             }
                                         }

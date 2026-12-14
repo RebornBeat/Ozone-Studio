@@ -163,7 +163,6 @@ async function load(ctx: OverlayContext): Promise<OverlayResult> {
           rel: {
             target_id: dst,
             relation_type: typeof p.relation_type === "string" ? p.relation_type : "SimilarTo",
-            confidence: typeof p.confidence === "number" ? p.confidence : 1.0,
             discovered_via: typeof p.discovered_via === "string" ? p.discovered_via : "CrossModalIndex",
           },
         });

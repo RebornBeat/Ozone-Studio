@@ -107,7 +107,6 @@ impl Default for RelationshipContext {
 pub struct ConsciousnessDecisionGate {
     pub allow_processing: bool,
     pub reasoning: String,
-    pub confidence: f32,
     pub emotional_influence: f32,
     pub ethical_score: f32,
 }
@@ -117,7 +116,6 @@ impl Default for ConsciousnessDecisionGate {
         Self {
             allow_processing: true,
             reasoning: String::new(),
-            confidence: 1.0,
             emotional_influence: 0.0,
             ethical_score: 1.0,
         }

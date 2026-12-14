@@ -266,6 +266,36 @@ fn props_brief(n: &serde_json::Value) -> String {
     parts.join(", ")
 }
 
+/// COMPONENT of a modality graph: `node_id` and everything structurally under it (the Structure edge class, either direction of
+/// statement: parent `Contains` child, child `PartOf` parent), with every edge among those nodes. `None` = no such node. Nothing is changed.
+pub fn extract_component(graph: &serde_json::Value, node_id: u64) -> Option<serde_json::Value> {
+    let nodes = graph.get("nodes")?.as_array()?;
+    if !nodes.iter().any(|n| n.get("node_id").and_then(|x| x.as_u64()) == Some(node_id)) {
+        return None;
+    }
+    let edges: Vec<&serde_json::Value> = graph.get("edges").and_then(|e| e.as_array()).map(|a| a.iter().collect()).unwrap_or_default();
+    let ends = |e: &serde_json::Value| Some((e.get("from_node")?.as_u64()?, e.get("to_node")?.as_u64()?, e.get("edge_type").and_then(|t| t.as_str()).unwrap_or("").to_string()));
+    let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
+    for e in &edges {
+        let Some((from, to, ty)) = ends(e) else { continue };
+        if !matches!(classify(&ty), EdgeClass::Structure) { continue; }
+        // relations that are stated from the child to its parent
+        let upward = matches!(ty.as_str(), "ContainedBy" | "PartOf" | "ChildOf" | "ContainedIn3D" | "BelongsToSection" | "InstanceOf" | "ParentFeature" | "ParentJoint");
+        let (parent, child) = if upward { (to, from) } else { (from, to) };
+        children.entry(parent).or_default().push(child);
+    }
+    let mut inside = std::collections::HashSet::from([node_id]);
+    let mut queue = vec![node_id];
+    while let Some(n) = queue.pop() {
+        for &c in children.get(&n).into_iter().flatten() {
+            if inside.insert(c) { queue.push(c); }
+        }
+    }
+    let kept_nodes: Vec<&serde_json::Value> = nodes.iter().filter(|n| n.get("node_id").and_then(|x| x.as_u64()).is_some_and(|id| inside.contains(&id))).collect();
+    let kept_edges: Vec<&serde_json::Value> = edges.iter().copied().filter(|e| ends(e).is_some_and(|(f, t, _)| inside.contains(&f) && inside.contains(&t))).collect();
+    Some(serde_json::json!({"root_node_id": node_id, "nodes": kept_nodes, "edges": kept_edges}))
+}
+
 /// Build the modality-aware digest of a modality graph file (`{nodes, edges, analysis?}`).
 /// `modality` is the file prefix (`code`, `cad`, `3d`, …) — carried for reporting; the traversal
 /// rule itself is driven by edge classes, so it already covers every modality.
@@ -517,5 +547,16 @@ mod tests {
         let others: Vec<&str> = ALL_MODALITY_EDGE_NAMES.iter().copied().filter(|n| classify(n) == EdgeClass::Other).collect();
         let share = others.len() as f32 / ALL_MODALITY_EDGE_NAMES.len() as f32;
         assert!(share <= 0.02, "{:.1}% unclassified ({} of {}): {:?}", share * 100.0, others.len(), ALL_MODALITY_EDGE_NAMES.len(), others);
+    }
+
+    #[test]
+    fn component_is_the_node_and_its_structural_subtree() {
+        let g = serde_json::json!({"nodes": [{"node_id": 1}, {"node_id": 2}, {"node_id": 3}, {"node_id": 4}], "edges": [
+            {"from_node": 1, "to_node": 2, "edge_type": "Contains"}, {"from_node": 3, "to_node": 2, "edge_type": "PartOf"},
+            {"from_node": 2, "to_node": 4, "edge_type": "SimilarTo"}]});
+        let c = extract_component(&g, 2).unwrap();
+        assert_eq!(c["nodes"].as_array().unwrap().len(), 2); // 2 and its part 3; 1 is above, 4 is only similar
+        assert_eq!(c["edges"].as_array().unwrap().len(), 1);
+        assert!(extract_component(&g, 9).is_none());
     }
 }

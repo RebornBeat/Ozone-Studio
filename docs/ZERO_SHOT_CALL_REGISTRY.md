@@ -1092,3 +1092,4 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 | `text_language` | text `Analyze` (document structure) | an ISO 639-1 code | the label call, then strength-N yes/no | language absent |
 | `loop_condition` | host step loop (While / Until) | the step's own continue condition on the last round's output | strength-N yes/no | treated as not holding |
 | `loop_pause_judge` | host step loop, two identical rounds | (a) is the work complete, (b) would another round change it | strength-N yes/no each | neither: the task pauses |
+| `context_left_needed` | host step context, when the budgets left something out | one window-share block read back from the left-out containers: does it hold information the step needs? | strength-N yes/no per block | nothing added; unread ids recorded |

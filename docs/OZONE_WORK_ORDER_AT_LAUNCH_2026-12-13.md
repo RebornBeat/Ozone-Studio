@@ -622,3 +622,15 @@ Declared, no reader: sonar (all; EK80 samples held), control (MATLAB, transfer f
 Not swept: uidocument, text (live host), voice, sound (no detector).
 Partly: radar (one subject, facing, no quality gate; range offset 0.05–0.3 m unexplained; breathing rate unverified), BCI, kinematics, biology.
 Also open: hyperspectral unmixing; §30 B2, B3, B5–B12; yes/no as 1.0 / 0.0; context left-out list not read back, no single budget; graph conversion (§27) — the new readers return analyses, not yet graph records, except where noted.
+
+## §38D Host, context and earlier items (2026-12-14, fork D)
+Tests: host lib 416 pass; changed pipelines compile and their tests pass (most have none); UI `tsc --noEmit` passes. Nothing run on a live host; no model has answered the new judged calls.
+- Context left out is now READ BACK: one window-share block at a time (span-out from the left ids, not returning to what was packed), judged yes/no; unread ids recorded (`context_left_read`, call `context_left_needed`).
+- One context share: input budget = W − W/4, previous outputs W/4, all context layers from the other W/2; coordination takes what the other layers left.
+- Aggregation ForStep no longer renders what span-out already packed (`exclude_ids`); its keyword search is unchanged.
+- Confidence numbers REMOVED (relations, AMT nodes / relations, gates, transcripts, thoughts, actions, lessons, insights, UI edge defaults; MCP spatial edges carry the measured `gap` instead). Kept: ToneProfile.confidence (a voice trait setting, not a certainty).
+- Invented values removed: decision gate 0.95 / 0.8 / 0.7 / weighted+0.2; self-awareness self-confidence 0.75 and the awareness score built on it (absent); consciousness dashboard canned emotion, attention, thought stream, I-loop question, emotional history and metrics (now measured or absent).
+- Spatial relations: every neighbour within the cell distance (was nearest 4).
+- B5 VerifyIntegrity also checks the content file (present; JSON parses). B6 `ListContainersByType { by_use }`. B8 `POST /graph/component` (node + structural subtree, any modality graph). B10 missing no-match categorize test added; the others already exist. B11 blueprint search cut at 0.3 removed. B12 URL health unknown until checked; HTTP errors are failures; no invented title.
+- Pause judge on other stops: not applied. The step-queue and missing-classification stops are objective counts (items remain), so "is the work complete?" has no judgment to make there.
+OPEN, with what each needs: blueprint search by typed input → output edges (B11: blueprints do not record io types as graph relations; needs relation types and writers); no writer records a content hash (B5 cannot compare one); project scope is not applied to 21's keyword results (needs ancestry in the pipeline or a host filter); the dashboard does not read the emotional history; the decision gate's ethical / emotional scores are still rule-built; uidocument unknown-flavour test (B10) and B2 are modality work; B13 and every new judged call need the live host.

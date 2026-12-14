@@ -616,7 +616,6 @@ pub struct AMTBranchSummary {
     pub content: String,
     pub depth: u32,
     pub verified: bool,
-    pub confidence: f32,
     pub relationships: Vec<AMTRelationSummary>,
 }
 
@@ -624,7 +623,6 @@ pub struct AMTBranchSummary {
 pub struct AMTRelationSummary {
     pub target_id: u64,
     pub relation_type: String,
-    pub confidence: f32,
 }
 
 fn flatten_amt_nodes(node: &AMTNode, out: &mut Vec<AMTBranchSummary>) {
@@ -633,14 +631,12 @@ fn flatten_amt_nodes(node: &AMTNode, out: &mut Vec<AMTBranchSummary>) {
         content: node.content.clone(),
         depth: node.depth,
         verified: node.verified,
-        confidence: node.confidence,
         relationships: node
             .relationships
             .iter()
             .map(|r| AMTRelationSummary {
                 target_id: r.target_id,
                 relation_type: format!("{:?}", r.relation_type),
-                confidence: r.confidence,
             })
             .collect(),
     });
@@ -704,8 +700,6 @@ pub struct AMTNode {
     /// graph extraction). Never a fabricated score.
     #[serde(default)]
     pub verified: bool,
-    /// Wire-compat mirror of `verified` (1.0 / 0.0) — derived, not claimed.
-    pub confidence: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -721,7 +715,6 @@ pub enum AMTNodeType {
 pub struct AMTRelation {
     pub target_id: u64,
     pub relation_type: AMTRelationType,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -750,7 +743,6 @@ impl AMTNode {
             metadata: HashMap::new(),
             depth,
             verified: false,
-            confidence: 0.0, // unverified until source provenance is attached
         }
     }
 
@@ -831,7 +823,6 @@ pub struct ProcessedChunk {
 pub struct ExtractedEntity {
     pub text: String,
     pub entity_type: String,
-    pub confidence: f32,
 }
 
 // ============================================================================
@@ -878,8 +869,6 @@ pub struct OrchKnowledgeRef {
     pub knowledge_kind: String,
     #[serde(default)]
     pub topic_path: Vec<String>,
-    #[serde(default)]
-    pub confidence: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

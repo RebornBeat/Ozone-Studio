@@ -210,9 +210,6 @@ impl MetaCognitiveStore {
             SelfModelUpdate::AddGrowthArea(area) => {
                 self.self_model.growth_areas.push(area);
             }
-            SelfModelUpdate::UpdateConfidence(conf) => {
-                self.self_model.confidence_in_self_model = conf.clamp(0.0, 1.0);
-            }
             SelfModelUpdate::RecordProgress { area_id, level, trigger } => {
                 if let Some(area) = self.self_model.growth_areas.iter_mut()
                     .find(|a| a.area_id == area_id) {
@@ -230,25 +227,8 @@ impl MetaCognitiveStore {
         self.save_to_disk();
     }
     
-    fn get_awareness_level(&self) -> f32 {
-        // Calculate awareness level based on multiple factors
-        let observation_recency = if let Some(obs) = self.cognitive_monitor.observations.last() {
-            let age = now() - obs.timestamp;
-            if age < 60 { 1.0 } else if age < 300 { 0.8 } else { 0.5 }
-        } else {
-            0.3
-        };
-        
-        let pattern_awareness = if self.cognitive_monitor.patterns.is_empty() {
-            0.4
-        } else {
-            0.7 + (self.cognitive_monitor.patterns.len() as f32 * 0.05).min(0.3)
-        };
-        
-        let self_model_confidence = self.self_model.confidence_in_self_model;
-        
-        (observation_recency * 0.3 + pattern_awareness * 0.3 + self_model_confidence * 0.4)
-    }
+    // awareness_level: absent. It was fixed weights over fixed stand-ins plus a self-reported confidence (0.75 unless set); the
+    // observations and patterns it was built from are returned by their own actions.
 }
 
 // ========== Types per §43 Meta-Cognitive Architecture ==========
@@ -395,7 +375,6 @@ pub struct SelfModel {
     pub capabilities: Vec<Capability>,
     pub limitations: Vec<Limitation>,
     pub growth_areas: Vec<GrowthArea>,
-    pub confidence_in_self_model: f32,
     pub last_updated: u64,
 }
 
@@ -448,7 +427,6 @@ impl Default for SelfModel {
                     progress: Vec::new(),
                 },
             ],
-            confidence_in_self_model: 0.75,
             last_updated: now(),
         }
     }
@@ -492,7 +470,6 @@ pub enum SelfModelUpdate {
     AddCapability(Capability),
     AddLimitation(Limitation),
     AddGrowthArea(GrowthArea),
-    UpdateConfidence(f32),
     RecordProgress { area_id: u64, level: f32, trigger: String },
 }
 
@@ -608,10 +585,9 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
     match input {
         SelfAwarenessInput::GetAwarenessLevel => {
             let store = META_STORE.lock().unwrap();
-            let level = store.get_awareness_level();
             Ok(SelfAwarenessOutput {
                 success: true,
-                awareness_level: Some(level),
+                awareness_level: None,
                 monitor: None,
                 patterns: None,
                 anomalies: None,
@@ -629,7 +605,7 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
             store.record_observation(observation);
             Ok(SelfAwarenessOutput {
                 success: true,
-                awareness_level: Some(store.get_awareness_level()),
+                awareness_level: None,
                 monitor: None,
                 patterns: None,
                 anomalies: None,
@@ -646,7 +622,7 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
             let store = META_STORE.lock().unwrap();
             Ok(SelfAwarenessOutput {
                 success: true,
-                awareness_level: Some(store.get_awareness_level()),
+                awareness_level: None,
                 monitor: Some(store.cognitive_monitor.clone()),
                 patterns: None,
                 anomalies: None,
@@ -764,11 +740,6 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
                         store.update_self_model(SelfModelUpdate::AddLimitation(lim));
                     }
                 }
-                "update_confidence" => {
-                    if let Some(conf) = data.as_f64() {
-                        store.update_self_model(SelfModelUpdate::UpdateConfidence(conf as f32));
-                    }
-                }
                 _ => {}
             }
             
@@ -844,7 +815,7 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
             
             Ok(SelfAwarenessOutput {
                 success: true,
-                awareness_level: Some(store.get_awareness_level()),
+                awareness_level: None,
                 monitor: None,
                 patterns: None,
                 anomalies: None,

@@ -963,7 +963,6 @@ fn add_children_to_unverified(node: &mut AMTNode, target_content: &str, details:
                 metadata: Default::default(),
                 depth: node.depth + 1,
                 verified: false,
-                confidence: 0.0,
             });
             next_id += 1;
         }
