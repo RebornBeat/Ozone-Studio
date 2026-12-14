@@ -114,10 +114,10 @@ impl<'a> Visit<'a> for FileV {
     fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) { let prev = self.owner.clone(); self.owner = Some(quote_type(&i.self_ty)); syn::visit::visit_item_impl(self, i); self.owner = prev; }
     fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) { use syn::spanned::Spanned; self.push(f.sig.ident.to_string(), &f.attrs, f.span(), &f.block, &f.sig, matches!(f.vis, syn::Visibility::Public(_))); syn::visit::visit_impl_item_fn(self, f); }
     fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) { use syn::spanned::Spanned; if let Some(b) = &f.default { self.push(f.sig.ident.to_string(), &f.attrs, f.span(), b, &f.sig, true); } syn::visit::visit_trait_item_fn(self, f); }
-    fn visit_item_struct(&mut self, s: &'a syn::ItemStruct) { self.type_item("struct", &s.ident, s.span(), &s.vis); syn::visit::visit_item_struct(self, s); }
-    fn visit_item_enum(&mut self, s: &'a syn::ItemEnum) { self.type_item("enum", &s.ident, s.span(), &s.vis); syn::visit::visit_item_enum(self, s); }
-    fn visit_item_trait(&mut self, s: &'a syn::ItemTrait) { self.type_item("trait", &s.ident, s.span(), &s.vis); syn::visit::visit_item_trait(self, s); }
-    fn visit_item_union(&mut self, s: &'a syn::ItemUnion) { self.type_item("union", &s.ident, s.span(), &s.vis); syn::visit::visit_item_union(self, s); }
+    fn visit_item_struct(&mut self, s: &'a syn::ItemStruct) { use syn::spanned::Spanned; self.type_item("struct", &s.ident, s.span(), &s.vis); syn::visit::visit_item_struct(self, s); }
+    fn visit_item_enum(&mut self, s: &'a syn::ItemEnum) { use syn::spanned::Spanned; self.type_item("enum", &s.ident, s.span(), &s.vis); syn::visit::visit_item_enum(self, s); }
+    fn visit_item_trait(&mut self, s: &'a syn::ItemTrait) { use syn::spanned::Spanned; self.type_item("trait", &s.ident, s.span(), &s.vis); syn::visit::visit_item_trait(self, s); }
+    fn visit_item_union(&mut self, s: &'a syn::ItemUnion) { use syn::spanned::Spanned; self.type_item("union", &s.ident, s.span(), &s.vis); syn::visit::visit_item_union(self, s); }
     fn visit_item_use(&mut self, u: &'a syn::ItemUse) {
         let mut prefix = String::new();
         let mut names = Vec::new();
