@@ -61,6 +61,7 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 // Geometric engine (fork D, 2026-10-31, UNCOMPILED): spatial relations from geometry,
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
 mod geometry;
+mod textgeo;   // 2026-12-14: WKT / CSV points / GeoPackage
 mod osm;   // 2026-11-27: native OSM XML reader
 mod crs;   // 2026-11-27: native inverse projections (TM / UTM, Web Mercator, LCC) on WGS 84 / GRS 1980
 mod shp;   // 2026-11-27: native ESRI Shapefile reader (.shp / .dbf / .prj)
@@ -2460,6 +2461,23 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                     if cs != "geographic" { return Err(format!("{file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly", fc["prj"].as_str().map(|w| w.chars().take(80).collect::<String>()).unwrap_or_else(|| "no .prj".into()))); }
                     Some(fc)
                 }
+                // 2026-12-14: WKT, delimited point tables and GeoPackage read natively (textgeo.rs)
+                GeoDataSource::WKT { text, crs } => {
+                    let (fc, srid) = textgeo::wkt_collection(text)?;
+                    let stated = crs.clone().or_else(|| srid.map(|n| format!("EPSG:{n}")));
+                    match stated.as_deref().map(str::to_uppercase).as_deref() {
+                        Some("EPSG:4326" | "WGS84" | "CRS84" | "OGC:CRS84") => Some(fc),
+                        Some(other) => return Err(format!("WKT in {other}: only longitude / latitude (EPSG:4326) is measured; nothing is transformed on a guess")),
+                        None => return Err("WKT states no reference system: give `crs` (or SRID=4326; in the text)".to_string()),
+                    }
+                }
+                // the named latitude / longitude columns are degrees (WGS 84)
+                GeoDataSource::CSVPoints { file_path, lat_col, lon_col, alt_col, delimiter } => Some(textgeo::csv_points(&std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?, lat_col, lon_col, alt_col.as_deref(), *delimiter)?),
+                GeoDataSource::GeoPackage { file_path, layers } => {
+                    let (fc, srs) = textgeo::geopackage(file_path, layers)?;
+                    if srs != 4326 { return Err(format!("{file_path}: reference system {srs}: only longitude / latitude (4326) is measured; nothing is transformed on a guess")); }
+                    Some(fc)
+                }
                 // 2026-11-27: OSM XML read natively (osm.rs); PBF is stated as not read
                 GeoDataSource::OSM { file_path, .. } if file_path.to_lowercase().ends_with(".osm") => Some(osm::read_osm_xml(file_path)?),
                 GeoDataSource::KML { file_path } if file_path.to_lowercase().ends_with(".kmz") => Some(xml_geo_text_to_geojson(&kmz_kml_text(file_path)?, "kml", file_path)?),
@@ -3547,13 +3565,15 @@ fn xml_geo_text_to_geojson(text: &str, kind: &str, path: &str) -> Result<serde_j
     if kind == "gpx" {
         let ll = |e: &xml::El| -> Option<Vec<f64>> { let (la, lo) = (e.attr("lat")?.trim().parse::<f64>().ok()?, e.attr("lon")?.trim().parse::<f64>().ok()?); let mut v = vec![lo, la]; if let Some(z) = e.child("ele").and_then(|z| z.text.trim().parse::<f64>().ok()) { v.push(z); } Some(v) };
         for w in root.all("wpt") { match ll(w) { Some(c) => feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": c}, "properties": {"name": name_of(w), "gpx": "wpt"}})), None => skipped += 1 } }
-        for r in root.all("rte") { let c: Vec<Vec<f64>> = r.all("rtept").filter_map(|p| ll(p)).collect(); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": name_of(r), "gpx": "rte"}})); } else { skipped += 1; } }
-        for t in root.all("trk") { for (k, sgm) in t.all("trkseg").enumerate() { let c: Vec<Vec<f64>> = sgm.all("trkpt").filter_map(|p| ll(p)).collect(); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": name_of(t), "gpx": "trk", "segment": k}})); } else { skipped += 1; } } }
+        let short = |what: &str, name: Option<String>, n: usize| serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": name}, "geometry_absent": format!("GPX {what} with {n} readable point(s): a line needs two")});
+        for r in root.all("rte") { let c: Vec<Vec<f64>> = r.all("rtept").filter_map(|p| ll(p)).collect(); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": name_of(r), "gpx": "rte"}})) } else { feats.push(short("route", name_of(r), c.len())) } }
+        for t in root.all("trk") { for (k, sgm) in t.all("trkseg").enumerate() { let c: Vec<Vec<f64>> = sgm.all("trkpt").filter_map(|p| ll(p)).collect(); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": name_of(t), "gpx": "trk", "segment": k}})); } else { skipped += 1; feats.push(short("track segment", name_of(t), c.len())) } } }
     } else {
         let coords = |e: &xml::El| -> Vec<Vec<f64>> { e.child("coordinates").map(|c| c.text.split_whitespace().filter_map(|t| { let v: Vec<f64> = t.split(',').filter_map(|x| x.parse::<f64>().ok()).collect(); if v.len() >= 2 { Some(v) } else { None } }).collect()).unwrap_or_default() };
         let mut pms = Vec::new(); root.descendants("Placemark", &mut pms);
         for pm in pms {
             let nm = name_of(pm);
+            let before = (feats.len(), skipped);
             let (mut pts, mut lines, mut polys) = (Vec::new(), Vec::new(), Vec::new()); pm.descendants("Point", &mut pts); pm.descendants("LineString", &mut lines); pm.descendants("Polygon", &mut polys);
             for p in pts { match coords(p).into_iter().next() { Some(c) => feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": c}, "properties": {"name": nm}})), None => skipped += 1 } }
             for l in lines { let c = coords(l); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": nm}})); } else { skipped += 1; } }
@@ -3564,6 +3584,14 @@ fn xml_geo_text_to_geojson(text: &str, kind: &str, path: &str) -> Result<serde_j
                 let mut rings = vec![outer]; for ib in pg.all("innerBoundaryIs") { let r = ring(ib); if r.len() >= 4 { rings.push(r); } }
                 feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": rings}, "properties": {"name": nm}}));
             }
+            // a placemark that yields nothing, or only part of what it holds, is named with the reason (never silently absent)
+            let lost = skipped - before.1;
+            if lost > 0 { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": nm}, "geometry_absent": format!("{lost} of this placemark's geometries have too few coordinates")})); }
+            else if feats.len() == before.0 { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": nm}, "geometry_absent": "the placemark holds no Point, LineString or Polygon"})); }
+        }
+        for tag in ["GroundOverlay", "NetworkLink", "Model", "Track"] {
+            let mut found = Vec::new(); root.descendants(tag, &mut found);
+            for e in found { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": name_of(e)}, "geometry_absent": format!("a KML {tag} is not a vector geometry and is not read")})); }
         }
     }
     Ok(serde_json::json!({"type": "FeatureCollection", "features": feats, "converted_from": kind, "elements_without_coordinates_skipped": skipped}))

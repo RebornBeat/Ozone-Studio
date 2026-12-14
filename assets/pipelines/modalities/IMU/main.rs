@@ -653,6 +653,9 @@ pub struct JointAngleSample {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IMUAnalysisResult {
+    /// several sensors: one analysis per stream (the fields of this result then describe none of them alone)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stream_analyses: Vec<IMUAnalysisResult>,
     pub analysis_id: u64,
     pub source_description: String,
     pub sensor_model: IMUSensorModel,
@@ -2330,6 +2333,33 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 let analysis = analyze_samples(&executor, file_path, &samples, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration)?;
                 return Ok(IMUModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
             }
+            // 2026-12-14: the other sources whose layout is stated — inline samples, benchmark sequences, several streams
+            let read = |label: &str, samples: &[IMUSample]| analyze_samples(&executor, label, samples, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration);
+            match &data {
+                IMUDataSource::RawSamples { samples, sample_rate_hz } => {
+                    let timed = stamped(samples, *sample_rate_hz)?;
+                    return Ok(IMUModalityOutput { success: true, analysis: Some(read("inline samples", &timed)?), ..Default::default() });
+                }
+                IMUDataSource::BenchmarkDataset { root_path, dataset_format, sequence_name } => {
+                    let samples = read_benchmark(root_path, sequence_name, dataset_format)?;
+                    return Ok(IMUModalityOutput { success: true, analysis: Some(read(&format!("{dataset_format:?} {sequence_name}"), &samples)?), ..Default::default() });
+                }
+                IMUDataSource::MultiIMUFiles { streams } => {
+                    if streams.is_empty() { return Err("MultiIMUFiles names no stream".to_string()); }
+                    let mut all = Vec::new();
+                    for st in streams {
+                        let samples = match (&st.samples, &st.file_path) {
+                            (Some(v), _) if !v.is_empty() => stamped(v, st.sample_rate_hz)?,
+                            (_, Some(p)) => read_documented_csv(p)?,
+                            _ => return Err(format!("stream {}: neither samples nor a file", st.stream_id)),
+                        };
+                        all.push(read(&format!("stream {} on {}", st.stream_id, st.body_segment), &samples)?);
+                    }
+                    let analysis = IMUAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{} IMU streams", all.len()), sample_count: all.iter().map(|a| a.sample_count).sum(), stream_analyses: all, ..Default::default() };
+                    return Ok(IMUModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+                }
+                _ => {}
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
@@ -3633,6 +3663,63 @@ fn read_csv_samples(path: &str, t_col: usize, a_cols: [usize; 3], g_cols: [usize
         }
     }
     if out.len() < 2 { return Err(format!("{path}: fewer than two samples")); }
+    Ok(out)
+}
+
+/// Samples whose timestamps do not advance take them from the declared rate.
+fn stamped(samples: &[IMUSample], rate_hz: f32) -> Result<Vec<IMUSample>, String> {
+    if samples.len() < 2 { return Err("fewer than two samples".to_string()); }
+    let mut out = samples.to_vec();
+    if out.windows(2).all(|w| w[1].timestamp_sec <= w[0].timestamp_sec) {
+        if !(rate_hz > 0.0) { return Err("the samples state no times and no positive sample rate".to_string()); }
+        for (i, s) in out.iter_mut().enumerate() { s.timestamp_sec = i as f64 / rate_hz as f64; }
+    }
+    Ok(out)
+}
+
+/// A file in the layout the CSVFile source documents: timestamp, ax, ay, az, gx, gy, gz [, mx, my, mz] in seconds, m/s² and rad/s.
+fn read_documented_csv(path: &str) -> Result<Vec<IMUSample>, String> {
+    let columns = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?.lines().next().map_or(0, |l| l.split(|c| c == ',' || c == ';' || c == '\t').count());
+    read_csv_samples(path, 0, [1, 2, 3], [4, 5, 6], (columns >= 10).then_some([7, 8, 9]), &AccelUnit::MetersPerSecondSquared, &GyroUnit::RadiansPerSecond)
+}
+
+/// EuRoC / TUM-VI: `<root>/<sequence>/mav0/imu0/data.csv` = time [ns], angular rate xyz [rad/s], specific force xyz [m/s²].
+/// KITTI raw: `<root>/<sequence>/oxts/{timestamps.txt, data/*.txt}` (30 fields: ax ay az are 12–14, wx wy wz 18–20, counted from 1).
+fn read_benchmark(root: &str, sequence: &str, format: &BenchmarkFormat) -> Result<Vec<IMUSample>, String> {
+    let base = std::path::Path::new(root).join(sequence);
+    let text = |p: &std::path::Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+    let num = |v: Option<&str>, what: &str| v.and_then(|x| x.trim().parse::<f64>().ok()).filter(|x| x.is_finite()).ok_or_else(|| format!("{what}: missing number"));
+    let mut out: Vec<IMUSample> = Vec::new();
+    let mut push = |t: f64, a: [f64; 3], g: [f64; 3]| out.push(IMUSample { sample_id: out.len() as u64 + 1, timestamp_sec: t, accel: a.map(|v| v as f32), gyro: g.map(|v| v as f32), ..Default::default() });
+    match format {
+        BenchmarkFormat::EuRoC | BenchmarkFormat::TUM_VI => {
+            let path = [base.join("mav0/imu0/data.csv"), base.join("imu0/data.csv")].into_iter().find(|p| p.exists()).ok_or_else(|| format!("{}: no mav0/imu0/data.csv", base.display()))?;
+            for (n, line) in text(&path)?.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')) {
+                let c: Vec<&str> = line.split(',').collect();
+                let at = |i: usize| num(c.get(i).copied(), &format!("{} line {}", path.display(), n + 1));
+                push(at(0)? / 1e9, [at(4)?, at(5)?, at(6)?], [at(1)?, at(2)?, at(3)?]);
+            }
+        }
+        BenchmarkFormat::KITTI => {
+            let oxts = base.join("oxts");
+            let times: Vec<f64> = text(&oxts.join("timestamps.txt"))?.lines().filter(|l| !l.trim().is_empty()).map(|l| {
+                // "2011-09-26 13:02:25.964389445": seconds of the day, with days counted from the date's day number
+                let (date, clock) = l.trim().split_once(' ').ok_or_else(|| format!("bad timestamp '{l}'"))?;
+                let day = num(date.rsplit('-').next(), l)?;
+                let mut hms = clock.split(':');
+                Ok::<f64, String>(day * 86400.0 + num(hms.next(), l)? * 3600.0 + num(hms.next(), l)? * 60.0 + num(hms.next(), l)?)
+            }).collect::<Result<_, _>>()?;
+            for (i, t) in times.iter().enumerate() {
+                let p = oxts.join(format!("data/{i:010}.txt"));
+                let line = text(&p)?;
+                let c: Vec<&str> = line.split_whitespace().collect();
+                let at = |k: usize| num(c.get(k - 1).copied(), &p.display().to_string());
+                push(*t, [at(12)?, at(13)?, at(14)?], [at(18)?, at(19)?, at(20)?]);
+            }
+        }
+        other => return Err(format!("benchmark format {other:?} is not read; nothing was analysed")),
+    }
+    if out.len() < 2 { return Err("fewer than two samples".to_string()); }
     Ok(out)
 }
 

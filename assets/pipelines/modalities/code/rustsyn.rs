@@ -10,7 +10,9 @@ pub struct RFlow { pub from: String, pub to: String, pub flow_type: String, pub 
 pub struct RFn { pub params: Vec<(String, Option<String>)>, pub returns: Option<String>, pub is_async: bool, pub is_pub: bool, pub doc: Option<String>, pub flows: Vec<RFlow>, pub name: String, /// line of the function name itself (`line` is where the item starts: attributes and doc comment included)
     pub name_line: usize, pub line: usize, pub lines: usize, pub complexity: usize, pub calls: Vec<String>, pub owner: Option<String>, pub is_test: bool }
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct RFile { pub functions: Vec<RFn>, pub types: Vec<(String, String, usize)>, pub uses: Vec<String>, pub error: Option<String> }
+pub struct RFile { /// every `struct` / `enum` / `trait` / `union` with its first and last line
+    pub type_spans: Vec<(String, String, usize, usize, bool)>, /// every `use` item: the paths it names and its line
+    pub use_items: Vec<(Vec<String>, usize)>, pub functions: Vec<RFn>, pub types: Vec<(String, String, usize)>, pub uses: Vec<String>, pub error: Option<String> }
 
 struct Body { cx: usize, calls: std::collections::BTreeSet<String>, owner: Option<String>, locals: std::collections::HashMap<String, String>,
     // DATA FLOW (spec §8 DataFlowGraph, 2026-12-01): tracked names (parameters + `let` / assigned locals), flows, and how many if / match arms enclose the current expression
@@ -89,6 +91,11 @@ fn span_lines(s: proc_macro2::Span) -> (usize, usize) { let (a, b) = (s.start().
 fn input_names<'a>(it: impl Iterator<Item = &'a syn::FnArg>) -> Vec<String> { it.filter_map(|a| if let syn::FnArg::Typed(pt) = a { if let syn::Pat::Ident(i) = &*pt.pat { Some(i.ident.to_string()) } else { None } } else { None }).collect() }
 struct FileV { out: RFile, owner: Option<String> }
 impl FileV {
+    fn type_item(&mut self, kind: &str, ident: &syn::Ident, span: proc_macro2::Span, vis: &syn::Visibility) {
+        let line = ident.span().start().line;
+        self.out.types.push((kind.into(), ident.to_string(), line));
+        self.out.type_spans.push((kind.into(), ident.to_string(), line, span.end().line, matches!(vis, syn::Visibility::Public(_))));
+    }
     fn push(&mut self, name: String, attrs: &[syn::Attribute], span: proc_macro2::Span, block: &syn::Block, sig: &syn::Signature, is_pub: bool) {
         let inputs: Vec<String> = input_names(sig.inputs.iter());
         let mut b = Body { cx: 1, calls: Default::default(), owner: self.owner.clone(), locals: Default::default(), tracked: inputs.into_iter().filter(|n| n != "self").collect(), flows: Vec::new(), cond_depth: 0 }; b.visit_block(block);
@@ -107,10 +114,18 @@ impl<'a> Visit<'a> for FileV {
     fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) { let prev = self.owner.clone(); self.owner = Some(quote_type(&i.self_ty)); syn::visit::visit_item_impl(self, i); self.owner = prev; }
     fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) { use syn::spanned::Spanned; self.push(f.sig.ident.to_string(), &f.attrs, f.span(), &f.block, &f.sig, matches!(f.vis, syn::Visibility::Public(_))); syn::visit::visit_impl_item_fn(self, f); }
     fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) { use syn::spanned::Spanned; if let Some(b) = &f.default { self.push(f.sig.ident.to_string(), &f.attrs, f.span(), b, &f.sig, true); } syn::visit::visit_trait_item_fn(self, f); }
-    fn visit_item_struct(&mut self, s: &'a syn::ItemStruct) { use syn::spanned::Spanned; self.out.types.push(("struct".into(), s.ident.to_string(), s.span().start().line)); syn::visit::visit_item_struct(self, s); }
-    fn visit_item_enum(&mut self, s: &'a syn::ItemEnum) { use syn::spanned::Spanned; self.out.types.push(("enum".into(), s.ident.to_string(), s.span().start().line)); syn::visit::visit_item_enum(self, s); }
-    fn visit_item_trait(&mut self, s: &'a syn::ItemTrait) { use syn::spanned::Spanned; self.out.types.push(("trait".into(), s.ident.to_string(), s.span().start().line)); syn::visit::visit_item_trait(self, s); }
-    fn visit_item_use(&mut self, u: &'a syn::ItemUse) { let mut s = String::new(); use_tree(&u.tree, &mut s, &mut self.out.uses); syn::visit::visit_item_use(self, u); }
+    fn visit_item_struct(&mut self, s: &'a syn::ItemStruct) { self.type_item("struct", &s.ident, s.span(), &s.vis); syn::visit::visit_item_struct(self, s); }
+    fn visit_item_enum(&mut self, s: &'a syn::ItemEnum) { self.type_item("enum", &s.ident, s.span(), &s.vis); syn::visit::visit_item_enum(self, s); }
+    fn visit_item_trait(&mut self, s: &'a syn::ItemTrait) { self.type_item("trait", &s.ident, s.span(), &s.vis); syn::visit::visit_item_trait(self, s); }
+    fn visit_item_union(&mut self, s: &'a syn::ItemUnion) { self.type_item("union", &s.ident, s.span(), &s.vis); syn::visit::visit_item_union(self, s); }
+    fn visit_item_use(&mut self, u: &'a syn::ItemUse) {
+        let mut prefix = String::new();
+        let mut names = Vec::new();
+        use_tree(&u.tree, &mut prefix, &mut names);
+        self.out.uses.extend(names.iter().cloned());
+        self.out.use_items.push((names, u.use_token.span.start().line));
+        syn::visit::visit_item_use(self, u);
+    }
 }
 /// Any type as source-like text (`Vec<Foo>`, `&mut Bar`, `Option<(A, B)>`), from its tokens.
 fn quote_type_any(t: &syn::Type) -> String { use quote::ToTokens; t.to_token_stream().to_string().replace(" < ", "<").replace(" >", ">").replace("& ", "&").replace(" ,", ",") }

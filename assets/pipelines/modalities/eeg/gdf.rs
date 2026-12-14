@@ -1,4 +1,4 @@
-//! NATIVE GDF 2.x READER (written 2026-11-27; EDITED, not compiled, not tested) — General Data Format for biosignals, version 2 (BioSig / Schlögl,
+//! NATIVE GDF 2.x READER (written 2026-11-27; compiled and tested; checked on public sample files 2026-12-14) — General Data Format for biosignals, version 2 (BioSig / Schlögl,
 //! "GDF — a general data format for biosignals", arXiv cs/0608052, and the BioSig GDF 2.x header table). Layout read:
 //!   fixed header (256 bytes): version "GDF 2.xx" at 0; header length in 256-byte blocks u16 @184; number of records i64 @236; record duration
 //!   = u32 numerator @244 / u32 denominator @248 (s); number of signals u16 @252 (all little-endian);
@@ -9,7 +9,7 @@
 //!   16 float32, 17 float64); physical = (digital − digmin) · (physmax − physmin) / (digmax − digmin) + physmin;
 //!   event table after the data: mode u8 (1 or 3), number of events u24, event sample rate f32, positions u32×N (1-based samples), types u16×N,
 //!   and for mode 3 channels u16×N, durations u32×N.
-//! Data are read RECORD SPANS at a time (seek; constant memory). GDF 1.x (different header field types) is refused with the reason.
+//! Data are read RECORD SPANS at a time (seek; constant memory). GDF 1.x (below 1.90) is read by its own header length, limit types and event table.
 use std::io::{Read, Seek, SeekFrom};
 
 #[derive(Debug, Clone)]
@@ -29,26 +29,30 @@ pub fn open(path: &str) -> Result<Gdf, String> {
     let version = txt(&h[0..8]);
     if !version.starts_with("GDF") { return Err(format!("{path}: not a GDF file (version field '{version}')")); }
     let vnum: f64 = version.trim_start_matches("GDF").trim().parse().unwrap_or(0.0);
-    if vnum < 2.0 { return Err(format!("{path}: {version} is GDF 1.x — its header field types differ; only GDF 2.x is read natively (stated)")); }
-    let hblocks = u16le(&h, 184) as u64; let records = i64::from_le_bytes(h[236..244].try_into().unwrap());
+    if vnum <= 0.0 { return Err(format!("{path}: unreadable GDF version '{version}'")); }
+    // below 1.90 (GDF 1.x): the header length is in bytes (i64) and the digital limits are i64; from 1.90 on the 2.x layout applies
+    let old = vnum < 1.9;
+    let header_bytes = if old { i64::from_le_bytes(h[184..192].try_into().unwrap()).max(0) as u64 } else { u16le(&h, 184) as u64 * 256 }; let records = i64::from_le_bytes(h[236..244].try_into().unwrap());
     let (num, den) = (u32le(&h, 244) as f64, u32le(&h, 248) as f64);
     let ns = u16le(&h, 252) as usize;
     if ns == 0 { return Err(format!("{path}: no signals")); }
     let record_s = if den > 0.0 { num / den } else { return Err(format!("{path}: record duration denominator is 0")) };
     let mut v = vec![0u8; 256 * ns]; f.read_exact(&mut v).map_err(|e| format!("{path}: variable header: {e}"))?;
     let mut notes = Vec::new(); let mut sigs = Vec::with_capacity(ns);
-    // field offsets (field-major blocks of size×ns)
+    // field offsets (field-major blocks of size×ns); the unit text is 8 bytes in 1.x, 6 (then a unit code) from 1.90 on
+    let unit_len = if old { 8 } else { 6 };
     let (o_lab, o_tr, o_dim) = (0, 16 * ns, 96 * ns); let o_pmin = 104 * ns; let o_pmax = 112 * ns; let o_dmin = 120 * ns; let o_dmax = 128 * ns;
     let o_pre = 136 * ns; let o_spr = 216 * ns; let o_typ = 220 * ns;
     for k in 0..ns {
-        let (pmin, pmax, dmin, dmax) = (f64le(&v, o_pmin + 8 * k), f64le(&v, o_pmax + 8 * k), f64le(&v, o_dmin + 8 * k), f64le(&v, o_dmax + 8 * k));
+        let limit = |at: usize| if old { i64::from_le_bytes(v[at..at + 8].try_into().unwrap()) as f64 } else { f64le(&v, at) };
+        let (pmin, pmax, dmin, dmax) = (f64le(&v, o_pmin + 8 * k), f64le(&v, o_pmax + 8 * k), limit(o_dmin + 8 * k), limit(o_dmax + 8 * k));
         let spr = u32le(&v, o_spr + 4 * k) as usize; let dtype = u32le(&v, o_typ + 4 * k);
         if tsize(dtype).is_none() { return Err(format!("{path}: signal {k} has data type {dtype}, which is not read (1–7, 16, 17 are)")); }
         let scale = if dmax != dmin { (pmax - pmin) / (dmax - dmin) } else { notes.push(format!("signal {k}: digital min = max — scale 1 (raw values)")); 1.0 };
-        sigs.push(Sig { label: txt(&v[o_lab + 16 * k..o_lab + 16 * (k + 1)]), transducer: txt(&v[o_tr + 80 * k..o_tr + 80 * (k + 1)]), unit: txt(&v[o_dim + 6 * k..o_dim + 6 * (k + 1)]),
+        sigs.push(Sig { label: txt(&v[o_lab + 16 * k..o_lab + 16 * (k + 1)]), transducer: txt(&v[o_tr + 80 * k..o_tr + 80 * (k + 1)]), unit: txt(&v[o_dim + unit_len * k..o_dim + unit_len * (k + 1)]),
             fs: spr as f64 / record_s, spr, dtype, scale, offset: pmin - dmin * scale, prefilter: txt(&v[o_pre + 68 * k..o_pre + 68 * (k + 1)]) });
     }
-    let data_start = hblocks * 256;
+    let data_start = header_bytes;
     let record_bytes: u64 = sigs.iter().map(|s| s.spr as u64 * tsize(s.dtype).unwrap()).sum();
     let size = f.metadata().map(|m| m.len()).unwrap_or(0);
     let records = if records < 0 { notes.push("number of records is -1 (unknown) in the header: derived from the file size".into()); (size.saturating_sub(data_start)) / record_bytes.max(1) } else { records as u64 };
@@ -57,7 +61,12 @@ pub fn open(path: &str) -> Result<Gdf, String> {
     if size > ev_at + 8 {
         f.seek(SeekFrom::Start(ev_at)).map_err(|e| e.to_string())?;
         let mut eh = [0u8; 8]; f.read_exact(&mut eh).map_err(|e| e.to_string())?;
-        let mode = eh[0]; let n = (eh[1] as usize) | ((eh[2] as usize) << 8) | ((eh[3] as usize) << 16); let efs = f32::from_le_bytes([eh[4], eh[5], eh[6], eh[7]]) as f64;
+        let mode = eh[0];
+        // before 1.94: rate as u24, then the count as u32; from 1.94 on: count as u24, then the rate as f32
+        let u24 = (eh[1] as usize) | ((eh[2] as usize) << 8) | ((eh[3] as usize) << 16);
+        let (n, efs) = if vnum < 1.94 { (u32le(&eh, 4) as usize, u24 as f64) } else { (u24, f32::from_le_bytes([eh[4], eh[5], eh[6], eh[7]]) as f64) };
+        // a stated rate of 0 means the sampling rate of the signals
+        let efs = if efs > 0.0 { efs } else { sigs.first().map_or(0.0, |s| s.fs) };
         let per = if mode == 3 { 12 } else { 6 };
         let mut b = vec![0u8; n * per];
         if f.read_exact(&mut b).is_ok() && efs > 0.0 {

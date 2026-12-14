@@ -30,6 +30,9 @@ use std::env;
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
 mod pcap;    // 2026-12-03: native pcap / pcapng reader
+mod files;     // 2026-12-14: Nmap XML, NetFlow / IPFIX, Zeek conn.log, `ip neigh`
+#[path = "../../shared/xml.rs"]
+mod xml;
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 mod mrt;      // 2026-12-03: native MRT (RFC 6396) routing-table reader
 #[path = "../../shared/supplied_records.rs"]
@@ -2688,6 +2691,51 @@ fn capture_analysis(executor: &PipelineExecutor, path: &str, idle_timeout_s: u32
         ..Default::default() })
 }
 
+/// The analysis of a file source that has a reader; `None` for the others.
+fn file_analysis(executor: &PipelineExecutor, data: &NetworkDataSource) -> Option<Result<NetworkAnalysisResult, String>> {
+    let (path, read): (&str, Result<files::Found, String>) = match data {
+        NetworkDataSource::NmapXML { file_path } => (file_path, files::nmap(file_path)),
+        NetworkDataSource::NetFlowFile { file_path, format: FlowFormat::NetFlow_v5 | FlowFormat::NetFlow_v9 | FlowFormat::IPFIX } => (file_path, files::netflow(file_path)),
+        NetworkDataSource::ZeekLogs { log_dir } => (log_dir, files::zeek(log_dir)),
+        NetworkDataSource::IPv6Neighbors { file_path } => (file_path, files::ip_neigh(file_path)),
+        NetworkDataSource::PcapFile { file_path, .. } => return Some(capture_analysis(executor, file_path, 60, 4)),
+        // text table dumps (`show ip bgp`, `bgpdump -m`); binary MRT goes through ReadNetworkConfig format `mrt`
+        NetworkDataSource::BGPDump { file_path, format: format @ (BGPFormat::TextDump | BGPFormat::OpenBGPD) } => return Some(routing_analysis(executor, &RoutingDataSource::BGP_Table { file_path: file_path.clone(), format: format.clone() }, true)),
+        _ => return None,
+    };
+    Some(read.map(|found| {
+        let internal = |ip: &str| match ip.parse::<std::net::IpAddr>() { Ok(std::net::IpAddr::V4(a)) => a.is_private() || a.is_loopback() || a.is_link_local(), Ok(std::net::IpAddr::V6(a)) => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80, Err(_) => false };
+        let mut hosts: Vec<NetworkHost> = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut services = Vec::new();
+        let mut add = |hosts: &mut Vec<NetworkHost>, addr: &str| -> usize {
+            *index.entry(addr.to_string()).or_insert_with(|| { hosts.push(NetworkHost { host_id: hosts.len() as u64 + 1, ip_addresses: vec![addr.to_string()], is_internal: internal(addr), ..Default::default() }); hosts.len() - 1 })
+        };
+        for h in &found.hosts {
+            let Some(first) = h.addresses.first() else { continue };
+            let at = add(&mut hosts, first);
+            let entry = &mut hosts[at];
+            for a in &h.addresses[1..] { entry.ip_addresses.push(a.clone()); }
+            entry.mac_address = h.mac.clone().or(entry.mac_address.take());
+            entry.hostname = h.name.clone().or(entry.hostname.take());
+            if let Some(s) = &h.status { entry.tags.push(format!("state:{s}")); }
+            for p in &h.ports {
+                let protocol = match p.protocol.as_str() { "udp" => TransportProtocol::UDP, "sctp" => TransportProtocol::SCTP, "icmp" => TransportProtocol::ICMP, _ => TransportProtocol::TCP };
+                let state = match p.state.as_str() { "open" => PortState::Open, "closed" => PortState::Closed, "filtered" => PortState::Filtered, "open|filtered" => PortState::OpenFiltered, _ => PortState::Unfiltered };
+                entry.open_ports.push(OpenPort { port: p.port, protocol: protocol.clone(), state, service_name: p.service.clone(), service_version: p.version.clone(), banner: p.banner.clone(), ..Default::default() });
+                if p.state == "open" { if let Some(name) = &p.service { services.push(NetworkService { service_id: services.len() as u64 + 1, host_id: entry.host_id, name: name.clone(), port: p.port, protocol, version: p.version.clone(), ..Default::default() }); } }
+            }
+        }
+        let flow_paths: Vec<FlowPath> = found.flows.iter().enumerate().map(|(i, f)| {
+            for a in [&f.src, &f.dst] { add(&mut hosts, a); }
+            let protocol = match f.protocol { 17 => TransportProtocol::UDP, 132 => TransportProtocol::SCTP, 1 | 58 => TransportProtocol::ICMP, 33 => TransportProtocol::DCCP, _ => TransportProtocol::TCP };
+            FlowPath { flow_id: i as u64 + 1, src_ip: f.src.clone(), dst_ip: f.dst.clone(), src_port: f.src_port, dst_port: f.dst_port, protocol, bytes: f.bytes, packets: f.packets, start_time: f.start, end_time: f.end, duration_sec: (f.end - f.start) as f32, ..Default::default() }
+        }).collect();
+        NetworkAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{} {path}", found.kind), total_host_count: hosts.len() as u32, total_flow_count: flow_paths.len() as u32,
+            total_bytes_captured: found.flows.iter().map(|f| f.bytes).sum(), hosts, services, flow_paths, processing_notes: found.notes, ..Default::default() }
+    }))
+}
+
 fn routing_analysis(executor: &PipelineExecutor, data: &RoutingDataSource, include_as_paths: bool) -> Result<NetworkAnalysisResult, String> {
     let read = |p: &str| std::fs::read_to_string(p).map_err(|e| format!("cannot read {p}: {e}"));
     let mut routing_entries: Vec<RoutingEntry> = Vec::new();
@@ -2889,7 +2937,28 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
-        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump | mrt | cisco_monitor)")),
+        "cisco_ios" => {
+            let (c, un) = netconf::cisco_ios(&text);
+            if let Some(h) = &c.hostname { if let Some(n) = nodes.iter_mut().find(|n| n.node_id == host) { n.content = format!("Host {h}"); n.keywords.push(h.to_lowercase()); } }
+            for i in &c.interfaces {
+                let subnet = node(&mut nodes, NetworkNodeType::SubnetNode, i.network.clone(), format!("Subnet {}", i.network));
+                edge(&mut edges, root, subnet, NetworkEdgeType::Contains, serde_json::json!({ "line": i.line }));
+                edge(&mut edges, host, subnet, NetworkEdgeType::InSubnet, serde_json::json!({ "line": i.line, "interface": i.name, "address": i.address, "shutdown": i.shutdown }));
+            }
+            for r in &c.routes {
+                let subnet = node(&mut nodes, NetworkNodeType::SubnetNode, r.dest.clone(), format!("Destination {}", r.dest));
+                let router = node(&mut nodes, NetworkNodeType::RouterNode, r.via.clone(), format!("Next hop {}", r.via));
+                edge(&mut edges, root, subnet, NetworkEdgeType::Contains, serde_json::json!({ "line": r.line }));
+                edge(&mut edges, subnet, router, NetworkEdgeType::RoutedThrough, serde_json::json!({ "line": r.line }));
+            }
+            for p in &c.neighbors {
+                let router = node(&mut nodes, NetworkNodeType::RouterNode, p.address.clone(), format!("BGP neighbour {}", p.address));
+                edge(&mut edges, root, router, NetworkEdgeType::Contains, serde_json::json!({ "line": p.line }));
+                edge(&mut edges, host, router, NetworkEdgeType::BGPPeersWith, serde_json::json!({ "line": p.line, "local_as": p.local_as, "remote_as": p.remote_as }));
+            }
+            un
+        }
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump | mrt | cisco_monitor | cisco_ios)")),
     };
     let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
     if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }
@@ -3001,6 +3070,16 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
             }
         }
         NetworkModalityAction::Analyze { data, discover_hosts, map_services, analyze_flows, detect_anomalies, compute_resilience } => {
+            // sources read natively; every record of the file is returned whatever the discover / map flags say
+            if let Some(read) = file_analysis(&executor, &data) {
+                return Ok(match read {
+                    Ok(mut analysis) => {
+                        if detect_anomalies || compute_resilience { analysis.processing_notes.push("anomaly detection / resilience were asked for: not run by a file read".to_string()); }
+                        NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+                    }
+                    Err(e) => NetworkModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;

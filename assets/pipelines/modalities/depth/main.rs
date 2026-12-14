@@ -56,6 +56,7 @@ mod capture;
 #[path = "../3D/readers.rs"]
 #[allow(dead_code)]
 mod mesh_readers;   // the 3D modality's readers, shared for PLY
+mod raster;       // 2026-12-14: depth images and stereo pairs
 mod pointcloud;   // 2026-11-26: native PCD / LAS readers; 2026-12-11: fit_planes (and Plane) superseded for ExtractPlanes by extract_planes_ransac_ls (bottom of this file) — kept, never deleted
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1973,7 +1974,10 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
             // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — PCD and LAS are READ NATIVELY (pointcloud.rs): every point; bounding box; mean
             // nearest-neighbour spacing over every point (cell grid, exact); XY-footprint density (points / bounding-box XY area — stated as a bounding-box density).
             // Attribute presence comes from the file's own fields / point format. LAZ is refused by name (LASzip not native). Other sources keep the refusal below.
-            let cloud = match &data { DepthDataSource::PCDFile { file_path, .. } => Some(pointcloud::read_pcd(file_path)), DepthDataSource::LiDARFile { file_path, .. } => Some(pointcloud::read_las(file_path)), DepthDataSource::PLYFile { file_path, .. } => Some(pointcloud::read_ply(file_path)), DepthDataSource::XYZFile { file_path, delimiter, has_rgb, has_intensity } => Some(pointcloud::read_xyz(file_path, *delimiter, *has_rgb, *has_intensity)), _ => None };
+            let cloud = match &data { DepthDataSource::PCDFile { file_path, .. } => Some(pointcloud::read_pcd(file_path)), DepthDataSource::LiDARFile { file_path, .. } => Some(pointcloud::read_las(file_path)), DepthDataSource::PLYFile { file_path, .. } => Some(pointcloud::read_ply(file_path)), DepthDataSource::XYZFile { file_path, delimiter, has_rgb, has_intensity } => Some(pointcloud::read_xyz(file_path, *delimiter, *has_rgb, *has_intensity)),
+                DepthDataSource::DepthImage { file_path, width, height, depth_scale, min_depth_m, max_depth_m, camera_intrinsics, .. } => Some(raster::depth_image(file_path, *width, *height, *depth_scale as f64, *min_depth_m as f64, *max_depth_m as f64, camera_intrinsics.as_ref().map(|k| raster::Pinhole { fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy }))),
+                DepthDataSource::StereoPair { left_image_path, right_image_path, baseline_m, focal_length_px, camera_intrinsics } => Some(raster::stereo(left_image_path, right_image_path, *baseline_m as f64, *focal_length_px as f64, camera_intrinsics.cx, camera_intrinsics.cy)),
+                _ => None };
             if let Some(c) = cloud {
                 let c = match c { Ok(c) => c, Err(e) => return Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }) };
                 let mut res = DepthAnalysisResult { analysis_id: executor.generate_id(), point_count: c.points.len() as u64, has_rgb: c.has_rgb, has_intensity: c.has_intensity, has_normals: c.has_normals, has_classification: c.has_classification, ..Default::default() };

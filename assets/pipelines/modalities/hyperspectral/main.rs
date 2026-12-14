@@ -2485,7 +2485,7 @@ impl PipelineExecutor {
                     // supplied spectra: UCLS through the normal equations (Gauss–Jordan, pivot-checked
                     // against the matrix's own scale); NCLS by the Lawson–Hanson active set; FCLS fully
                     // constrained (Heinz & Chang 2001: the sum-to-one equation appended as the row δ·1ᵀ /
-                    // value δ with this implementation's stated weighting δ = 1e4, then the active set);
+                    // value δ with this implementation's stated weighting, δ = 1e4 × the largest endmember value; δ = 1e4, then the active set);
                     // NMF = Lee–Seung multiplicative updates with the endmembers fixed (stated
                     // iterations); SparseBayesian = the ARD evidence loop (Tipping 2001).
                     // 2026-12-12: VCA and NFINDR are endmember-EXTRACTION algorithms — the 2026-12-11
@@ -5100,7 +5100,10 @@ fn unmix_pixel_by_method(
             }
         }
         UnmixingMethod::FCLS => {
-            let (ga, sa) = fcls_augmented(g, s, FCLS_DELTA);
+            // the weight is relative to the data: with a fixed 1e4, derivative spectra (values ~1e-5) were swamped and the solver stopped early
+            let peak = g.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
+            let delta = if peak > 0.0 && peak.is_finite() { FCLS_DELTA * peak } else { FCLS_DELTA };
+            let (ga, sa) = fcls_augmented(g, s, delta);
             let piv_a = independent_columns(&ga, e);
             let full_a = piv_a.len() == e;
             let (a, note) = if full_a {
@@ -5111,7 +5114,7 @@ fn unmix_pixel_by_method(
                  Some(format!("RANK DEFICIENT even with the sum-to-one row ({} of {e} endmembers independent; dependent: {}): FCLS solved on the retained endmembers; the dependent ones hold abundance 0", piv_a.len(), dropped_names.join(", "))))
             };
             match a {
-                Some(a) => Ok((a, format!("FCLS (fully constrained, Heinz & Chang 2001: the sum-to-one equation appended as the row δ·1ᵀ / value δ with this implementation's stated weighting δ = {FCLS_DELTA:.0e}, then the Lawson–Hanson active set enforces non-negativity)"), note)),
+                Some(a) => Ok((a, format!("FCLS (fully constrained, Heinz & Chang 2001: the sum-to-one equation appended as the row δ·1ᵀ / value δ with this implementation's stated weighting, δ = 1e4 × the largest endmember value; δ = {FCLS_DELTA:.0e}, then the Lawson–Hanson active set enforces non-negativity)"), note)),
                 None => Err(solver_failed("FCLS")),
             }
         }

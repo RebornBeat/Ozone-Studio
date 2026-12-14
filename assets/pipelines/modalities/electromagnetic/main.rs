@@ -184,6 +184,9 @@ pub enum EMDataSource {
         sample_rate_hz: f64,
         center_freq_hz: f64,
         gain_db: f32,
+        /// detection level above the median bin; without it no signals are detected (the level is the caller's choice)
+        #[serde(default)]
+        threshold_db: Option<f32>,
     },
     /// Pre-computed spectrum (power spectral density)
     SpectrumFile {
@@ -192,6 +195,8 @@ pub enum EMDataSource {
         freq_start_hz: f64,
         freq_end_hz: f64,
         resolution_hz: f64,
+        #[serde(default)]
+        threshold_db: Option<f32>,
     },
     /// TDOA / multi-static measurement dataset
     TDOAMeasurements {
@@ -1352,6 +1357,113 @@ async fn persist_em_graph(graph: &mut EMGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// IQ samples of a raw or WAV file: (samples, real-valued, sample rate, description). The WAV header states its own rate.
+fn read_iq(path: &str, format: &IQFileFormat, stated_rate: f64) -> Result<(Vec<(f32, f32)>, bool, f64, String), String> {
+    let datatype = match format {
+        IQFileFormat::RawBinary_FC32 => "cf32_le",
+        IQFileFormat::RawBinary_SC16 => "ci16_le",
+        IQFileFormat::HackRF => "ci8",
+        IQFileFormat::RTL_SDR => "cu8",
+        IQFileFormat::Custom(t) => t.as_str(),
+        IQFileFormat::SigMF => {
+            let meta = sigmf::parse_meta(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)?;
+            let data = path.strip_suffix(".sigmf-meta").map(|s| format!("{s}.sigmf-data")).ok_or("give the .sigmf-meta file")?;
+            if meta.channels != 1 { return Err(format!("{path}: {} channels: use AnalyzeSigMF, which reads each", meta.channels)); }
+            let bytes = std::fs::read(&data).map_err(|e| format!("{data}: {e}"))?;
+            return Ok((sigmf::samples(&meta.datatype, &bytes)?, sigmf::is_real(&meta.datatype), meta.sample_rate_hz, format!("SigMF {path}: {}", meta.datatype)));
+        }
+        IQFileFormat::WAV_IQ => return read_wav_iq(path),
+    };
+    if !(stated_rate > 0.0) { return Err("a positive sample_rate_hz is needed: the file does not state it".into()); }
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let iq = sigmf::samples(datatype, &bytes).map_err(|e| format!("{path}: {e}"))?;
+    Ok((iq, sigmf::is_real(datatype), stated_rate, format!("IQ {path}: {datatype}")))
+}
+
+/// A two-channel WAV is I and Q; a one-channel WAV is a real capture.
+fn read_wav_iq(path: &str) -> Result<(Vec<(f32, f32)>, bool, f64, String), String> {
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" { return Err(format!("{path}: not a WAV file")); }
+    let (mut at, mut fmt, mut data) = (12usize, None, None);
+    while at + 8 <= b.len() {
+        let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+        let body = b.get(at + 8..at + 8 + size).ok_or_else(|| format!("{path}: a chunk runs past the end"))?;
+        match &b[at..at + 4] { b"fmt " => fmt = Some(body), b"data" => data = Some(body), _ => {} }
+        at += 8 + size + (size & 1);
+    }
+    let (f, d) = (fmt.ok_or("no fmt chunk")?, data.ok_or("no data chunk")?);
+    if f.len() < 16 { return Err(format!("{path}: short fmt chunk")); }
+    let (mut tag, channels, rate, bits) = (u16::from_le_bytes([f[0], f[1]]), u16::from_le_bytes([f[2], f[3]]), u32::from_le_bytes([f[4], f[5], f[6], f[7]]), u16::from_le_bytes([f[14], f[15]]));
+    if tag == 0xFFFE && f.len() >= 26 { tag = u16::from_le_bytes([f[24], f[25]]); }
+    let kind = match (tag, bits) { (1, 8) => "u8", (1, 16) => "i16_le", (1, 32) => "i32_le", (3, 32) => "f32_le", (3, 64) => "f64_le", _ => return Err(format!("{path}: WAV format {tag} with {bits} bits is not read")) };
+    let real = match channels { 1 => true, 2 => false, n => return Err(format!("{path}: {n} channels is not an IQ capture")) };
+    let iq = sigmf::samples(&format!("{}{kind}", if real { "r" } else { "c" }), d)?;
+    Ok((iq, real, rate as f64, format!("WAV {path}: {channels} channel(s), {bits}-bit")))
+}
+
+/// Signals of each channel of a capture. A real capture's spectrum is mirrored, so only offsets from 0 upward are kept.
+async fn analyze_iq(executor: &PipelineExecutor, channels: &[Vec<(f32, f32)>], real: bool, rate: f64, centre: f64, threshold_db: Option<f32>, note: String) -> Result<EMAnalysisResult, String> {
+    let samples = channels.first().map(Vec::len).unwrap_or(0);
+    if samples == 0 { return Err("the capture holds no sample".into()); }
+    let mut signals = Vec::new();
+    let mut facts = Vec::new();
+    for (c, iq) in channels.iter().enumerate() {
+        let power = iq.iter().map(|&(i, q)| (i as f64).powi(2) + (q as f64).powi(2)).sum::<f64>() / iq.len() as f64;
+        facts.push(format!("channel {}: mean power {:.6e} (full scale 1)", c + 1, power));
+        if let Some(t) = threshold_db {
+            let detect = EMModalityAction::DetectSignals { iq_data: iq.clone(), sample_rate_hz: rate, center_freq_hz: centre, detector_type: SignalDetectorType::EnergyDetector, threshold_db: t };
+            let out = Box::pin(execute(detect)).await?;
+            if !out.success { return Err(out.error.unwrap_or_else(|| "signal detection failed".into())); }
+            // a real capture: drop the negative mirror, but keep a signal that reaches 0 Hz, its peak and centre written on the positive side
+            signals.extend(out.detected_signals.unwrap_or_default().into_iter().filter(|s| !real || s.center_freq_hz + s.bandwidth_hz / 2.0 >= centre).map(|mut s| {
+                if real { s.peak_freq_hz = centre + (s.peak_freq_hz - centre).abs(); s.center_freq_hz = centre + (s.center_freq_hz - centre).abs(); }
+                s
+            }));
+        }
+    }
+    let detection = threshold_db.map(|t| format!("signals {t} dB above the median bin")).unwrap_or_else(|| "no detection (no threshold_db, or not asked)".to_string());
+    Ok(EMAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{note}; {samples} samples, {}; {detection}", facts.join("; ")), detected_signals: signals, capture_duration_sec: (samples as f64 / rate) as f32, ..Default::default() })
+}
+
+/// A spectrum in text: `frequency_hz,power_db` rows (a header line is allowed), or the sweep rows of `rtl_power`
+/// (date, time, low, high, step, samples, power …). Every row is used; signals are runs above the median plus the threshold.
+fn analyze_spectrum_csv(executor: &PipelineExecutor, path: &str, threshold_db: Option<f32>) -> Result<EMAnalysisResult, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut bins: Vec<(f64, f32)> = Vec::new();
+    let mut first = true;
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') { continue; }
+        let c: Vec<&str> = line.split([',', ';', '\t']).map(str::trim).collect();
+        let bad = || format!("{path}: line {} is neither `frequency,power` nor an rtl_power row", n + 1);
+        if c.len() >= 7 && c[0].len() == 10 && c[0].as_bytes()[4] == b'-' {
+            let (low, step) = (c[2].parse::<f64>().map_err(|_| bad())?, c[4].parse::<f64>().map_err(|_| bad())?);
+            for (k, v) in c[6..].iter().enumerate() { bins.push((low + k as f64 * step, v.parse().map_err(|_| bad())?)); }
+        } else {
+            match (c.first().and_then(|v| v.parse::<f64>().ok()), c.get(1).and_then(|v| v.parse::<f32>().ok())) {
+                (Some(f), Some(p)) => bins.push((f, p)),
+                _ if first => {}
+                _ => return Err(bad()),
+            }
+        }
+        first = false;
+    }
+    if bins.len() < 2 { return Err(format!("{path}: fewer than two frequency bins")); }
+    bins.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let values: Vec<f32> = bins.iter().map(|b| b.1).collect();
+    let mut signals = Vec::new();
+    if let Some(t) = threshold_db {
+        let (floor, runs) = runs_above_median(&values, t);
+        for (a, b) in runs {
+            let peak = (a..b).max_by(|&x, &y| values[x].total_cmp(&values[y])).unwrap_or(a);
+            let width = bins[b - 1].0 - bins[a].0;
+            signals.push(DetectedSignal { signal_id: executor.generate_id(), center_freq_hz: (bins[a].0 + bins[b - 1].0) / 2.0, bandwidth_hz: width, occupied_bandwidth_hz: width, peak_freq_hz: bins[peak].0,
+                power_dbm: values[peak], snr_db: values[peak] - floor, burst_type: BurstType::Continuous, modulation: ModulationType::Unknown, ..Default::default() });
+        }
+    }
+    let detection = threshold_db.map(|t| format!("signals {t} dB above the median bin")).unwrap_or_else(|| "no detection (no threshold_db, or not asked)".to_string());
+    Ok(EMAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("spectrum {path}: {} bins from {} to {} Hz; {detection}; levels as written in the file", bins.len(), bins[0].0, bins[bins.len() - 1].0), detected_signals: signals, ..Default::default() })
+}
+
 /// Power per frequency bin (dB) of an IQ block: Hann window, zero-padded to a power of two, radix-2 FFT, bins reordered from −rate/2 to +rate/2.
 fn periodogram_db(iq: &[(f32, f32)]) -> Vec<f32> {
     let len = iq.len();
@@ -2044,6 +2156,26 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             }
         }
         EMModalityAction::Analyze { data, detect_signals, classify_modulations, locate_emitters, model_propagation } => {
+            let fail = |e: String| EMModalityOutput { success: false, error: Some(e), ..Default::default() };
+            let not_run = if classify_modulations || locate_emitters || model_propagation { " | modulation, emitter location and propagation were asked for: not run by a file read" } else { "" };
+            match &data {
+                EMDataSource::IQFile { file_path, format, sample_rate_hz, center_freq_hz, threshold_db, .. } => {
+                    let (iq, real, rate, note) = match read_iq(file_path, format, *sample_rate_hz) { Ok(v) => v, Err(e) => return Ok(fail(e)) };
+                    let note = format!("{note}; centre {center_freq_hz} Hz{not_run}");
+                    let analysis = match analyze_iq(&executor, &[iq], real, rate, *center_freq_hz, threshold_db.filter(|_| detect_signals), note).await { Ok(a) => a, Err(e) => return Ok(fail(e)) };
+                    return Ok(EMModalityOutput { success: true, detected_signals: Some(analysis.detected_signals.clone()), analysis: Some(analysis), ..Default::default() });
+                }
+                EMDataSource::SpectrumFile { file_path, format: SpectrumFileFormat::CSV, threshold_db, .. } => {
+                    let analysis = match analyze_spectrum_csv(&executor, file_path, threshold_db.filter(|_| detect_signals)) { Ok(a) => a, Err(e) => return Ok(fail(e)) };
+                    return Ok(EMModalityOutput { success: true, detected_signals: Some(analysis.detected_signals.clone()), analysis: Some(analysis), ..Default::default() });
+                }
+                EMDataSource::SpectrumScan { file_path, .. } if file_path.to_lowercase().ends_with(".csv") => {
+                    // a scan in CSV (rtl_power or frequency,power) is the same table; no threshold is stated for a scan, so no detection
+                    let analysis = match analyze_spectrum_csv(&executor, file_path, None) { Ok(a) => a, Err(e) => return Ok(fail(e)) };
+                    return Ok(EMModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+                }
+                _ => {}
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
@@ -2127,16 +2259,15 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             let meta = match std::fs::read_to_string(&meta_path).map_err(|e| format!("cannot read {meta_path}: {e}")).and_then(|t| sigmf::parse_meta(&t)) { Ok(m) => m, Err(e) => return Ok(fail(e)) };
             let Some(stem) = meta_path.strip_suffix(".sigmf-meta") else { return Ok(fail("the metadata file must end in .sigmf-meta".into())) };
             let data_path = format!("{stem}.sigmf-data");
-            let iq = match std::fs::read(&data_path).map_err(|e| format!("cannot read {data_path}: {e}")).and_then(|b| sigmf::samples(&meta.datatype, &b)) { Ok(s) => s, Err(e) => return Ok(fail(e)) };
-            let seconds = iq.len() as f64 / meta.sample_rate_hz;
+            let all = match std::fs::read(&data_path).map_err(|e| format!("cannot read {data_path}: {e}")).and_then(|b| sigmf::samples(&meta.datatype, &b)) { Ok(s) => s, Err(e) => return Ok(fail(e)) };
+            if all.len() % meta.channels != 0 { return Ok(fail(format!("{data_path}: {} samples do not divide into {} channels", all.len(), meta.channels))); }
+            let real = sigmf::is_real(&meta.datatype);
+            let channels: Vec<Vec<(f32, f32)>> = (0..meta.channels).map(|c| all.iter().skip(c).step_by(meta.channels).copied().collect()).collect();
             // no stated centre frequency = frequencies are offsets from 0 (baseband), and the description says so
-            let detect = EMModalityAction::DetectSignals { iq_data: iq, sample_rate_hz: meta.sample_rate_hz, center_freq_hz: meta.center_freq_hz.unwrap_or(0.0), detector_type: SignalDetectorType::EnergyDetector, threshold_db };
-            let mut out = Box::pin(execute(detect)).await?;
-            if out.success {
-                let note = format!("SigMF {meta_path}: {} samples at {} Hz, {:.3} s, centre {}{}", meta.datatype, meta.sample_rate_hz, seconds, meta.center_freq_hz.map(|f| format!("{f} Hz")).unwrap_or_else(|| "not stated (frequencies are baseband offsets)".into()), meta.datetime.map(|d| format!(", recorded {d}")).unwrap_or_default());
-                out.analysis = Some(EMAnalysisResult { analysis_id: executor.generate_id(), source_description: note, detected_signals: out.detected_signals.clone().unwrap_or_default(), capture_duration_sec: seconds as f32, ..Default::default() });
-            }
-            Ok(out)
+            let note = format!("SigMF {meta_path}: {} {} samples per channel × {} channel(s) at {} Hz, centre {}", all.len() / meta.channels, meta.datatype, meta.channels, meta.sample_rate_hz,
+                meta.center_freq_hz.map(|f| format!("{f} Hz")).unwrap_or_else(|| "not stated (frequencies are offsets from 0)".to_string()));
+            let analysis = match analyze_iq(&executor, &channels, real, meta.sample_rate_hz, meta.center_freq_hz.unwrap_or(0.0), Some(threshold_db), note).await { Ok(a) => a, Err(e) => return Ok(fail(e)) };
+            Ok(EMModalityOutput { success: true, detected_signals: Some(analysis.detected_signals.clone()), analysis: Some(analysis), ..Default::default() })
         }
 
         EMModalityAction::EstimateDoA { signal_id, array_data, element_positions_m, freq_hz, method } => {

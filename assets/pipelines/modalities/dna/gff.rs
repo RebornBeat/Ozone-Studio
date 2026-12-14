@@ -1,4 +1,4 @@
-//! NATIVE GFF3 READER (written 2026-12-02; EDITED, not compiled, not tested). Nine tab columns `seqid source type start end score strand phase attributes`; attributes `key=value;…`
+//! NATIVE GFF3 READER (written 2026-12-02; compiled and tested; checked on public sample files 2026-12-14). Nine tab columns `seqid source type start end score strand phase attributes`; attributes `key=value;…`
 //! (percent-escapes decoded; `Parent` may list several ids); the `##FASTA` section ends the features. The file's own `Parent` links are the ONLY source of gene → transcript
 //! (`TranscribesTo`) and transcript → exon relations — nothing is derived from overlaps. Rows that cannot be read are listed, never dropped.
 

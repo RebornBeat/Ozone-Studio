@@ -161,6 +161,9 @@ pub enum BiologyDataSource {
         file_path: String,
         format: PathwayFileFormat,
         organism: String,                // "Homo sapiens", "Mus musculus", etc.
+        /// the project the file's graph is stored in; without it nothing is stored and `Analyze` says so
+        #[serde(default)]
+        project_id: Option<u64>,
     },
     /// Single-cell RNA sequencing
     ScRNAseqFile {
@@ -3244,6 +3247,18 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
             }
         }
         BiologyModalityAction::Analyze { data, extract_pathways, extract_cell_types, extract_tissue, extract_organism, extract_ecology } => {
+            // pathway files go to their native readers (the whole file becomes its graph, whatever the extract flags say)
+            if let BiologyDataSource::PathwayFile { file_path, format, project_id, .. } = &data {
+                let fail = |e: &str| BiologyModalityOutput { success: false, error: Some(e.to_string()), ..Default::default() };
+                let Some(project_id) = *project_id else { return Ok(fail("a pathway file is read into a project's graph: give project_id")) };
+                return Ok(match format {
+                    PathwayFileFormat::KGML => kgml_graph(&executor, file_path, project_id).await,
+                    PathwayFileFormat::SBML => sbml_graph(&executor, file_path, project_id).await,
+                    PathwayFileFormat::BioPAX => biopax_graph(&executor, file_path, project_id).await,
+                    PathwayFileFormat::GMT => gmt_graph(&executor, file_path, project_id).await,
+                    other => fail(&format!("pathway format {other:?} has no native reader (KGML, SBML, BioPAX and GMT do)")),
+                });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;

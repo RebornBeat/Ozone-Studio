@@ -1,4 +1,4 @@
-//! NATIVE OrthoXML READER (written 2026-12-03; EDITED, not compiled, not tested), on the shared XML reader. OrthoXML STATES homology: `<genes>` (per species / database) and
+//! NATIVE OrthoXML READER (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14), on the shared XML reader. OrthoXML STATES homology: `<genes>` (per species / database) and
 //! nested `<orthologGroup>` / `<paralogGroup>` of `<geneRef id>`. Two genes of one top-level group are homologs; the relation is the type of the LOWEST group holding both
 //! (orthologs or paralogs). Nothing is inferred from sequences. A `geneRef` to an id no `<gene>` declares is listed.
 use crate::xml::{parse_xml, El};

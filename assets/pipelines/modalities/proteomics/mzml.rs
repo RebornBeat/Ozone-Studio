@@ -1,4 +1,4 @@
-//! NATIVE mzML reader (written 2026-12-03; EDITED, not compiled, not tested), on the shared XML reader: the spectra a file DECLARES — MS level, scan start time, selected
+//! NATIVE mzML reader (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14), on the shared XML reader: the spectra a file DECLARES — MS level, scan start time, selected
 //! precursor m/z and charge, number of array elements (`defaultArrayLength`). The binary m/z / intensity arrays are NOT decoded and cvParams reached only through a
 //! `referenceableParamGroupRef` are not resolved (both stated in the result). Nothing is identified or quantified.
 

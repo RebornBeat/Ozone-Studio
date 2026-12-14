@@ -25,6 +25,9 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/ControlSystems/
 
+#[path = "../../shared/matfile.rs"]
+#[allow(dead_code)]
+mod matfile;   // native MATLAB v5 reader, shared
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
 #[path = "../../shared/supplied_records.rs"]
@@ -3623,7 +3626,90 @@ fn stated_model(data: &ControlDataSource) -> Option<Result<(PlantModel, String),
             };
             Ok((plant, format!("state-space matrices {a_file}, {b_file}, {c_file}, {d_file}")))
         })()),
+        // 2026-12-14: the other sources that STATE a linear model
+        ControlDataSource::TransferFunctionCoefficients { file_path, is_discrete, sample_time } => Some(tf_file(file_path).and_then(|named| plant_from(named, file_path, *is_discrete, *sample_time))),
+        ControlDataSource::MatlabFile { file_path, system_variable } => Some(mat_named(file_path, system_variable.as_deref()).and_then(|named| { let dt = named_dt(&named); plant_from(named, file_path, dt.is_some(), dt) })),
+        ControlDataSource::PythonControl { file_path, format: PythonControlFormat::JSON } => Some(json_named(file_path).and_then(|named| { let dt = named_dt(&named); plant_from(named, file_path, dt.is_some(), dt) })),
         _ => None,
+    }
+}
+
+/// Matrices and coefficient rows by lower-case name (a, b, c, d, numerator, denominator, dt), as a source file states them.
+type Named = std::collections::BTreeMap<String, Vec<Vec<f64>>>;
+
+/// The sample time a source states: positive seconds (0 or absent = continuous).
+fn named_dt(n: &Named) -> Option<f64> { n.get("dt").and_then(|v| v.first()?.first().copied()).filter(|t| *t > 0.0) }
+
+fn canonical(key: &str) -> String {
+    match key.to_ascii_lowercase().as_str() { "num" | "numerator" => "numerator".into(), "den" | "denominator" => "denominator".into(), "ts" | "dt" | "sample_time" => "dt".into(), k => k.to_string() }
+}
+
+/// A JSON object with A/B/C/D or numerator/denominator, or a text file of two coefficient rows (numerator, then denominator).
+fn tf_file(path: &str) -> Result<Named, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    if text.trim_start().starts_with('{') { return json_named(path); }
+    let rows: Vec<Vec<f64>> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('%'))
+        .map(|l| l.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| t.parse::<f64>().map_err(|_| format!("{path}: `{l}` is not a row of numbers"))).collect())
+        .collect::<Result<_, _>>()?;
+    if rows.len() != 2 { return Err(format!("{path}: a coefficient file has two rows (numerator, denominator), this one has {}", rows.len())); }
+    Ok([("numerator".to_string(), vec![rows[0].clone()]), ("denominator".to_string(), vec![rows[1].clone()])].into())
+}
+
+fn json_named(path: &str) -> Result<Named, String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: not JSON: {e}"))?;
+    let obj = v.as_object().ok_or_else(|| format!("{path}: not a JSON object"))?;
+    let mut out = Named::new();
+    for (k, x) in obj {
+        let row = |x: &serde_json::Value| -> Option<Vec<f64>> { x.as_array()?.iter().map(|n| n.as_f64()).collect() };
+        let m = x.as_f64().map(|n| vec![vec![n]]).or_else(|| row(x).map(|r| vec![r])).or_else(|| x.as_array()?.iter().map(row).collect());
+        if let Some(m) = m { out.insert(canonical(k), m); }
+    }
+    Ok(out)
+}
+
+/// The model variables of a `.mat` file: from the named struct variable, else from the top level.
+fn mat_named(path: &str, variable: Option<&str>) -> Result<Named, String> {
+    use matfile::MatVal;
+    let all = matfile::read(path)?;
+    let vars: std::collections::BTreeMap<String, MatVal> = match variable {
+        Some(n) => match all.get(n).ok_or_else(|| format!("{path}: no variable '{n}' (variables: {})", all.keys().cloned().collect::<Vec<_>>().join(", ")))? {
+            MatVal::Struct { elems, .. } => elems.first().cloned().ok_or_else(|| format!("{path}: '{n}' is an empty struct"))?,
+            _ => return Err(format!("{path}: '{n}' is not a struct (a MATLAB state-space object is opaque to readers: save its A, B, C, D matrices)")),
+        },
+        None => all,
+    };
+    let mut out = Named::new();
+    for (k, v) in &vars {
+        if let MatVal::Num { dims, re, im: None, .. } = v {
+            if dims.len() != 2 || dims[0] * dims[1] != re.len() { continue; }
+            let (r, c) = (dims[0], dims[1]);
+            out.insert(canonical(k), (0..r).map(|i| (0..c).map(|j| re[j * r + i]).collect()).collect());   // stored column by column
+        }
+    }
+    Ok(out)
+}
+
+/// A plant from stated matrices or coefficients; sizes must fit, nothing is completed.
+fn plant_from(n: Named, path: &str, discrete: bool, sample_time: Option<f64>) -> Result<(PlantModel, String), String> {
+    let name = std::path::Path::new(path).file_stem().and_then(|x| x.to_str()).unwrap_or("plant").to_string();
+    let base = PlantModel { plant_id: 1, name: name.clone(), model_type: if discrete { PlantModelType::DiscreteLTI } else { PlantModelType::LinearTimeInvariant }, is_discrete: discrete, sample_time_sec: sample_time, ..Default::default() };
+    if let (Some(a), Some(b), Some(c), Some(d)) = (n.get("a"), n.get("b"), n.get("c"), n.get("d")) {
+        let states = a.len();
+        let (inputs, outputs) = (b.first().map_or(0, Vec::len), c.len());
+        if states == 0 || inputs == 0 || outputs == 0 || a.iter().any(|r| r.len() != states) || b.len() != states || b.iter().any(|r| r.len() != inputs) || c.iter().any(|r| r.len() != states) || d.len() != outputs || d.iter().any(|r| r.len() != inputs) {
+            return Err(format!("{path}: matrix sizes do not fit (A {}×{}, B {}×{inputs}, C {outputs}×{}, D {}×{})", states, a.first().map_or(0, Vec::len), b.len(), c.first().map_or(0, Vec::len), d.len(), d.first().map_or(0, Vec::len)));
+        }
+        let plant = PlantModel { n_states: states as u32, n_inputs: inputs as u32, n_outputs: outputs as u32, state_space: Some(StateSpaceModel { a_matrix: a.clone(), b_matrix: b.clone(), c_matrix: c.clone(), d_matrix: d.clone(), ..Default::default() }), ..base };
+        return Ok((plant, format!("state-space model from {path}")));
+    }
+    let row = |k: &str| -> Option<Vec<f64>> { let m = n.get(k)?; if m.len() == 1 { Some(m[0].clone()) } else if m.iter().all(|r| r.len() == 1) { Some(m.iter().map(|r| r[0]).collect()) } else { None } };
+    match (row("numerator"), row("denominator")) {
+        (Some(num), Some(den)) if !num.is_empty() && den.first().is_some_and(|x| *x != 0.0) => {
+            let tf = TransferFunctionModel { tf_id: 1, name, numerator: num, denominator: den.clone(), is_discrete: discrete, sample_time, ..Default::default() };
+            let plant = PlantModel { n_states: (den.len() - 1) as u32, n_inputs: 1, n_outputs: 1, transfer_functions: vec![tf], ..base };
+            Ok((plant, format!("transfer function from {path}")))
+        }
+        _ => Err(format!("{path}: states neither A, B, C, D nor numerator and denominator (found: {})", n.keys().cloned().collect::<Vec<_>>().join(", "))),
     }
 }
 

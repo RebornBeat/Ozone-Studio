@@ -1,4 +1,4 @@
-//! NATIVE MGF (Mascot Generic Format) READER (written 2026-12-03; EDITED, not compiled, not tested): the spectra a file holds — title, precursor m/z (`PEPMASS`), `CHARGE`,
+//! NATIVE MGF (Mascot Generic Format) READER (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14): the spectra a file holds — title, precursor m/z (`PEPMASS`), `CHARGE`,
 //! `RTINSECONDS` and the peak list. It identifies NOTHING: no peptide, protein or quantity is derived from spectra here. Unreadable lines and unclosed blocks are listed.
 
 #[derive(Debug, Clone, Default)]

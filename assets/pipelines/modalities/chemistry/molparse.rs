@@ -4,7 +4,7 @@
 //! from the input text or reported ABSENT with a reason (pipeline honesty
 //! rule D16): there are no placeholder molecules, no default coordinates.
 //!
-//! UNCOMPILED pending the EU build gate (written under the edits-only rule).
+//! Written under the edits-only rule; built and tested locally since (there is no EU build gate to wait for).
 //!
 //! Formats: MDL Molfile/SDF V2000 (first molecule), XYZ, small-molecule PDB
 //! (ATOM/HETATM/CONECT, first model), SMILES (organic subset + brackets,

@@ -1,4 +1,4 @@
-//! NATIVE KGML (KEGG pathway) READER (written 2026-12-02; EDITED, not compiled, not tested), on the shared native XML reader. Every row the file states is returned; nothing is
+//! NATIVE KGML (KEGG pathway) READER (written 2026-12-02; compiled and tested; checked on public sample files 2026-12-14), on the shared native XML reader. Every row the file states is returned; nothing is
 //! inferred here — the graph
 //! builder maps a row to an edge only where KEGG's own definition says what it means, and lists the rest.
 //!   <pathway name org number title>  <entry id name type reaction><graphics name/><component id/></entry>

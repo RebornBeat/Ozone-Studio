@@ -68,6 +68,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
 // Real readers + geometric relations (modality fork B, 2026-10-31; UNCOMPILED pending the build gate)
+#[path = "../kinematics/bvh.rs"]
+mod bvh;   // the kinematics modality's BVH reader, shared
 mod glue;
 mod readers;
 mod mesh_study;
@@ -293,6 +295,9 @@ pub struct ThreeDAnalysisResult {
     pub gltf_animations: Vec<serde_json::Value>,
     #[serde(default)]
     pub gltf_skins: Vec<serde_json::Value>,
+    /// a BVH capture as read: joints, channels and every frame's values (units are the file's)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bvh_motion: Option<serde_json::Value>,
     pub fcurves: Vec<FCurveInfo>,
     pub drivers: Vec<DriverInfo>,
     pub nla_tracks: Vec<NLATrackInfo>,
@@ -514,8 +519,10 @@ pub struct BoneInfo {
     pub bone_id: u64, pub name: String,
     pub parent_bone_id: Option<u64>,
     pub children_ids: Vec<u64>,
-    pub head: [f64; 3], pub tail: [f64; 3],
-    pub roll_rad: f64, pub length: f64,
+    pub head: [f64; 3],
+    /// absent when the source states no tail (a joint is a point)
+    pub tail: Option<[f64; 3]>,
+    pub roll_rad: Option<f64>, pub length: Option<f64>,
     pub is_deform: bool, pub use_connect: bool,
     pub bone_matrix: Transform4x4,         // bone-space matrix
     pub pose_matrix: Option<Transform4x4>, // current pose
@@ -2005,7 +2012,7 @@ async fn create_graph(
         let bid = node_id;
         nodes.push(ThreeDGraphNode {
             node_id: bid, node_type: ThreeDNodeType::Bone,
-            content: format!("Bone: {} len={:.3}m deform={} connect={}", bone.name, bone.length, bone.is_deform, bone.use_connect),
+            content: format!("Bone: {}{} deform={} connect={}", bone.name, bone.length.map(|l| format!(" len={l:.3}")).unwrap_or_default(), bone.is_deform, bone.use_connect),
             is_deform_bone: Some(bone.is_deform),
             materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/Bone/{}", project_id, graph_id, bone.bone_id)),
             provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
@@ -2751,15 +2758,24 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         }
 
         ThreeDModalityAction::AnalyzeRig { data, .. } => {
-            let hint = match &data {
-                ArmatureDataSource::URDF { .. } => "URDF robots are owned by the kinematics modality (121): use its ImportURDF action",
-                _ => "no armature reader exists in this pipeline",
+            let analysis_id = executor.generate_id();
+            let analysis = match &data {
+                ArmatureDataSource::FromFile { file_path, armature_name } => glue::analyze_rig(analysis_id, file_path, armature_name.as_deref())?,
+                ArmatureDataSource::URDF { .. } => return Err("URDF robots are owned by the kinematics modality (121): use its ImportURDF action".to_string()),
+                ArmatureDataSource::FromGraph { .. } => return Err("reading an armature back from a graph is not built: use GetGraph".to_string()),
             };
-            Err(format!("AnalyzeRig not implemented: {} (no placeholder armature was fabricated)", hint))
+            Ok(ThreeDModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
-        ThreeDModalityAction::AnalyzeAnimation { .. } => {
-            Err("AnalyzeAnimation not implemented: no BVH/FBX/Alembic/action reader exists (no placeholder action or 0-250 frame range was fabricated)".to_string())
+        ThreeDModalityAction::AnalyzeAnimation { data, .. } => {
+            let analysis_id = executor.generate_id();
+            let analysis = match &data {
+                AnimationDataSource::BVH { file_path } => glue::analyze_rig(analysis_id, file_path, None)?,
+                AnimationDataSource::FromFile { file_path, action_name } => glue::analyze_animation(analysis_id, file_path, action_name.as_deref())?,
+                AnimationDataSource::FBX { .. } | AnimationDataSource::AlembicCache { .. } => return Err("FBX / Alembic animation is not read (binary formats without a native reader yet); nothing was fabricated".to_string()),
+                AnimationDataSource::FromGraph { .. } => return Err("reading an action back from a graph is not built: use GetGraph".to_string()),
+            };
+            Ok(ThreeDModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
         ThreeDModalityAction::AnalyzePhysics { .. } => {

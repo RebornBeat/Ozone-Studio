@@ -1,4 +1,4 @@
-//! NATIVE VCF READER (written 2026-12-03; EDITED, not compiled, not tested): data rows `CHROM POS ID REF ALT QUAL FILTER INFO …`. One row per ALT allele. `.` means not stated and
+//! NATIVE VCF READER (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14): data rows `CHROM POS ID REF ALT QUAL FILTER INFO …`. One row per ALT allele. `.` means not stated and
 //! stays absent. Symbolic alleles (`<DEL>` …) and breakends keep their text; their kind is taken from the symbol where the specification defines it.
 
 #[derive(Debug, Clone, PartialEq)]

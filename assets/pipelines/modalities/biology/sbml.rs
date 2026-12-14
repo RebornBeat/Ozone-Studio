@@ -1,4 +1,4 @@
-//! NATIVE SBML READER (written 2026-12-02; EDITED, not compiled, not tested), on the shared native XML reader. Species and reactions as the model states them:
+//! NATIVE SBML READER (written 2026-12-02; compiled and tested; checked on public sample files 2026-12-14), on the shared native XML reader. Species and reactions as the model states them:
 //!   <species id name compartment/>  <reaction id name reversible> <listOfReactants>/<listOfProducts> <speciesReference species/>  <listOfModifiers> <modifierSpeciesReference species sboTerm/>
 //! A MODIFIER is a catalyst only when its `sboTerm` says so (SBO:0000013 catalyst, SBO:0000460 enzymatic catalyst) and an inhibitor only for SBO:0000020 and its inhibitor
 //! children listed below; any other modifier is returned as `Other` (SBML modifiers include activators, effectors and unspecified roles — none is guessed).

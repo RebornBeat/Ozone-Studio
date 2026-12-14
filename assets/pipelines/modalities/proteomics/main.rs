@@ -245,6 +245,9 @@ pub enum ProteomicsDataSource {
     InteractionDB {
         file_path: String,
         database: PPIDatabase,
+        /// the project the interaction graph is stored in; without it nothing is stored and `Analyze` says so
+        #[serde(default)]
+        project_id: Option<u64>,
         species_taxid: Option<u32>,
     },
     /// Protein domain annotation (PFAM, PROSITE, InterPro)
@@ -2563,6 +2566,29 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
             Ok(ProteomicsModalityOutput { success: true, sequence_properties: Some(serde_json::json!({"proteins": rows, "records": recs.len(), "engine": "native proteomics pipeline (seqprops)"})), ..Default::default() })
         }
         ProteomicsModalityAction::Analyze { data, extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function } => {
+            // UniProt flat files and interaction tables go to their native readers
+            match &data {
+                ProteomicsDataSource::UniProt { file_path, accession_ids } => {
+                    return Ok(match uniprot_analysis(&executor, file_path) {
+                        Ok(mut analysis) => {
+                            if let Some(wanted) = accession_ids.as_ref().filter(|w| !w.is_empty()) {
+                                let all = analysis.proteins.len();
+                                analysis.proteins.retain(|p| wanted.iter().any(|w| *w == p.accession));
+                                analysis.source_description.push_str(&format!("; {} of {all} entries are the asked accessions (the rest are in the file, not listed)", analysis.proteins.len()));
+                            }
+                            ProteomicsModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+                        }
+                        Err(e) => ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() },
+                    });
+                }
+                ProteomicsDataSource::InteractionDB { file_path, project_id, .. } => {
+                    return Ok(match project_id {
+                        Some(p) => interaction_graph(&executor, file_path, *p).await,
+                        None => ProteomicsModalityOutput { success: false, error: Some("an interaction table is read into a project's graph: give project_id".into()), ..Default::default() },
+                    });
+                }
+                _ => {}
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — the host links a file with `Analyze` then `CreateGraph(analysis)`. Files the native engine

@@ -35,6 +35,7 @@ mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a store
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
+mod ek80;   // 2026-12-14: native Simrad EK80 .raw reader
 
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
@@ -245,7 +246,9 @@ pub enum BottomType {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum SeaState {
-    #[default] Calm,       // SS 0-1
+    /// not stated by the source (was: defaulted to Calm)
+    #[default] Unknown,
+    Calm,       // SS 0-1
     Slight,                // SS 2
     Moderate,              // SS 3-4
     Rough,                 // SS 5-6
@@ -385,8 +388,10 @@ pub struct SonarAnalysisResult {
 pub struct SonarEcho {
     pub echo_id: u64,
     pub range_m: f32,
-    pub bearing_deg: f32,
-    pub depth_m: f32,
+    /// absent when the source states no beam direction
+    pub bearing_deg: Option<f32>,
+    /// absent when the beam orientation is not stated
+    pub depth_m: Option<f32>,
     pub echo_strength_db: f32,
     pub phase_rad: f32,
     pub two_way_travel_time_ms: f32,
@@ -1793,7 +1798,7 @@ async fn create_graph(
         let l = &analysis.stated_links;
         for d in &l.echo_detections {
             let (Some(t), Some(e)) = (target(&nodes, d.target_id), analysis.echo_returns.iter().find(|e| e.echo_id == d.echo_id)) else { continue };
-            let en = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarEcho, format!("Echo/{}", e.echo_id), format!("Echo {} range {:.1}m bearing {:.1}deg depth {:.1}m", e.echo_id, e.range_m, e.bearing_deg, e.depth_m));
+            let en = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarEcho, format!("Echo/{}", e.echo_id), format!("Echo {} range {:.1}m{}{} ping {} strength {:.1}dB", e.echo_id, e.range_m, e.bearing_deg.map(|b| format!(" bearing {b:.1}deg")).unwrap_or_default(), e.depth_m.map(|d| format!(" depth {d:.1}m")).unwrap_or_default(), e.pulse_index, e.echo_strength_db));
             link(&mut edges, &mut edge_id, t, en, SonarEdgeType::DetectedAtRange, prop("range_m", serde_json::json!(e.range_m)));
         }
         if let Some(bathy) = analysis.bathymetry.as_ref() {
@@ -1975,6 +1980,12 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
             }
         }
         SonarModalityAction::Analyze { data, extract_targets, extract_bathymetry, extract_biology, extract_sub_bottom, extract_signatures } => {
+            if let SonarDataSource::SingleBeamFile { file_path, format: SonarFileFormat::RAW, .. } = &data {
+                return Ok(match ek80::read(file_path) {
+                    Ok(r) => SonarModalityOutput { success: true, analysis: Some(ek80_analysis(executor.generate_id(), file_path, r)), ..Default::default() },
+                    Err(e) => SonarModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
@@ -2390,6 +2401,28 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+/// One echo per ping and channel (the strongest beyond the transmit leakage); received power, not calibrated Sv / target strength.
+fn ek80_analysis(id: u64, path: &str, r: ek80::Recording) -> SonarAnalysisResult {
+    let mut echoes = Vec::new();
+    let mut described = Vec::new();
+    for c in &r.channels {
+        let mid = (c.frequency_hz.0 + c.frequency_hz.1) / 2.0;
+        described.push(format!("{}: {} pings, {} samples, {} sectors, {:.0}–{:.0} Hz, pulse {} s, {} W, {}", c.id, c.pings, c.samples_per_ping, c.sectors, c.frequency_hz.0, c.frequency_hz.1, c.pulse_s, c.transmit_power_w, if c.pulse_compressed { "pulse-compressed" } else { "not compressed (narrow band)" }));
+        for e in &c.echoes {
+            echoes.push(SonarEcho { echo_id: echoes.len() as u64 + 1, range_m: e.range_m as f32, bearing_deg: None, depth_m: None, echo_strength_db: e.power_db as f32, phase_rad: e.phase_rad as f32,
+                two_way_travel_time_ms: e.travel_ms as f32, pulse_index: e.ping, timestamp: e.time_s, frequency_hz: mid as f32, target_strength_db: None });
+        }
+    }
+    SonarAnalysisResult {
+        analysis_id: id,
+        source_description: format!("EK80 {path}: {}; datagrams {:?}; temperature {:?} °C, salinity {:?}; echo_strength_db is received electrical power (dB re 1 W) of each ping's strongest echo, not Sv or target strength{}", described.join(" | "), r.datagrams, r.temperature_c, r.salinity, if r.not_read.is_empty() { String::new() } else { format!("; not read: {}", r.not_read.join(", ")) }),
+        primary_frequency_hz: r.channels.first().map(|c| ((c.frequency_hz.0 + c.frequency_hz.1) / 2.0) as f32).unwrap_or_default(),
+        mean_sound_speed_ms: r.sound_speed_ms as f32,
+        echo_returns: echoes,
+        ..Default::default()
     }
 }
 

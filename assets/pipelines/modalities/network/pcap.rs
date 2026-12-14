@@ -1,4 +1,4 @@
-//! NATIVE PACKET-CAPTURE READER (written 2026-12-03; EDITED, not compiled, not tested): classic pcap (µs / ns, either byte order) and pcapng (enhanced packet blocks).
+//! NATIVE PACKET-CAPTURE READER (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14): classic pcap (µs / ns, either byte order) and pcapng (enhanced packet blocks).
 //! Ethernet (with VLAN tags), raw IP, Linux cooked and BSD null link types; IPv4 / IPv6; TCP, UDP, SCTP, DCCP, ICMP. A FLOW is one direction of (source, destination, ports,
 //! protocol); `idle_timeout` splits it. Bytes are the ORIGINAL packet lengths. Nothing about applications, encryption or paths is inferred (a capture states no hops).
 //! Packets that cannot be used are COUNTED by reason, never dropped silently.

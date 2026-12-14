@@ -1,4 +1,5 @@
-//! NATIVE BRAINVISION READER (written 2026-11-27; EDITED, not compiled, not tested) — BrainVision Core Data Format 1.0 (Brain Products):
+//! NATIVE BRAINVISION READER (written 2026-11-27; compiled and tested; checked on public sample files 2026-12-14) — BrainVision Core Data Format 1.0 (Brain Products):
+//! Section names are matched whatever their case (recorders write `[Common infos]`).
 //! a text header `.vhdr` (INI-like: [Common Infos], [Binary Infos], [Channel Infos]), a marker file `.vmrk` ([Marker Infos]) and a binary
 //! data file `.eeg`. Read: DataFile / MarkerFile names, NumberOfChannels, SamplingInterval (µs → Hz), DataOrientation MULTIPLEXED
 //! (sample-major) or VECTORIZED (channel-major), BinaryFormat INT_16 / INT_32 / IEEE_FLOAT_32, per channel `Chn=<name>,<reference>,
@@ -7,6 +8,11 @@
 //! (constant memory; no whole-file load). DataFormat ASCII is not read (stated, not guessed).
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
+
+/// Recorders differ in the case of section names.
+fn canonical_section(name: &str) -> String {
+    ["Common Infos", "Binary Infos", "Channel Infos", "Marker Infos", "ASCII Infos", "Coordinates"].iter().find(|s| s.eq_ignore_ascii_case(name)).map_or_else(|| name.to_string(), |s| s.to_string())
+}
 
 #[derive(Debug, Clone)]
 pub struct Channel { pub name: String, pub reference: String, pub resolution: f64, pub unit: String }
@@ -19,7 +25,7 @@ fn ini(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new(); let mut sec = String::new();
     for l in text.lines() {
         let l = l.trim(); if l.is_empty() || l.starts_with(';') { continue; }
-        if l.starts_with('[') && l.ends_with(']') { sec = l[1..l.len() - 1].to_string(); continue; }
+        if l.starts_with('[') && l.ends_with(']') { sec = canonical_section(&l[1..l.len() - 1]); continue; }
         if let Some((k, v)) = l.split_once('=') { out.entry(sec.clone()).or_default().insert(k.trim().to_string(), v.trim().to_string()); }
     }
     out

@@ -1,4 +1,4 @@
-//! NATIVE NEWICK READER (written 2026-11-27; EDITED, not compiled, not tested) — the native replacement for the Newick parse +
+//! NATIVE NEWICK READER (written 2026-11-27; compiled and tested; checked on public sample files 2026-12-14) — the native replacement for the Newick parse +
 //! genus monophyly of `tools/craft-mcp/studies/phylo.py` used by the graph tool's `phylo_graph.py` (kept as phylo_graph_legacy.py).
 //! ITERATIVE (explicit stack; no recursion limit on deep trees). Grammar as the legacy (arXiv 2012.12697): nested parentheses, quoted
 //! labels ('' escapes), `:length`. Fixes over the legacy (which lost or refused data):

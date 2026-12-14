@@ -1,4 +1,4 @@
-//! NATIVE UniProtKB FLAT-FILE READER (written 2026-12-03; EDITED, not compiled, not tested): the `.txt` / `.dat` entry format (`ID`, `AC`, `DE`, `GN`, `OS`, `OX`, `CC`, `DR`, `FT`,
+//! NATIVE UniProtKB FLAT-FILE READER (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14): the `.txt` / `.dat` entry format (`ID`, `AC`, `DE`, `GN`, `OS`, `OX`, `CC`, `DR`, `FT`,
 //! `SQ`, `//`). Only stated annotations are returned. Feature positions that are uncertain (`?`, `<`, `>`) are listed, not rounded.
 
 #[derive(Debug, Clone, Default, PartialEq)]

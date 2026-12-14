@@ -133,6 +133,89 @@ fn finish(mut res: ThreeDAnalysisResult, objs: &[ObjectInfo]) -> ThreeDAnalysisR
 
 /// AnalyzeScene: real readers for GLTF/GLB/OBJ/STL/PLY/Procedural; every other
 /// source is an honest error (no placeholder analysis is returned).
+/// Armatures and bones of a rigged file: glTF skins (joint world positions) or a BVH hierarchy (rest pose from the offsets). A bone's tail
+/// is stated only where the file states one (a single child, or a BVH end site).
+pub fn analyze_rig(analysis_id: u64, path: &str, wanted: Option<&str>) -> Result<ThreeDAnalysisResult, String> {
+    let mut res = ThreeDAnalysisResult { analysis_id, source_path: Some(path.to_string()), ..Default::default() };
+    let lower = path.to_lowercase();
+    let dist = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    // (name, joints) per armature; a joint = (name, parent index, head, stated end)
+    type Joint = (String, Option<usize>, [f64; 3], Option<[f64; 3]>, Option<M4>);
+    let mut rigs: Vec<(String, Vec<Joint>)> = Vec::new();
+    if lower.ends_with(".bvh") {
+        let text = String::from_utf8_lossy(&read_file(path)?).into_owned();
+        let b = crate::bvh::read(&text).map_err(|e| format!("{path}: {e}"))?;
+        res.source_format = "BVH".into();
+        let v3 = |v: &serde_json::Value| -> [f64; 3] { [v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0), v[2].as_f64().unwrap_or(0.0)] };
+        let mut joints: Vec<Joint> = Vec::new();
+        for j in b["joints"].as_array().into_iter().flatten() {
+            let parent = j["parent"].as_u64().map(|x| x as usize);
+            let base = parent.and_then(|p| joints.get(p)).map(|p| p.2).unwrap_or([0.0; 3]);
+            let o = v3(&j["offset"]);
+            let head = [base[0] + o[0], base[1] + o[1], base[2] + o[2]];
+            let end = j["end_sites"].as_array().and_then(|e| e.first()).map(|e| { let e = v3(e); [head[0] + e[0], head[1] + e[1], head[2] + e[2]] });
+            joints.push((j["name"].as_str().unwrap_or("").to_string(), parent, head, end, None));
+        }
+        let frames = b["frames"].as_u64().unwrap_or(0);
+        let channels = b["series"].as_array().map_or(0, |a| a.len());
+        res.actions.push(ActionInfo { action_id: 1, name: "motion".into(), fcurve_count: channels as u32, frame_range: (0.0, frames.saturating_sub(1) as f32), id_root: "ARMATURE".into(), ..Default::default() });
+        res.processing_notes.push(format!("BVH: {frames} frames, frame time {:?} s; positions in file units; every channel value is in bvh_motion", b["frame_time_s"].as_f64()));
+        res.bvh_motion = Some(b);
+        rigs.push(("skeleton".into(), joints));
+    } else {
+        let bytes = read_file(path)?;
+        let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
+        let sc: GScene = readers::parse_gltf(&bytes, dir.as_deref())?;
+        res.source_format = if bytes.starts_with(b"glTF") { "GLB".into() } else { "GLTF".into() };
+        res.unit_system = LengthUnit::Meters;
+        res.up_axis = Axis::Y;
+        for (name, nodes) in &sc.skins {
+            let index: std::collections::HashMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+            let joints = nodes.iter().map(|&n| {
+                // the parent joint is the nearest ancestor node that belongs to this skin
+                let mut p = sc.nodes[n].parent;
+                while let Some(x) = p { if index.contains_key(&x) { break; } p = sc.nodes[x].parent; }
+                let w = sc.nodes[n].world;
+                (sc.nodes[n].name.clone(), p.map(|x| index[&x]), [w[0][3], w[1][3], w[2][3]], None, Some(w))
+            }).collect();
+            rigs.push((name.clone(), joints));
+        }
+        if rigs.is_empty() { return Err(format!("{path}: the file declares no skin, so it has no armature")); }
+        res.processing_notes.push("glTF joints: head = the node's world position; skin weights are not extracted".to_string());
+    }
+    let mut next = 1u64;
+    for (name, joints) in rigs.into_iter().filter(|r| wanted.is_none_or(|w| r.0 == w)) {
+        let ids: Vec<u64> = (0..joints.len() as u64).map(|i| next + i).collect();
+        next += joints.len() as u64;
+        for (i, (bone, parent, head, end, world)) in joints.iter().enumerate() {
+            let children: Vec<usize> = joints.iter().enumerate().filter(|(_, c)| c.1 == Some(i)).map(|(k, _)| k).collect();
+            let tail = match children[..] { [only] => Some(joints[only].2), [] => *end, _ => None };
+            res.bones.push(BoneInfo { bone_id: ids[i], name: bone.clone(), parent_bone_id: parent.map(|p| ids[p]), children_ids: children.iter().map(|&c| ids[c]).collect(),
+                head: *head, tail, roll_rad: None, length: tail.map(|t| dist(*head, t)), is_deform: true, use_connect: false,
+                bone_matrix: world.map(|matrix| Transform4x4 { matrix }).unwrap_or_default(), ..Default::default() });
+        }
+        res.armatures.push(ArmatureInfo { armature_id: res.armatures.len() as u64 + 1, name, bone_count: ids.len() as u32, bone_ids: ids, ..Default::default() });
+    }
+    if res.armatures.is_empty() { return Err(format!("{path}: no armature named {:?}", wanted.unwrap_or(""))); }
+    Ok(res)
+}
+
+/// The animations of a glTF file (target channels and key times; key values are not read), one action per animation.
+pub fn analyze_animation(analysis_id: u64, path: &str, wanted: Option<&str>) -> Result<ThreeDAnalysisResult, String> {
+    let bytes = read_file(path)?;
+    let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
+    let sc: GScene = readers::parse_gltf(&bytes, dir.as_deref())?;
+    let mut res = ThreeDAnalysisResult { analysis_id, source_path: Some(path.to_string()), source_format: if bytes.starts_with(b"glTF") { "GLB".into() } else { "GLTF".into() }, ..Default::default() };
+    for (a, (name, channels)) in sc.animations.iter().enumerate() {
+        if wanted.is_some_and(|w| w != name) { continue; }
+        let times = sc.animation_key_times.get(a);
+        res.gltf_animations.push(serde_json::json!({ "name": name, "channels": channels.iter().enumerate().map(|(c, (n, p))| serde_json::json!({ "object": sc.nodes.get(*n).map(|x| x.name.clone()), "object_id": *n as u64 + 1, "path": p, "key_times_s": times.and_then(|t| t.get(c)) })).collect::<Vec<_>>() }));
+    }
+    if res.gltf_animations.is_empty() { return Err(format!("{path}: no animation{}", wanted.map(|w| format!(" named '{w}'")).unwrap_or_default())); }
+    res.processing_notes.push("glTF animation times are seconds (no frame rate is defined); key values and interpolation are not extracted".to_string());
+    Ok(res)
+}
+
 pub fn analyze_scene(
     analysis_id: u64,
     data: &SceneDataSource,

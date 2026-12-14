@@ -2754,7 +2754,23 @@ impl CodeModalityPipeline {
                 calls: f.calls.clone(), complexity: f.complexity, call_order: None, is_entry_point: false,
                 data_flow: f.flows.iter().map(|x| serde_json::json!({ "from": x.from, "to": x.to, "flow_type": x.flow_type, "line": x.line })).collect(),
             }).collect() };
-            (fns, self.extract_classes(code, &language), self.extract_imports(code, &language))
+            // types and `use` items from the parser too (2026-12-14: the line patterns missed 566 of 1478 `use` lines); a file the parser
+            // cannot read keeps the pattern results
+            if r.error.is_some() {
+                (fns, self.extract_classes(code, &language), self.extract_imports(code, &language))
+            } else {
+                let cls: Vec<ClassDef> = r.type_spans.iter().map(|(_, name, line, end, public)| ClassDef {
+                    name: name.clone(), start_line: *line, end_line: *end, methods: Vec::new(), fields: Vec::new(),
+                    extends: None, implements: Vec::new(), is_public: *public, doc_comment: None,
+                }).collect();
+                let imps: Vec<ImportDef> = r.use_items.iter().map(|(paths, line)| {
+                    let first = paths.first().cloned().unwrap_or_default();
+                    let root = first.split("::").next().unwrap_or("").to_string();
+                    let module = if paths.len() > 1 { root.clone() } else { first };
+                    ImportDef { module, items: paths.clone(), is_external: !matches!(root.as_str(), "crate" | "self" | "super"), line: *line }
+                }).collect();
+                (fns, cls, imps)
+            }
         } else {
             (self.extract_functions(code, &language), self.extract_classes(code, &language), self.extract_imports(code, &language))
         };

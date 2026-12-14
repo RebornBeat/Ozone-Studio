@@ -2431,7 +2431,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     let model = match &data {
                         KinematicsDataSource::SDF { .. } => models::sdf(&text),
                         KinematicsDataSource::OSIM { .. } => models::osim(&text),
-                        _ => mjcf::read(&text),
+                        _ => mjcf::read_path(file_path),   // the path: <include> files are read from beside the model
                     }.map_err(|e| format!("{file_path}: {e}"))?;
                     urdf_transmissions = model.motors.iter().map(|a| serde_json::json!({ "name": a.name, "type": "mjcf actuator", "joints": [a.joint], "actuators": [{ "name": a.name, "mechanical_reduction": a.gear }] })).collect();
                     let link_ids: std::collections::HashMap<String, u64> = model.links.iter().map(|l| (l.0.clone(), executor.generate_id())).collect();

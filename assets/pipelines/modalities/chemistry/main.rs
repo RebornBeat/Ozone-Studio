@@ -29,7 +29,7 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 mod ozone_serve;
 
 // Pure parsing + geometry (MOL/SDF V2000, XYZ, small-molecule PDB, SMILES, formula).
-// UNCOMPILED pending the EU build gate. Replaces the former fabricated analysis.
+// Replaces the former fabricated analysis. Built and tested locally.
 mod molparse;
 #[path = "../../shared/similarity.rs"]
 mod similarity;
@@ -1239,7 +1239,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
 // implementation returned a hard-coded methanol (CH4O, MW 32.04, a 2-atom
 // "MMFF94-optimized" structure at 1.43 A / -115.5 kcal/mol, invented
 // properties and drug-likeness) for ANY input; none of that exists any more.
-// UNCOMPILED pending the EU build gate.
+// Built and tested locally.
 // ----------------------------------------------------------------------------
 
 enum Loaded {

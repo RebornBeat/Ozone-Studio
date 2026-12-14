@@ -1278,9 +1278,38 @@ fn genbank_as_fasta(text: &str) -> Result<String, String> {
     Ok(format!(">{name} {topology}\n{seq}"))
 }
 
+/// A file or a FASTQ record as one of the text forms read below. A file is told apart by its first line; the one-record rule still applies.
+fn readable(sequence: &SequenceData) -> Result<SequenceData, String> {
+    let fastq = |t: &str| -> Result<SequenceData, String> {
+        let lines: Vec<&str> = t.lines().filter(|l| !l.is_empty()).collect();
+        let header = lines.first().and_then(|l| l.strip_prefix('@')).ok_or("not a FASTQ record")?;
+        let plus = lines.iter().position(|l| l.starts_with('+')).ok_or("a FASTQ record needs a '+' line")?;
+        let seq: String = lines[1..plus].concat();
+        let mut quality = 0;
+        let mut at = plus + 1;
+        while at < lines.len() && quality < seq.len() { quality += lines[at].len(); at += 1; }
+        if quality != seq.len() { return Err("FASTQ sequence and quality lengths differ".into()); }
+        if at < lines.len() { return Err("several FASTQ records: send one, or use ReadFastq for the whole file".into()); }
+        Ok(SequenceData::FASTA(format!(">{header}\n{seq}")))
+    };
+    Ok(match sequence {
+        SequenceData::FASTQ(t) => fastq(t)?,
+        SequenceData::FilePath(p) => {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("cannot read {p}: {e}"))?;
+            match text.trim_start().chars().next() {
+                Some('>') => SequenceData::FASTA(text),
+                Some('@') => fastq(&text)?,
+                _ if text.trim_start().starts_with("LOCUS") => SequenceData::GenBank(text),
+                _ => SequenceData::Raw(text.chars().filter(|c| !c.is_whitespace()).collect()),
+            }
+        }
+        other => other.clone(),
+    })
+}
+
 /// Raw / FASTA text only. Anything else would need a real reader — never a substituted placeholder sequence.
 fn sequence_text(sequence: &SequenceData) -> Result<String, String> {
-    match sequence {
+    match &readable(sequence)? {
         SequenceData::GenBank(s) => sequence_text(&SequenceData::FASTA(genbank_as_fasta(s)?)),
         SequenceData::Raw(s) => Ok(s.to_uppercase()),
         SequenceData::FASTA(s) => { one_record(s)?; Ok(s.lines().filter(|l| !l.starts_with('>')).collect::<String>().to_uppercase()) }
@@ -1539,7 +1568,9 @@ async fn analyze_sequence(
     kmer_k: Option<usize>,
     salt_molar: Option<f64>,
 ) -> Result<DNAAnalysisResult, String> {
-    // GenBank is read into the same FASTA path (topology from its LOCUS line)
+    // files and FASTQ first become a text form; GenBank is read into the same FASTA path (topology from its LOCUS line)
+    let read;
+    let sequence = { read = readable(sequence)?; &read };
     let converted;
     let sequence = match sequence { SequenceData::GenBank(s) => { converted = SequenceData::FASTA(genbank_as_fasta(s)?); &converted } other => other };
     if let SequenceData::FASTA(s0) = sequence { one_record(s0)?; }

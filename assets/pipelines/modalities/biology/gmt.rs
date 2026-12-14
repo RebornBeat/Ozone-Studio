@@ -1,4 +1,4 @@
-//! NATIVE GMT (gene set) READER (written 2026-12-02; EDITED, not compiled, not tested): one set per line, tab separated: `set_name <TAB> description <TAB> gene …`.
+//! NATIVE GMT (gene set) READER (written 2026-12-02; compiled and tested; checked on public sample files 2026-12-14): one set per line, tab separated: `set_name <TAB> description <TAB> gene …`.
 //! Membership is the file's statement; nothing else is derived. A line with fewer than three fields states no member and is returned as unread.
 
 #[derive(Debug, Clone, Default, PartialEq)]

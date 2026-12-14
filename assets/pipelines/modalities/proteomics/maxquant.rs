@@ -1,4 +1,4 @@
-//! NATIVE READER for MaxQuant `proteinGroups.txt` (written 2026-12-03; EDITED, not compiled, not tested): a tab-separated table, one protein group per row.
+//! NATIVE READER for MaxQuant `proteinGroups.txt` (written 2026-12-03; compiled and tested; checked on public sample files 2026-12-14): a tab-separated table, one protein group per row.
 //! Read as stated: `Majority protein IDs` / `Protein IDs`, `Gene names`, `Protein names`, `Mol. weight [kDa]`, `Sequence length`, `Q-value`, and one abundance per sample from the
 //! `LFQ intensity <sample>` columns (or, when the file has none, the `Intensity <sample>` columns).
 //! Nothing is dropped silently: decoy (`Reverse`), `Potential contaminant`, `Only identified by site` and above-threshold Q-value rows are LISTED with the reason, and a value of 0

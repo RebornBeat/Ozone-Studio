@@ -310,6 +310,9 @@ pub struct ThermalStatedLinks {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalAnalysisResult {
+    /// a temperature log as read: one series per sensor column, values in the file's own unit
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_log: Option<serde_json::Value>,
     /// calibration constants read from the file
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calibration_constants: Option<serde_json::Value>,
@@ -1754,34 +1757,81 @@ fn fuse_with_visible(graph: &mut ThermalGraph, visible_image_path: &str, method:
     }))
 }
 
+/// Headerless sensor counts (little-endian, 8 or 9..16 bits per sample in two bytes) turned into kelvin by the stated Planck constants,
+/// emissivity and atmospheric transmission (the object signal is what remains after those two).
+fn analyze_raw_adc(executor: &PipelineExecutor, path: &str, width: u32, height: u32, bits: u32, c: &RadiometricCoefficients, regions: bool) -> Result<ThermalAnalysisResult, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let n = width as usize * height as usize;
+    let size = if bits <= 8 { 1 } else if bits <= 16 { 2 } else { return Err(format!("bit depth {bits} is not read")) };
+    if n == 0 || bytes.len() != n * size { return Err(format!("{path}: {} bytes, but {width}×{height} samples of {size} byte(s) need {}", bytes.len(), n * size)); }
+    let missing: Vec<&str> = [("planck_r1", c.planck_r1 > 0.0), ("planck_r2", c.planck_r2 > 0.0), ("planck_b", c.planck_b > 0.0), ("emissivity", c.emissivity > 0.0 && c.emissivity <= 1.0), ("atmospheric_trans", c.atmospheric_trans > 0.0)].iter().filter(|x| !x.1).map(|x| x.0).collect();
+    if !missing.is_empty() { return Err(format!("sensor parameters missing or out of range: {} (none is assumed)", missing.join(", "))); }
+    let temps: Vec<f32> = (0..n).map(|i| {
+        let v = if size == 1 { bytes[i] as f64 } else { u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]) as f64 };
+        let object = v / c.emissivity as f64 / c.atmospheric_trans as f64;
+        (c.planck_b as f64 / (c.planck_r1 as f64 / (c.planck_r2 as f64 * (object + c.planck_o as f64)) + c.planck_f as f64).ln()) as f32
+    }).collect();
+    thermal_statistics(executor, format!("Raw ADC: {path} {width}×{height} {bits} bit; reflected and atmospheric emission are not subtracted (their temperatures are not stated)"), width, height, temps, Some(serde_json::to_value(c).map_err(|e| e.to_string())?), regions)
+}
+
+/// CSV: the first column is the time (any text), every other column one sensor. An unreadable value is absent in its place, never filled.
+fn read_temperature_log(path: &str, positions: &[TempSensorPosition]) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+    let split = |l: &str| l.split(|c| c == ',' || c == ';' || c == '\t').map(|c| c.trim().to_string()).collect::<Vec<_>>();
+    let header = split(lines.next().ok_or_else(|| format!("{path}: empty"))?);
+    if header.len() < 2 { return Err(format!("{path}: a log needs a time column and at least one sensor column")); }
+    let mut times = Vec::new();
+    let mut series: Vec<Vec<Option<f64>>> = vec![Vec::new(); header.len() - 1];
+    for (n, line) in lines.enumerate() {
+        let cells = split(line);
+        if cells.len() != header.len() { return Err(format!("{path}: row {} has {} cells, the header {}", n + 1, cells.len(), header.len())); }
+        times.push(cells[0].clone());
+        for (k, v) in series.iter_mut().enumerate() { v.push(cells[k + 1].parse::<f64>().ok().filter(|x| x.is_finite())); }
+    }
+    if times.is_empty() { return Err(format!("{path}: no data row")); }
+    let sensors: Vec<serde_json::Value> = header[1..].iter().zip(series).map(|(name, v)| {
+        let have: Vec<f64> = v.iter().flatten().copied().collect();
+        let stats = (!have.is_empty()).then(|| serde_json::json!({ "min": have.iter().cloned().fold(f64::INFINITY, f64::min), "max": have.iter().cloned().fold(f64::NEG_INFINITY, f64::max), "mean": have.iter().sum::<f64>() / have.len() as f64 }));
+        let at = positions.iter().find(|p| &p.sensor_id == name);
+        serde_json::json!({ "sensor": name, "location": at.map(|p| p.location_description.clone()), "values": v, "unreadable": v.len() - have.len(), "statistics": stats })
+    }).collect();
+    Ok(serde_json::json!({ "time_column": header[0], "times": times, "sensors": sensors, "unit": "as written in the file (the log states none to this reader)" }))
+}
+
 /// Temperatures of a FLIR radiometric JPEG, their statistics, and (asked for) the hot / cold regions.
 fn analyze_flir(executor: &PipelineExecutor, path: &str, regions: bool) -> Result<ThermalAnalysisResult, String> {
     let f = flir::read(path)?;
-    let n = f.temps_k.len();
-    let finite: Vec<f64> = f.temps_k.iter().map(|&t| t as f64).filter(|t| t.is_finite()).collect();
-    if finite.len() != n || n == 0 { return Err(format!("{path}: {} of {n} pixels have no temperature (counts outside the calibration)", n - finite.len())); }
+    thermal_statistics(executor, format!("FLIR Radiometric: {path}"), f.width, f.height, f.temps_k, Some(f.constants), regions)
+}
+
+/// Statistics, 1 K histogram and (asked for) the hot / cold region graph of a temperature grid in kelvin.
+fn thermal_statistics(executor: &PipelineExecutor, source: String, width: u32, height: u32, temps_k: Vec<f32>, constants: Option<serde_json::Value>, regions: bool) -> Result<ThermalAnalysisResult, String> {
+    let n = temps_k.len();
+    let finite: Vec<f64> = temps_k.iter().map(|&t| t as f64).filter(|t| t.is_finite()).collect();
+    if finite.len() != n || n == 0 { return Err(format!("{source}: {} of {n} pixels have no temperature (counts outside the calibration)", n - finite.len())); }
     let mean = finite.iter().sum::<f64>() / n as f64;
     let mut sorted = finite.clone();
     sorted.sort_by(f64::total_cmp);
     let mut histogram: std::collections::BTreeMap<i64, u32> = Default::default();
     for t in &finite { *histogram.entry(t.floor() as i64).or_insert(0) += 1; }
     let region_graph = if regions {
-        let grid: Vec<Vec<f32>> = f.temps_k.chunks(f.width as usize).map(<[f32]>::to_vec).collect();
-        let request = serde_json::json!({ "type": "ComputeGridRegions", "grid": grid, "unit": "K", "grid_id": path });
+        let grid: Vec<Vec<f32>> = temps_k.chunks(width as usize).map(<[f32]>::to_vec).collect();
+        let request = serde_json::json!({ "type": "ComputeGridRegions", "grid": grid, "unit": "K", "grid_id": source });
         real::try_handle(&request.to_string()).and_then(|s| serde_json::from_str(&s).ok())
     } else { None };
     Ok(ThermalAnalysisResult {
         analysis_id: executor.generate_id(),
-        source_description: format!("FLIR Radiometric: {path}"),
-        width_pixels: f.width,
-        height_pixels: f.height,
+        source_description: source,
+        width_pixels: width,
+        height_pixels: height,
         min_temp_k: sorted[0] as f32,
         max_temp_k: sorted[n - 1] as f32,
         mean_temp_k: mean as f32,
         std_temp_k: (finite.iter().map(|t| (t - mean).powi(2)).sum::<f64>() / n as f64).sqrt() as f32,
         median_temp_k: if n % 2 == 1 { sorted[n / 2] as f32 } else { ((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0) as f32 },
         temperature_histogram: histogram.into_iter().map(|(k, c)| (k as f32, c)).collect(),
-        calibration_constants: Some(f.constants),
+        calibration_constants: constants,
         region_graph,
         ..Default::default()
     })
@@ -2305,6 +2355,15 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             }
         }
         ThermalModalityAction::Analyze { data, detect_hotspots, detect_coldspots, compute_gradients, classify_materials, detect_anomalies } => {
+            if let ThermalDataSource::RawADC { file_path, width, height, bit_depth, radiometric_coefficients } = &data {
+                let analysis = analyze_raw_adc(&executor, file_path, *width, *height, *bit_depth, radiometric_coefficients, detect_hotspots || detect_coldspots)?;
+                return Ok(ThermalModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+            }
+            if let ThermalDataSource::TemperatureLog { file_path, format: TempLogFormat::CSV, sensor_positions } = &data {
+                let log = read_temperature_log(file_path, sensor_positions)?;
+                let analysis = ThermalAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("temperature log: {file_path}"), temperature_log: Some(log), ..Default::default() };
+                return Ok(ThermalModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+            }
             if let ThermalDataSource::FLIRRadiometric { file_path, .. } = &data {
                 let analysis = analyze_flir(&executor, file_path, detect_hotspots || detect_coldspots)?;
                 return Ok(ThermalModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });

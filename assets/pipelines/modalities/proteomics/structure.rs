@@ -7,7 +7,7 @@
 //! set), and a real global alignment. Anything a file does not contain is
 //! reported absent, never defaulted.
 //!
-//! UNCOMPILED pending the EU build gate (written under the edits-only rule).
+//! Written under the edits-only rule; built and tested locally since (there is no EU build gate to wait for).
 //! Geometry frame: `molecule:<id>`, unit angstrom.
 
 use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-//! NATIVE BioPAX (Level 3, RDF/XML) READER (written 2026-12-02; EDITED, not compiled, not tested), on the shared native XML reader. Only what the file states:
+//! NATIVE BioPAX (Level 3, RDF/XML) READER (written 2026-12-02; compiled and tested; checked on public sample files 2026-12-14), on the shared native XML reader. Only what the file states:
 //!   entities (Protein, SmallMolecule, Complex, Dna, Rna, PhysicalEntity …), conversions (BiochemicalReaction, ComplexAssembly, Transport …) with `left` / `right` and
 //!   `conversionDirection` (RIGHT-TO-LEFT: the right side is the substrate side, as BioPAX defines it), `Catalysis` (controller / controlled), `Control` / `Modulation` /
 //!   `TemplateReactionRegulation` with `controlType` (ACTIVATION… / INHIBITION…; no controlType = unstated, listed), Complex `component`, Pathway `pathwayComponent`.

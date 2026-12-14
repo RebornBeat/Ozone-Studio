@@ -1,4 +1,4 @@
-//! NATIVE READERS for plain-text network configuration dumps (written 2026-12-02; `haproxy.cfg` 2026-12-03; EDITED, not compiled, not tested):
+//! NATIVE READERS for plain-text network configuration dumps (written 2026-12-02; `haproxy.cfg` 2026-12-03; compiled and tested; only the Cisco IOS form checked on public sample files 2026-12-14):
 //!   * `ip route` (Linux): `default via 10.0.0.1 dev eth0`, `10.1.0.0/16 via 10.0.0.2 dev eth0`, `192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5`
 //!   * `iptables-save`: `*filter` tables and `-A CHAIN … -j TARGET` rules
 //!   * `lldpctl -f keyvalue`: `lldp.<iface>.chassis.name=…`, `lldp.<iface>.port.ifname=…`
@@ -71,6 +71,69 @@ pub fn lldp_keyvalue(text: &str) -> (Vec<Neighbor>, Unread) {
 }
 
 /// `/etc/resolv.conf`: each `nameserver <address>` row (`search` / `domain` / `options` rows are not servers and are listed as unread with that reason).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IosInterface { pub name: String, pub address: String, pub prefix: u8, pub network: String, pub shutdown: bool, pub line: usize }
+#[derive(Debug, Clone, PartialEq)]
+pub struct IosRoute { pub dest: String, pub via: String, pub line: usize }
+#[derive(Debug, Clone, PartialEq)]
+pub struct IosNeighbor { pub address: String, pub remote_as: Option<u64>, pub local_as: u64, pub line: usize }
+#[derive(Debug, Clone, Default)]
+pub struct Ios { pub hostname: Option<String>, pub interfaces: Vec<IosInterface>, pub routes: Vec<IosRoute>, pub neighbors: Vec<IosNeighbor> }
+
+/// `address mask` as (network/prefix, prefix); a mask with holes is not a prefix.
+fn network_of(addr: &str, mask: &str) -> Option<(String, u8)> {
+    let a = u32::from(addr.parse::<std::net::Ipv4Addr>().ok()?);
+    let m = u32::from(mask.parse::<std::net::Ipv4Addr>().ok()?);
+    let prefix = m.leading_ones();
+    if m.count_ones() != prefix { return None; }
+    Some((format!("{}/{prefix}", std::net::Ipv4Addr::from(a & m)), prefix as u8))
+}
+
+/// Cisco IOS running configuration: hostname, interface addresses, static routes and BGP neighbours (a peer group's AS applies to its
+/// members). Every other statement is listed as not modelled.
+pub fn cisco_ios(text: &str) -> (Ios, Unread) {
+    let mut out = Ios::default();
+    let mut un = Unread::default();
+    let mut interface: Option<String> = None;
+    let mut shut: std::collections::BTreeSet<String> = Default::default();
+    let mut bgp: Option<u64> = None;
+    let mut group_as: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut members: Vec<(String, String, u64, usize)> = Vec::new();   // address, group, local AS, line
+    let mut peers: std::collections::BTreeMap<String, (Option<u64>, u64, usize)> = Default::default();
+    for (i, raw) in text.lines().enumerate() {
+        let (n, l) = (i + 1, raw.trim());
+        if l.is_empty() || l.starts_with('!') { if !raw.starts_with(' ') { interface = None; } continue; }
+        if !raw.starts_with(' ') { interface = None; if !l.starts_with("router bgp") { bgp = None; } }
+        let t: Vec<&str> = l.split_whitespace().collect();
+        let read = match (t.as_slice(), &interface, bgp) {
+            (["hostname", h], ..) => { out.hostname = Some(h.to_string()); true }
+            (["interface", ..], ..) => { interface = Some(t[1..].join(" ")); true }
+            (["shutdown"], Some(name), _) => { shut.insert(name.clone()); true }
+            (["ip", "address", a, m, ..], Some(name), _) => match network_of(a, m) {
+                Some((network, prefix)) => { out.interfaces.push(IosInterface { name: name.clone(), address: a.to_string(), prefix, network, shutdown: false, line: n }); true }
+                None => false,
+            },
+            (["ip", "route", d, m, via, ..], ..) => match network_of(d, m) { Some((dest, _)) => { out.routes.push(IosRoute { dest, via: via.to_string(), line: n }); true } None => false },
+            (["router", "bgp", a], ..) => { bgp = a.parse().ok(); bgp.is_some() }
+            (["neighbor", who, "remote-as", a], _, Some(local)) => match a.parse::<u64>() {
+                Ok(asn) if who.parse::<std::net::IpAddr>().is_ok() => { let e = peers.entry(who.to_string()).or_insert((None, local, n)); e.0 = Some(asn); true }
+                Ok(asn) => { group_as.insert(who.to_string(), asn); true }
+                Err(_) => false,
+            },
+            (["neighbor", who, "peer-group", g], _, Some(local)) if who.parse::<std::net::IpAddr>().is_ok() => { members.push((who.to_string(), g.to_string(), local, n)); true }
+            _ => false,
+        };
+        if !read { un.rows.push((n, l.to_string(), "statement not modelled".to_string())); }
+    }
+    for (address, group, local, line) in members {
+        let e = peers.entry(address).or_insert((None, local, line));
+        if e.0.is_none() { e.0 = group_as.get(&group).copied(); }
+    }
+    out.neighbors = peers.into_iter().map(|(address, (remote_as, local_as, line))| IosNeighbor { address, remote_as, local_as, line }).collect();
+    for i in &mut out.interfaces { i.shutdown = shut.contains(&i.name); }
+    (out, un)
+}
+
 pub fn resolv_conf(text: &str) -> (Vec<(usize, String)>, Unread) {
     let mut out = Vec::new();
     let mut un = Unread::default();
@@ -384,5 +447,18 @@ tunl0: ip/ip remote any local any ttl inherit nopmtudisc
         assert_eq!(u.rows.len(), 2, "the negation and the chain jump are listed, not guessed");
         let (n, _) = lldp_keyvalue("lldp.eth0.via=LLDP\nlldp.eth0.chassis.name=core-sw1\nlldp.eth0.port.ifname=Gi0/4\n");
         assert_eq!(n, vec![Neighbor { interface: "eth0".into(), chassis: "core-sw1".into(), port: Some("Gi0/4".into()) }]);
+    }
+}
+
+#[cfg(test)]
+mod ios_tests {
+    use super::*;
+    #[test]
+    fn interfaces_routes_and_peer_groups() {
+        let (c, un) = cisco_ios("hostname r1\n!\ninterface Gi0/0\n ip address 10.1.2.3 255.255.255.0\n shutdown\n!\nip route 0.0.0.0 0.0.0.0 10.1.2.1\nrouter bgp 65001\n neighbor g peer-group\n neighbor g remote-as 2\n neighbor 10.0.0.9 peer-group g\n");
+        assert_eq!((c.hostname.as_deref(), c.interfaces[0].network.as_str(), c.interfaces[0].shutdown), (Some("r1"), "10.1.2.0/24", true));
+        assert_eq!(c.routes[0].dest, "0.0.0.0/0");
+        assert_eq!((c.neighbors[0].remote_as, c.neighbors[0].local_as), (Some(2), 65001));
+        assert_eq!(un.rows.len(), 1); // `neighbor g peer-group` declares the group
     }
 }
