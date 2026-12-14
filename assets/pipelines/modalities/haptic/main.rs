@@ -434,7 +434,11 @@ pub struct HapticAnalysisResult {
     pub ft_sequence: Vec<FTSample>,
     pub peak_force_n: f32,
     pub peak_torque_nm: f32,
+    /// mean Fz: the sensor's z axis is taken as the contact normal
     pub mean_normal_force_n: f32,
+    /// mean force magnitude √(Fx² + Fy² + Fz²)
+    #[serde(default)]
+    pub mean_total_force_n: f32,
     pub force_profiles: Vec<ForceProfile>,
     pub torque_profiles: Vec<TorqueProfile>,
 
@@ -2308,6 +2312,60 @@ fn results_as_analysis(mut out: HapticModalityOutput) -> HapticModalityOutput {
     out
 }
 
+fn analyze_ft(executor: &PipelineExecutor, ft_sequence: Vec<FTSample>, label: &str) -> HapticAnalysisResult {
+    let n = ft_sequence.len().max(1) as f64;
+    let first = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::INFINITY, f64::min);
+    let last = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::NEG_INFINITY, f64::max);
+    let duration_sec = (last - first).max(0.0) as f32;
+    HapticAnalysisResult {
+        analysis_id: executor.generate_id(),
+        source_description: format!("{label}: {} samples", ft_sequence.len()),
+        peak_force_n: ft_sequence.iter().map(|s| s.total_force_n).fold(f32::NEG_INFINITY, f32::max),
+        peak_torque_nm: ft_sequence.iter().map(|s| s.total_torque_nm).fold(f32::NEG_INFINITY, f32::max),
+        mean_normal_force_n: (ft_sequence.iter().map(|s| s.force_z_n as f64).sum::<f64>() / n) as f32,
+        mean_total_force_n: (ft_sequence.iter().map(|s| s.total_force_n as f64).sum::<f64>() / n) as f32,
+        duration_sec,
+        sample_rate_hz: if duration_sec > 0.0 { (ft_sequence.len() - 1) as f32 / duration_sec } else { 0.0 }, // from the timestamps; 0 = fewer than two distinct times
+        ft_sequence,
+        ..Default::default()
+    }
+}
+
+/// Force / torque samples of a delimited file. A header naming fx fy fz tx ty tz (and optionally t / time) picks the columns; without one the
+/// file must hold exactly those six, in that order. Times come from the time column, else from the declared sample rate. A bad row is an error.
+fn read_ft_csv(path: &str, sample_rate_hz: f32) -> Result<Vec<FTSample>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let split = |l: &str| -> Vec<String> { if l.contains(',') || l.contains(';') { l.split([',', ';']).map(|c| c.trim().to_string()).collect() } else { l.split_whitespace().map(String::from).collect() } };
+    let mut rows = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()).peekable();
+    let mut columns = [0usize, 1, 2, 3, 4, 5];
+    let (mut time, mut width) = (None, 6);
+    if let Some((_, first)) = rows.peek() {
+        let cells = split(first);
+        if cells.iter().any(|c| c.parse::<f64>().is_err()) {
+            let header: Vec<String> = cells.iter().map(|c| c.to_ascii_lowercase()).collect();
+            for (slot, name) in columns.iter_mut().zip(["fx", "fy", "fz", "tx", "ty", "tz"]) {
+                *slot = header.iter().position(|h| h == name).ok_or_else(|| format!("{path}: the header has no '{name}' column"))?;
+            }
+            time = header.iter().position(|h| h == "t" || h == "time" || h == "timestamp");
+            width = header.len();
+            rows.next();
+        }
+    }
+    if time.is_none() && !(sample_rate_hz > 0.0) { return Err(format!("{path}: no time column and no positive sample_rate_hz")); }
+    let mut out: Vec<FTSample> = Vec::new();
+    for (n, line) in rows {
+        let cells = split(line);
+        let num = |i: usize| cells.get(i).and_then(|c| c.parse::<f64>().ok()).filter(|v| v.is_finite()).ok_or_else(|| format!("{path}: line {} has no number in column {}", n + 1, i + 1));
+        if cells.len() != width { return Err(format!("{path}: line {} has {} cells, expected {width}", n + 1, cells.len())); }
+        let v = [num(columns[0])?, num(columns[1])?, num(columns[2])?, num(columns[3])?, num(columns[4])?, num(columns[5])?].map(|x| x as f32);
+        let timestamp_sec = match time { Some(t) => num(t)?, None => out.len() as f64 / sample_rate_hz as f64 };
+        out.push(FTSample { sample_id: out.len() as u64 + 1, timestamp_sec, force_x_n: v[0], force_y_n: v[1], force_z_n: v[2], torque_x_nm: v[3], torque_y_nm: v[4], torque_z_nm: v[5],
+            total_force_n: (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(), total_torque_nm: (v[3] * v[3] + v[4] * v[4] + v[5] * v[5]).sqrt(), contact_point: None, wrench_in_world: false });
+    }
+    if out.is_empty() { return Err(format!("{path}: no samples")); }
+    Ok(out)
+}
+
 async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
@@ -2323,6 +2381,12 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
             }
         }
         HapticModalityAction::Analyze { data, extract_contact_events, extract_texture, extract_force_profiles, extract_vibration, classify_material } => {
+            if let HapticDataSource::ForceTorqueFile { file_path, format: FTFileFormat::CSV, sample_rate_hz, gravity_compensation, .. } = &data {
+                let samples = read_ft_csv(file_path, *sample_rate_hz)?;
+                let note = if *gravity_compensation { " (gravity compensation asked for: not done, the tool mass and orientation are not in the file)" } else { "" };
+                let analysis = analyze_ft(&executor, samples, &format!("FT CSV: {file_path}{note}"));
+                return Ok(HapticModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+            }
             // 2026-12-03: a CSV force / torque log with a header naming its columns IS analysed (samples, peaks, per-axis force profiles). Every other source still fails below.
             if let HapticDataSource::ForceTorqueFile { file_path, format: FTFileFormat::CSV, sample_rate_hz, gravity_compensation, .. } = &data {
                 let read = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}")).and_then(|text| force_torque_csv(&text, *sample_rate_hz).map_err(|e| format!("{file_path}: {e}")));
@@ -2637,21 +2701,7 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
             if ft_sequence.is_empty() {
                 return Ok(HapticModalityOutput { success: false, error: Some("Empty FT sequence".into()), ..Default::default() });
             }
-            let peak_force = ft_sequence.iter().map(|s| s.total_force_n).fold(f32::NEG_INFINITY, f32::max);
-            let peak_torque = ft_sequence.iter().map(|s| s.total_torque_nm).fold(f32::NEG_INFINITY, f32::max);
-            let mean_force = ft_sequence.iter().map(|s| s.total_force_n).sum::<f32>() / ft_sequence.len() as f32;
-            let first = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::INFINITY, f64::min);
-            let last = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::NEG_INFINITY, f64::max);
-            let duration_sec = (last - first).max(0.0) as f32;
-            let sample_rate_hz = if duration_sec > 0.0 { (ft_sequence.len() - 1) as f32 / duration_sec } else { 0.0 };
-
-            let analysis = HapticAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("FT analysis [{:?}]: {} samples", task_context, ft_sequence.len()),
-                peak_force_n: peak_force, peak_torque_nm: peak_torque, mean_normal_force_n: mean_force,
-                ft_sequence,
-                duration_sec, sample_rate_hz, ..Default::default() // from the timestamps; 0 = fewer than two distinct times
-            };
+            let analysis = analyze_ft(&executor, ft_sequence, &format!("FT analysis [{:?}]", task_context));
             Ok(HapticModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
