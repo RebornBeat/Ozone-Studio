@@ -573,3 +573,5 @@ Still open here: GenBank feature annotations are not read; the reply does not na
 | audio (Sintel) | integrated loudness -16.78 LUFS, range 14.95 LU, peak 0.0 dBFS = ffmpeg ebur128; duration / rate / channels = ffprobe. No change |
 | video | 1253 frames at 24 fps = ffprobe; 114 shot boundaries (no labelled reference on disk: not scored) |
 | image (Vermeer) | runs; its art measures have no outside reference: not scored |
+| IMU (UCI HAR, 4 activities) | before: `Analyze` refused ("not implemented"). Now CSV is read natively (declared columns / units; bad row = error) with fusion, steps, shocks, spectrum, trajectory: stats = numpy (< 3e-7); spectrum = scipy Welch (< 1e-5) after removing the mean, one-sided, window-power scaling (peak was always 0 Hz). Steps 41 walking, 0 sitting / standing, 1 laying: NO step truth in this set. Other IMU file kinds still refuse; step threshold 10.5 m/s² is a fixed constant |
+| biology, regulatory network (Alon yeast) | 688 genes, 1079 edges, 70 feed-forward loops = networkx. No change |

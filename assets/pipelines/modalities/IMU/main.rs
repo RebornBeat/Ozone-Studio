@@ -1271,11 +1271,11 @@ impl PipelineExecutor {
             let start = seg_idx * (segment_len / 2);
             if start + segment_len > signal.len() { break; }
             let seg = &signal[start..start + segment_len];
-            // Apply Hann window
-            let windowed: Vec<f32> = seg.iter().enumerate().map(|(i, &v)| {
-                let w = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (segment_len - 1) as f32).cos());
-                v * w
-            }).collect();
+            // Welch's method: each segment's mean is removed (gravity is not vibration), then a periodic Hann window
+            let mean = seg.iter().sum::<f32>() / segment_len as f32;
+            let hann: Vec<f32> = (0..segment_len).map(|i| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / segment_len as f32).cos())).collect();
+            let power: f32 = hann.iter().map(|w| w * w).sum();
+            let windowed: Vec<f32> = seg.iter().zip(&hann).map(|(&v, &w)| (v - mean) * w).collect();
             // DFT
             for k in 0..half {
                 let mut re = 0.0f32; let mut im = 0.0f32;
@@ -1283,7 +1283,8 @@ impl PipelineExecutor {
                     let angle = 2.0 * std::f32::consts::PI * k as f32 * n as f32 / segment_len as f32;
                     re += x * angle.cos(); im -= x * angle.sin();
                 }
-                psd_sum[k] += (re * re + im * im) / (sample_rate_hz * segment_len as f32);
+                // one-sided density: every bin but 0 Hz carries the negative frequency too
+                psd_sum[k] += (if k == 0 { 1.0 } else { 2.0 }) * (re * re + im * im) / (sample_rate_hz * power);
             }
         }
 
@@ -2324,6 +2325,11 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
 
         IMUModalityAction::Measure { samples, items } => Ok(IMUModalityOutput { success: true, measured: Some(measure_imu(&samples, &items)), ..Default::default() }),
         IMUModalityAction::Analyze { data, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration } => {
+            if let IMUDataSource::CSVFile { file_path, timestamp_col, accel_cols, gyro_cols, mag_cols, accel_unit, gyro_unit, .. } = &data {
+                let samples = read_csv_samples(file_path, *timestamp_col, *accel_cols, *gyro_cols, *mag_cols, accel_unit, gyro_unit)?;
+                let analysis = analyze_samples(&executor, file_path, &samples, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration)?;
+                return Ok(IMUModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
@@ -3607,6 +3613,80 @@ fn ozone_input_arg(raw: &str) -> String {
 pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]
 fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
+
+/// Samples of a delimited text file by the DECLARED columns and units (converted to m/s², rad/s; magnetometer as written). A first line
+/// whose cells are not numbers is the header; any other unreadable row is an error naming its line, never skipped.
+fn read_csv_samples(path: &str, t_col: usize, a_cols: [usize; 3], g_cols: [usize; 3], m_cols: Option<[usize; 3]>, a_unit: &AccelUnit, g_unit: &GyroUnit) -> Result<Vec<IMUSample>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let a_scale: f64 = match a_unit { AccelUnit::MetersPerSecondSquared => 1.0, AccelUnit::G_Force => 9.80665, AccelUnit::MG => 9.80665e-3 };
+    let g_scale: f64 = match g_unit { GyroUnit::RadiansPerSecond => 1.0, GyroUnit::DegreesPerSecond => std::f64::consts::PI / 180.0 };
+    let mut out: Vec<IMUSample> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() { continue; }
+        let cells: Vec<&str> = line.split(|c| c == ',' || c == ';' || c == '\t').map(str::trim).collect();
+        let num = |c: usize| cells.get(c).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let three = |c: [usize; 3], k: f64| -> Option<[f32; 3]> { Some([(num(c[0])? * k) as f32, (num(c[1])? * k) as f32, (num(c[2])? * k) as f32]) };
+        match (num(t_col), three(a_cols, a_scale), three(g_cols, g_scale)) {
+            (Some(t), Some(accel), Some(gyro)) => out.push(IMUSample { sample_id: out.len() as u64 + 1, timestamp_sec: t, accel, gyro, mag: m_cols.and_then(|c| three(c, 1.0)), ..Default::default() }),
+            _ if n == 0 => {}
+            _ => return Err(format!("{path}: line {} has no number in a declared column", n + 1)),
+        }
+    }
+    if out.len() < 2 { return Err(format!("{path}: fewer than two samples")); }
+    Ok(out)
+}
+
+/// The requested steps over samples read from a file, with the native routines. The sample rate is the file's own (median time step).
+#[allow(clippy::too_many_arguments)]
+fn analyze_samples(executor: &PipelineExecutor, source: &str, samples: &[IMUSample], fusion: bool, classify: bool, events: bool, trajectory: bool, vibration: bool) -> Result<IMUAnalysisResult, String> {
+    let mut steps: Vec<f64> = samples.windows(2).map(|w| w[1].timestamp_sec - w[0].timestamp_sec).filter(|d| *d > 0.0).collect();
+    steps.sort_by(f64::total_cmp);
+    let dt = *steps.get(steps.len() / 2).ok_or_else(|| "timestamps do not increase: the sample rate is unknown".to_string())?;
+    let rate = (1.0 / dt) as f32;
+    let n = samples.len() as f64;
+    let stats = |get: &dyn Fn(&IMUSample) -> [f32; 3]| -> ([f32; 3], [f32; 3]) {
+        let (mut mean, mut std) = ([0f32; 3], [0f32; 3]);
+        for a in 0..3 {
+            let m = samples.iter().map(|s| get(s)[a] as f64).sum::<f64>() / n;
+            mean[a] = m as f32;
+            std[a] = (samples.iter().map(|s| (get(s)[a] as f64 - m).powi(2)).sum::<f64>() / n).sqrt() as f32;
+        }
+        (mean, std)
+    };
+    let (accel_mean, accel_std) = stats(&|s| s.accel);
+    let (gyro_mean, gyro_std) = stats(&|s| s.gyro);
+    let norm = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let mut r = IMUAnalysisResult {
+        analysis_id: executor.generate_id(),
+        source_description: format!("CSV: {source}"),
+        sample_count: samples.len() as u32,
+        sample_rate_hz: rate,
+        duration_sec: (samples.last().map(|s| s.timestamp_sec).unwrap_or(0.0) - samples[0].timestamp_sec) as f32,
+        accel_mean, accel_std, gyro_mean, gyro_std,
+        peak_accel_g: samples.iter().map(|s| norm(s.accel) / 9.80665).fold(0.0, f32::max),
+        peak_gyro_dps: samples.iter().map(|s| norm(s.gyro).to_degrees()).fold(0.0, f32::max),
+        estimated_gravity: accel_mean,
+        ..Default::default()
+    };
+    let attitude = (fusion || trajectory).then(|| executor.madgwick_ahrs(samples, rate, 0.1, Quaternion::identity()));
+    if trajectory {
+        r.trajectory = Some(executor.integrate_trajectory(samples, rate, &PlatformState { orientation: Quaternion::identity(), ..Default::default() }, attitude.as_ref(), true));
+    }
+    if fusion { r.ahrs_output = attitude; }
+    if events {
+        let (count, stride) = executor.count_steps(samples, rate);
+        r.step_count = Some(count);
+        r.stride_length_m = stride;
+        r.shock_events = executor.detect_shock_events(samples, rate, 2.0);
+    }
+    if vibration {
+        let accel: Vec<[f32; 3]> = samples.iter().map(|s| s.accel).collect();
+        let spectrum = executor.compute_vibration_psd(&accel, rate, &VibrationAxis::Total);
+        r.vibration_spectra = vec![spectrum];
+    }
+    if classify { eprintln!("IMU: motion classification is a model call (ClassifyMotion); a file read does not run it"); }
+    Ok(r)
+}
 
 fn mz_fft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len(); let mut j = 0usize;
