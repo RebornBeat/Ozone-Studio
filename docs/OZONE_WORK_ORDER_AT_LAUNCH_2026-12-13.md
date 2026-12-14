@@ -615,3 +615,10 @@ NOT yet checked against a sample: BioPAX, KGML, GMT, BrainVision, GDF, SigMF, MR
 Formats declared with NO reader found: FASTQ, depth PLY / XYZ / E57 / image pairs, sonar (all), control files other than state-space, electromagnetic IQ / spectrum files, several IMU / haptic / thermal / biology / network / geospatial kinds.
 | depth point clouds (PCL, trimesh samples) | PLY (3D's parser) and XYZ now read (were declared, unread). FIXED: nearest-neighbour search used a volume-sized cell grid that did not finish on a flat cloud (>10 min on a 4-point plane run) → k-d tree, also in ICP; 1.8 s for all; spacing = scipy. PCD binary_compressed: counts only (no second reader for coordinates). `sweep_pointcloud.py` |
 | FASTQ | native reader added (`ReadFastq`); = Biopython on 3 files |
+
+## §37 To come back to (2026-12-14), with what each needs
+Readers present, no sample compared yet: BioPAX, KGML, GMT (download), BrainVision, GDF (download), SigMF (download), MRT, network configs (download), BVH, MJCF, C3D (download), GeoTIFF / DEM, OSM, GPX, KML (download or derive), MaxQuant, UniProt, OrthoXML (download); PCD binary_compressed coordinates (second reader).
+Declared, no reader: sonar (all; EK80 samples held), control (MATLAB, transfer function, time series), electromagnetic IQ / spectrum, depth E57 / depth image / stereo (needs both views), geospatial WKT / CSV points / GeoPackage / NetCDF, IMU / haptic / thermal other kinds, biology data kinds, network Nmap / NetFlow and others, 3D armature / animation / physics.
+Not swept: uidocument, text (live host), voice, sound (no detector).
+Partly: radar (one subject, facing, no quality gate; range offset 0.05–0.3 m unexplained; breathing rate unverified), BCI, kinematics, biology.
+Also open: hyperspectral unmixing; §30 B2, B3, B5–B12; yes/no as 1.0 / 0.0; context left-out list not read back, no single budget; graph conversion (§27) — the new readers return analyses, not yet graph records, except where noted.
