@@ -642,3 +642,4 @@ OPEN, with what each needs: blueprint search by typed input → output edges (B1
 - Pipeline 39's fixed literal scores: left as is, the host intercepts 39 with the model review (`decision_review.rs`); a direct standalone run still returns them.
 - Correction to §38D: history snapshots DO hash (the record's previous version, pre-write). Content files have no hash; recording one needs every content write through one function (about 17 writers) — OPEN. `IntegrityMonitor::verify_container` compares current bytes to the PREVIOUS version and has no caller: do not wire it as it is.
 - OPEN: blueprint input / output types as graph relations + search (B11).
+- §38E (cont.): blueprint search by type is exact (input = declared input types; each output type has its own `output:` keyword, backfilled at boot; was substring / one joined string). STILL OPEN for graph-native: types as nodes with Consumes / Produces edges (needs those relation types and a writer).

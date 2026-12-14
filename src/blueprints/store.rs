@@ -41,7 +41,14 @@ impl BlueprintStore {
         for entry in &index.blueprints {
             let container_id = blueprint_container_id(entry.blueprint_id);
 
-            if zsei.get_container(container_id).await?.is_some() {
+            // one exact keyword per output type, so a search by output finds each of several
+            let typed_outputs: Vec<String> = entry.output_types.iter().map(|t| format!("output:{}", t.to_lowercase())).collect();
+            if let Some(mut stored) = zsei.get_container(container_id).await? {
+                let missing: Vec<String> = typed_outputs.into_iter().filter(|t| !stored.local_state.context.keywords.contains(t)).collect();
+                if !missing.is_empty() {
+                    stored.local_state.context.keywords.extend(missing);
+                    zsei.store_container(stored).await?;
+                }
                 continue;
             }
 
@@ -51,6 +58,7 @@ impl BlueprintStore {
             // Include input/output types as keywords for matching
             keywords.extend(entry.input_types.iter().map(|t| t.to_lowercase()));
             keywords.push(entry.output_types.join(" ").to_lowercase());
+            keywords.extend(typed_outputs);
             keywords.dedup();
 
             let container = Container {

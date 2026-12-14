@@ -1036,18 +1036,20 @@ impl QueryProcessor {
                     let mut score = 0.0f32;
                     let mut factors = 0;
                     
-                    // Match output type against keywords (output_type might match a keyword)
-                    if container.local_state.context.keywords.iter()
-                        .any(|kw| kw.to_lowercase() == task_signature.output_type.to_lowercase()) {
+                    // Output type, exact: the typed keyword (or the plain one a single-output blueprint was registered with)
+                    let wanted = task_signature.output_type.to_lowercase();
+                    if !wanted.is_empty() && container.local_state.context.keywords.iter()
+                        .map(|kw| kw.to_lowercase())
+                        .any(|kw| kw == wanted || kw.strip_prefix("output:") == Some(wanted.as_str())) {
                         score += 1.0;
                         factors += 1;
                     }
                     
-                    // Match input types against container keywords/topics
+                    // Input types, exact against the declared input types (topics). Was a substring of any keyword: "text" matched "context".
                     let input_match = task_signature.input_types.iter()
                         .filter(|input| {
-                            container.local_state.context.keywords.iter()
-                                .any(|kw| kw.to_lowercase().contains(&input.to_lowercase()))
+                            container.local_state.context.topics.iter()
+                                .any(|t| t.eq_ignore_ascii_case(input))
                         })
                         .count();
                     if !task_signature.input_types.is_empty() {
