@@ -59,3 +59,5 @@ Notes for whoever resumes (not the operator's words; confirm before acting):
 - "sea dance" is read as ByteDance's Seedance (video); ByteDance's image model is Seedream. Confirm which are meant and how they are reached (API, cost, keys in the vault); sending content to them is outward-facing.
 - Model downloads go through download_check; check licences (several YOLO releases are AGPL) and this 7.6 GB machine's limits.
 - Doctrine applies: native breakdown into each modality's graph, yes/no judging, nothing invented.
+
+Full plan for §7: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md (Seedance confirmed).
