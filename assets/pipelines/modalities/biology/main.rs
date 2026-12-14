@@ -1885,7 +1885,7 @@ async fn biopax_graph(executor: &PipelineExecutor, path: &str, project_id: u64) 
         let node_type = if it.class == "Pathway" { BiologyNodeType::PathwayNode }
             else if biopax::CONVERSIONS.contains(&it.class.as_str()) { BiologyNodeType::MetabolicReactionNode }
             else if it.class == "SmallMolecule" { BiologyNodeType::MetaboliteNode }
-            else if it.class == "Complex" { BiologyNodeType::ProteinInteractionNode }
+            else if it.class == "Complex" || biopax::INTERACTIONS.contains(&it.class.as_str()) { BiologyNodeType::ProteinInteractionNode }
             else { BiologyNodeType::GeneNode };
         let id = node(&mut nodes, node_type, format!("{} {name} [{}]", it.class, it.id), it.id.clone(), name.to_lowercase());
         by_id.insert(it.id.clone(), id);
@@ -1907,6 +1907,10 @@ async fn biopax_graph(executor: &PipelineExecutor, path: &str, project_id: u64) 
         if !it.components.is_empty() {
             let Some(&whole) = by_id.get(&it.id) else { continue };
             for c in &it.components { if let Some(n) = by_id.get(c) { edge(&mut edges, *n, whole, BiologyEdgeType::PartOf, "component"); } }
+        }
+        if !it.participants.is_empty() {
+            let Some(&interaction) = by_id.get(&it.id) else { continue };
+            for p in &it.participants { if let Some(n) = find(p, &it.id, "participant", &by_id) { edge(&mut edges, n, interaction, BiologyEdgeType::PartOf, &it.class); } }
         }
     }
     let mut untyped_controls: Vec<String> = Vec::new();
