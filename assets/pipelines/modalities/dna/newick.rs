@@ -46,7 +46,8 @@ fn parse_tree(s: &[char], i: &mut usize) -> Result<Vec<N>, String> {
             }
             _ => {
                 let j0 = *i; while *i < s.len() && !"(),:;[".contains(s[*i]) { *i += 1; }
-                let t: String = s[j0..*i].iter().collect::<String>().trim().to_string();
+                // a line break inside an unquoted label is the file's wrapping, not part of the name
+                let t: String = s[j0..*i].iter().filter(|c| !matches!(c, '\r' | '\n')).collect::<String>().trim().to_string();
                 if !t.is_empty() { nodes[cur].name = Some(t); }
             }
         }

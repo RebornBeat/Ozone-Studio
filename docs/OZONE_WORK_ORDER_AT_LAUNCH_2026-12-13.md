@@ -602,3 +602,14 @@ NOT yet done, with what each needs:
 - §30 B2, B3, B5–B12; yes/no stored as 1.0 / 0.0; context: nothing reads the left-out list, no single budget; graph conversion (§27) not started for these modalities.
 | radar (IWR6843AOP raw, 3 captures of 182 s) | before: refused. New `radar/vitals.rs` (needs the frame layout, new optional `frame` on RawIQFile). Pulse vs finger reference: median window error 0.5/min, within 5/min 30/30, 30/30, 26/30. Breathing 11.5/min on all three (paced; the rate is not stated: unverified). Range reads 1.20 / 1.80 / 2.05 m for nominal 1.0 / 1.5 / 2.0 m: unexplained. One subject, seated, facing; no quality gate; 90° / offset / walking / two-person recordings not downloaded. `sweep_radar.py` |
 | thermal, independent check | 4 camera-original FLIR samples downloaded through download_check into ~/ozone-data/real/thermal/camera (nationaldronesau/FlirImageExtractor examples ax8 / flir_example / zenmuse_xtr; gtatters/Thermimage IR_2412): flyr (applies the corrections itself) and ours agree to 0.0000 K on the 3 it reads (PNG and raw storage). `sweep_thermal_flyr.py` |
+
+## §36 File readers against public samples (2026-12-14)
+Samples in ~/ozone-data/real/formats (via download_check): tcpdump tests, htslib VCF, biopython, HUPO-PSI mzML, pyteomics MGF, BioModels, NCBI GFF3, Natural Earth shapefile.
+| reader | result |
+|---|---|
+| VCF (5 files) | records and REF intervals match; FIXED: variant end came from the alternate's length (20,566 false containment edges, now 3) |
+| GFF3, SBML, pcap (8), shapefile | match independent counts (scapy, libsbml, pyshp + shapely) |
+| Newick | nodes match; FIXED: a wrapped line inside a label split the name |
+| mzML (pwiz), MGF | match pyteomics; FIXED: pre-1.0 draft mzML reported level "not stated" and 0 peaks |
+NOT yet checked against a sample: BioPAX, KGML, GMT, BrainVision, GDF, SigMF, MRT, network configs, BVH, MJCF, C3D, GeoTIFF / DEM, OSM, GPX, KML, MaxQuant, UniProt, OrthoXML, mzML 0.99.9/10 (the reference cannot read them).
+Formats declared with NO reader found: FASTQ, depth PLY / XYZ / E57 / image pairs, sonar (all), control files other than state-space, electromagnetic IQ / spectrum files, several IMU / haptic / thermal / biology / network / geospatial kinds.

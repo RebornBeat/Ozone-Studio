@@ -29,11 +29,16 @@ pub fn parse(text: &str) -> Result<Vec<Spectrum>, String> {
             let rt_seconds = value(time).and_then(|t| match time.and_then(|p| p.attr("unitName")) { Some("minute") => Some(t * 60.0), Some("second") => Some(t), _ => None });
             Spectrum {
                 id: s.attr("id").unwrap_or("").to_string(),
-                ms_level: value(cv(s, "MS:1000511")).map(|v| v as u32),
+                // pre-1.0 draft layouts state the level on the element and the array length on <data>
+                ms_level: value(cv(s, "MS:1000511")).map(|v| v as u32).or_else(|| s.attr("msLevel").and_then(|v| v.parse().ok())),
                 rt_seconds,
                 precursor_mz: value(cv(s, "MS:1000744")),
                 charge: value(cv(s, "MS:1000041")).map(|v| v as i32),
-                points: s.attr("defaultArrayLength").and_then(|v| v.parse().ok()),
+                points: s.attr("defaultArrayLength").and_then(|v| v.parse().ok()).or_else(|| {
+                    let mut data = Vec::new();
+                    s.descendants("data", &mut data);
+                    data.iter().find_map(|d| d.attr("length")).and_then(|v| v.parse().ok())
+                }),
             }
         })
         .collect())
