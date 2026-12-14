@@ -613,3 +613,5 @@ Samples in ~/ozone-data/real/formats (via download_check): tcpdump tests, htslib
 | mzML (pwiz), MGF | match pyteomics; FIXED: pre-1.0 draft mzML reported level "not stated" and 0 peaks |
 NOT yet checked against a sample: BioPAX, KGML, GMT, BrainVision, GDF, SigMF, MRT, network configs, BVH, MJCF, C3D, GeoTIFF / DEM, OSM, GPX, KML, MaxQuant, UniProt, OrthoXML, mzML 0.99.9/10 (the reference cannot read them).
 Formats declared with NO reader found: FASTQ, depth PLY / XYZ / E57 / image pairs, sonar (all), control files other than state-space, electromagnetic IQ / spectrum files, several IMU / haptic / thermal / biology / network / geospatial kinds.
+| depth point clouds (PCL, trimesh samples) | PLY (3D's parser) and XYZ now read (were declared, unread). FIXED: nearest-neighbour search used a volume-sized cell grid that did not finish on a flat cloud (>10 min on a 4-point plane run) → k-d tree, also in ICP; 1.8 s for all; spacing = scipy. PCD binary_compressed: counts only (no second reader for coordinates). `sweep_pointcloud.py` |
+| FASTQ | native reader added (`ReadFastq`); = Biopython on 3 files |

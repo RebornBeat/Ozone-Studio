@@ -5,7 +5,7 @@
 //!  * LAS 1.0–1.4: public header (signature LASF, offset to point data, point format, record length, legacy/64-bit point count, X/Y/Z scale and offset, min/max),
 //!    then fixed-length records whose first 12 bytes are i32 X, Y, Z (scaled = raw · scale + offset) and next 2 bytes the intensity. LAZ (LASzip-compressed)
 //!    is refused by name: it needs the LASzip arithmetic decoder, which is not native yet.
-//! Spacing = mean nearest-neighbour distance over EVERY point via a cell grid (exact NN within the 27 neighbouring cells, widened until a neighbour is found).
+//! Spacing = mean nearest-neighbour distance over EVERY point via a k-d tree (2026-12-14; the volume-sized cell grid before it did not end on flat clouds; was: a neighbour is found).
 pub struct Cloud { pub points: Vec<[f64; 3]>, pub has_rgb: bool, pub has_intensity: bool, pub has_normals: bool, pub has_classification: bool, pub notes: Vec<String> }
 
 fn lzf(src: &[u8], out_len: usize) -> Result<Vec<u8>, String> {
@@ -68,6 +68,37 @@ pub fn read_pcd(path: &str) -> Result<Cloud, String> {
     Ok(Cloud { points: pts, has_rgb: fields.iter().any(|f| f == "rgb" || f == "rgba"), has_intensity: fields.iter().any(|f| f == "intensity"), has_normals: fields.iter().any(|f| f == "normal_x"), has_classification: fields.iter().any(|f| f == "label" || f == "classification"), notes })
 }
 
+/// PLY through the 3D modality's parser (ASCII and binary): the vertices as a cloud. Faces are counted, not used here.
+pub fn read_ply(path: &str) -> Result<Cloud, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let m = crate::mesh_readers::parse_ply(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    let mut notes = m.absent.clone();
+    if !m.faces.is_empty() { notes.push(format!("{} faces in the file: a mesh, read here for its vertices", m.faces.len())); }
+    Ok(Cloud { points: m.positions, has_rgb: false, has_intensity: false, has_normals: m.has_normals, has_classification: false, notes })
+}
+
+/// XYZ text: one point per line, x y z first (further columns are not used), split on the declared delimiter or on white space. A first
+/// line that is not numbers is a header; any other unreadable line is an error naming it.
+pub fn read_xyz(path: &str, delimiter: char, has_rgb: bool, has_intensity: bool) -> Result<Cloud, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut points = Vec::new();
+    let mut first = true;
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let cells: Vec<&str> = if delimiter.is_whitespace() { line.split_whitespace().collect() } else { line.split(delimiter).map(str::trim).collect() };
+        let v: Vec<f64> = cells.iter().take(3).filter_map(|c| c.parse().ok()).collect();
+        match v[..] {
+            [x, y, z] => points.push([x, y, z]),
+            _ if first => {}
+            _ => return Err(format!("{path}: line {} has no three numbers", n + 1)),
+        }
+        first = false;
+    }
+    if points.is_empty() { return Err(format!("{path}: no point")); }
+    Ok(Cloud { points, has_rgb, has_intensity, has_normals: false, has_classification: false, notes: Vec::new() })
+}
+
 pub fn read_las(path: &str) -> Result<Cloud, String> {
     if path.to_lowercase().ends_with(".laz") { return Err(format!("{path}: LAZ is LASzip-compressed — the LASzip decoder is not native yet; nothing was read")); }
     let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
@@ -85,21 +116,72 @@ pub fn read_las(path: &str) -> Result<Cloud, String> {
     Ok(Cloud { points: pts, has_rgb: matches!(fmt, 2 | 3 | 5 | 7 | 8 | 10), has_intensity: true, has_normals: false, has_classification: true, notes })
 }
 
-/// Bounding box over finite points, and mean nearest-neighbour distance over EVERY finite point (cell grid; ring widened until a neighbour exists).
+/// Bounding box over finite points, and mean nearest-neighbour distance over EVERY finite point (k-d tree).
 pub fn geometry(points: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3], f64)> {
     let p: Vec<[f64; 3]> = points.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().collect();
     if p.len() < 2 { return None; }
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for q in &p { for k in 0..3 { lo[k] = lo[k].min(q[k]); hi[k] = hi[k].max(q[k]); } }
-    let vol = (0..3).map(|k| (hi[k] - lo[k]).max(1e-12)).product::<f64>(); let cell = (vol / p.len() as f64).cbrt().max(1e-9);
-    let key = |q: &[f64; 3]| ((((q[0] - lo[0]) / cell).floor()) as i64, (((q[1] - lo[1]) / cell).floor()) as i64, (((q[2] - lo[2]) / cell).floor()) as i64);
-    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new(); for (i, q) in p.iter().enumerate() { grid.entry(key(q)).or_default().push(i); }
+    // nearest neighbour of every point by a k-d tree: exact whatever the shape (a volume-sized cell grid never ended on a flat cloud)
+    let mut tree = p.clone();
+    kd_build(&mut tree, 0);
     let mut sum = 0.0;
-    for (i, q) in p.iter().enumerate() { let (cx, cy, cz) = key(q); let mut best = f64::INFINITY; let mut r = 1i64;
-        loop { for dx in -r..=r { for dy in -r..=r { for dz in -r..=r { if let Some(v) = grid.get(&(cx + dx, cy + dy, cz + dz)) { for &j in v { if j != i { let d = (0..3).map(|k| (q[k] - p[j][k]).powi(2)).sum::<f64>(); if d < best { best = d; } } } } } } }
-            // a neighbour found within ring r is exact only if no closer one can lie outside: accept once best <= (r·cell)²
-            if best.is_finite() && best <= (r as f64 * cell).powi(2) { break; } r += 1; }
-        sum += best.sqrt(); }
+    for q in &p {
+        // the two nearest: the first is the point itself (distance 0), the second its neighbour (0 for a duplicate point)
+        let mut best = [f64::INFINITY; 2];
+        kd_two(&tree, 0, q, &mut best);
+        sum += best[1].sqrt();
+    }
     Some((lo, hi, sum / p.len() as f64))
+}
+
+/// A k-d tree kept in the slice itself: the middle element splits its range on axis `depth % 3`.
+fn kd_build(p: &mut [[f64; 3]], depth: usize) {
+    if p.len() < 2 { return; }
+    let (axis, mid) = (depth % 3, p.len() / 2);
+    p.select_nth_unstable_by(mid, |a, b| a[axis].total_cmp(&b[axis]));
+    let (left, right) = p.split_at_mut(mid);
+    kd_build(left, depth + 1);
+    kd_build(&mut right[1..], depth + 1);
+}
+
+fn kd_two(p: &[[f64; 3]], depth: usize, q: &[f64; 3], best: &mut [f64; 2]) {
+    if p.is_empty() { return; }
+    let (axis, mid) = (depth % 3, p.len() / 2);
+    let node = &p[mid];
+    let d = (0..3).map(|k| (q[k] - node[k]).powi(2)).sum::<f64>();
+    if d < best[0] { *best = [d, best[0]]; } else if d < best[1] { best[1] = d; }
+    let delta = q[axis] - node[axis];
+    let (near, far) = if delta < 0.0 { (&p[..mid], &p[mid + 1..]) } else { (&p[mid + 1..], &p[..mid]) };
+    kd_two(near, depth + 1, q, best);
+    if delta * delta < best[1] { kd_two(far, depth + 1, q, best); }
+}
+
+/// Exact nearest neighbour over a fixed set of points (non-empty).
+pub struct KdTree(Vec<[f64; 3]>);
+
+impl KdTree {
+    pub fn new(points: &[[f64; 3]]) -> Self {
+        let mut p = points.to_vec();
+        kd_build(&mut p, 0);
+        KdTree(p)
+    }
+    /// The nearest point and its squared distance.
+    pub fn nearest(&self, q: &[f64; 3]) -> ([f64; 3], f64) {
+        fn walk(p: &[[f64; 3]], depth: usize, q: &[f64; 3], best: &mut ([f64; 3], f64)) {
+            if p.is_empty() { return; }
+            let (axis, mid) = (depth % 3, p.len() / 2);
+            let node = &p[mid];
+            let d = (0..3).map(|k| (q[k] - node[k]).powi(2)).sum::<f64>();
+            if d < best.1 { *best = (*node, d); }
+            let delta = q[axis] - node[axis];
+            let (near, far) = if delta < 0.0 { (&p[..mid], &p[mid + 1..]) } else { (&p[mid + 1..], &p[..mid]) };
+            walk(near, depth + 1, q, best);
+            if delta * delta < best.1 { walk(far, depth + 1, q, best); }
+        }
+        let mut best = (self.0[0], f64::INFINITY);
+        walk(&self.0, 0, q, &mut best);
+        best
+    }
 }
 
 /// How many cubic voxels of edge `size_m` hold at least one finite point (voxel index = floor(coordinate / size)). 0 for a size that is not positive.
@@ -166,5 +248,19 @@ mod plane_tests {
         assert_eq!(planes.len(), 2);
         assert_eq!(planes.iter().map(|p| p.inliers.len()).collect::<Vec<_>>(), vec![400, 180]);
         assert!(planes[0].normal[2].abs() > 0.999 && planes[1].normal[0].abs() > 0.999);
+    }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::*;
+    #[test]
+    fn spacing_of_flat_and_clustered_clouds() {
+        let mut plane: Vec<[f64; 3]> = (0..100).flat_map(|i| (0..100).map(move |j| [i as f64, j as f64, 0.0])).collect();
+        assert!((geometry(&plane).unwrap().2 - 1.0).abs() < 1e-12);
+        plane.push([1.0e9, 0.0, 0.0]);                                   // a far outlier
+        assert!(geometry(&plane).unwrap().2 > 1.0);
+        assert_eq!(KdTree::new(&[[0.0; 3], [5.0, 0.0, 0.0]]).nearest(&[4.0, 0.0, 0.0]), ([5.0, 0.0, 0.0], 1.0));
+        assert_eq!(geometry(&[[2.0; 3]; 5]).unwrap().2, 0.0);            // all the same point
     }
 }
