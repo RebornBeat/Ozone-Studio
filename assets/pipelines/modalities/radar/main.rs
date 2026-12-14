@@ -31,6 +31,7 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
+mod vitals;   // 2026-12-14: breathing and pulse from a raw FMCW capture
 
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
@@ -163,6 +164,9 @@ pub enum RadarDataSource {
         sample_rate_hz: f64,
         carrier_freq_hz: f64,
         channels: u32,
+        /// how the samples are laid out in frames; without it the raw file cannot be read
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<vitals::FrameLayout>,
     },
     /// Range-Doppler map (already processed)
     RangeDopplerFile {
@@ -291,6 +295,9 @@ pub struct RadarStatedLinks {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RadarAnalysisResult {
     pub analysis_id: u64,
+    /// breathing and pulse of the person in a raw capture (range, displacement, windowed rates)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vital_signs: Option<serde_json::Value>,
 
     // RADAR PARAMETERS
     pub carrier_freq_hz: f64,
@@ -2453,6 +2460,14 @@ async fn analyze_radar_data(
     extract_sar: bool,
     extract_polarimetry: bool,
 ) -> RadarModalityOutput {
+    if let RadarDataSource::RawIQFile { file_path, sample_rate_hz, carrier_freq_hz, channels, frame: Some(layout) } = &data {
+        return match vitals::analyze(file_path, *sample_rate_hz, *carrier_freq_hz, *channels as usize, layout) {
+            Ok(v) => RadarModalityOutput { success: true, analysis: Some(RadarAnalysisResult {
+                analysis_id: executor.generate_id(), carrier_freq_hz: *carrier_freq_hz, prf_hz: (layout.chirps_per_frame as f64 / layout.frame_period_s) as f32,
+                source_description: format!("RawIQ: {file_path}"), vital_signs: Some(v), ..Default::default() }), ..Default::default() },
+            Err(e) => RadarModalityOutput { success: false, error: Some(e), ..Default::default() },
+        };
+    }
     // HONESTY (audit X3): used to return a description-only analysis with `success: true`; an analysis that did not run FAILS.
     // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
     // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).

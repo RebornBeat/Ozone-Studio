@@ -600,3 +600,4 @@ NOT yet done, with what each needs:
 - BCI more subjects; kinematics beyond timing; biology beyond the network; hyperspectral unmixing on real mixtures still fails.
 - other file kinds in IMU / thermal / haptic `Analyze` still refuse.
 - §30 B2, B3, B5–B12; yes/no stored as 1.0 / 0.0; context: nothing reads the left-out list, no single budget; graph conversion (§27) not started for these modalities.
+| radar (IWR6843AOP raw, 3 captures of 182 s) | before: refused. New `radar/vitals.rs` (needs the frame layout, new optional `frame` on RawIQFile). Pulse vs finger reference: median window error 0.5/min, within 5/min 30/30, 30/30, 26/30. Breathing 11.5/min on all three (paced; the rate is not stated: unverified). Range reads 1.20 / 1.80 / 2.05 m for nominal 1.0 / 1.5 / 2.0 m: unexplained. One subject, seated, facing; no quality gate; 90° / offset / walking / two-person recordings not downloaded. `sweep_radar.py` |
