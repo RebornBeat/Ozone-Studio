@@ -588,3 +588,15 @@ NOT yet swept: control, haptic, thermal, radar, sonar (no EK80 reader), depth (o
 | code, `Analyze` default | the native Python / Rust parsers were OFF by default. Through `Analyze`: patterns missed 863 Rust + 4 Python function names, native 0. Native is now the default (`…_NATIVE=0` for the pattern path). Still pattern-based there: Rust classes / imports, JS classes / imports, C / C++ |
 | thermal (60 FLIR radiometric JPEGs) | before: `Analyze` refused. New native `thermal/flir.rs` (FFF records, raw counts, calibration from the file) with hot / cold region graph; constants = ExifTool on 60/60. Temperatures apply emissivity, reflected and atmospheric terms (= independent numpy of the same equation); the held .npy arrays are UNCORRECTED (Planck only), hence ≤0.43 K median difference. Other thermal file kinds still refuse. `sweep_thermal.py` |
 | haptic (UCI robot force / torque, 463 trials) | before: `Analyze` refused. Force / torque CSV is read natively; 51 trials checked: sample count, peak force / torque, means = numpy, 0 differing. Fixed mislabel: the inline action put the mean total magnitude in `mean_normal_force_n` (now mean Fz; magnitude in `mean_total_force_n`). Other haptic file kinds and the extract flags on a file still do nothing. `sweep_haptic.py` |
+
+### §35 state after the 2026-12-14 run
+Note on EEG: of the power above 45 Hz on the recording used, the 58–62 Hz mains share is a median 14 %; the rest is broadband, so it belongs in the total.
+Done this run: code (Rust, JS, Java, Go, Kotlin; native default), thermal (FLIR), haptic (force / torque CSV).
+NOT yet done, with what each needs:
+- radar: raw capture reader (the input states no samples per chirp / chirps per frame / frame rate: needs those fields), then range FFT → phase → breathing / pulse against the held reference session.
+- control: file-based Analyze refuses; reference data (coupled drives) held.
+- sonar: EK80 `.raw` reader. depth: only one view per Middlebury pair held (needs the second view). sound: 27 animal recordings, no detector.
+- uidocument, text (judged fields need the live host), voice.
+- BCI more subjects; kinematics beyond timing; biology beyond the network; hyperspectral unmixing on real mixtures still fails.
+- other file kinds in IMU / thermal / haptic `Analyze` still refuse.
+- §30 B2, B3, B5–B12; yes/no stored as 1.0 / 0.0; context: nothing reads the left-out list, no single budget; graph conversion (§27) not started for these modalities.
