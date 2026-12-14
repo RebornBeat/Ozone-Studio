@@ -87,39 +87,75 @@ pub fn analyze(path: &str, sample_rate_hz: f64, carrier_hz: f64, rx: usize, l: &
     // the subject: the bin whose value varies most over time (static reflectors do not vary), past the antenna leakage (0.25 m)
     let bin_m = sample_rate_hz / ns as f64 * C / (2.0 * l.chirp_slope_hz_per_s);
     let first = (0.25 / bin_m).ceil() as usize;
-    let moving = |k: usize| -> f64 {
+    let moving: Vec<f64> = (0..ns).map(|k| {
         (0..rx).map(|r| {
             let at = |t: usize| cube[(t * rx + r) * ns + k];
             let (mr, mi) = (0..frames).fold((0.0, 0.0), |m, t| (m.0 + at(t).0 as f64 / frames as f64, m.1 + at(t).1 as f64 / frames as f64));
             (0..frames).map(|t| (at(t).0 as f64 - mr).powi(2) + (at(t).1 as f64 - mi).powi(2)).sum::<f64>()
         }).sum()
+    }).collect();
+    // moving echoes: local maxima (past the leakage, before the aliased upper half) within ECHO_DB of the strongest
+    let strongest = (first..ns - 1).map(|k| moving[k]).fold(0.0, f64::max);
+    let echoes: Vec<(usize, f64)> = (first.max(1)..ns - 1).filter(|&k| moving[k] >= moving[k - 1] && moving[k] > moving[k + 1] && moving[k] >= strongest * 10f64.powf(-ECHO_DB / 10.0))
+        .map(|k| (k, 10.0 * (moving[k] / strongest).log10())).collect();
+    if echoes.is_empty() { return Err("no moving echo beyond the leakage region".into()); }
+    // the range of a peak between bins, by a parabola through the three magnitudes
+    let range_of = |k: usize| -> f64 {
+        let (a, b, c) = (moving[k - 1].sqrt(), moving[k].sqrt(), moving[k + 1].sqrt());
+        let d = if (a - 2.0 * b + c).abs() > 0.0 { 0.5 * (a - c) / (a - 2.0 * b + c) } else { 0.0 };
+        (k as f64 + d) * bin_m
     };
-    let bin = (first..ns).map(|k| (k, moving(k))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0).ok_or("no range bin beyond the leakage region")?;
-    // phase steps, the receivers summed as phasors so their fixed phase offsets cancel
-    let wavelength = C / carrier_hz;
-    let mut phase = 0.0;
-    let mut displacement_mm = vec![0.0];
-    for t in 1..frames {
-        let (mut re, mut im) = (0.0f64, 0.0f64);
-        for r in 0..rx {
-            let (a, b) = (cube[(t * rx + r) * ns + bin], cube[((t - 1) * rx + r) * ns + bin]);
-            re += a.0 as f64 * b.0 as f64 + a.1 as f64 * b.1 as f64;
-            im += a.1 as f64 * b.0 as f64 - a.0 as f64 * b.1 as f64;
-        }
-        phase += im.atan2(re);
-        displacement_mm.push(phase * wavelength / (4.0 * std::f64::consts::PI) * 1000.0);
+    // echoes closer together than SUBJECT_GAP_M belong to one body (its near surface and what moves just behind it)
+    let mut groups: Vec<Vec<(usize, f64)>> = Vec::new();
+    for &e in &echoes {
+        match groups.last_mut() { Some(g) if (e.0 - g.last().unwrap().0) as f64 * bin_m <= SUBJECT_GAP_M => g.push(e), _ => groups.push(vec![e]) }
     }
     let fs = 1.0 / l.frame_period_s;
-    let velocity: Vec<f64> = displacement_mm.windows(2).map(|w| w[1] - w[0]).collect();   // the difference lifts the pulse above breathing
-    let breathing = windows(&displacement_mm, fs, 30.0, 5.0, 0.1, 0.6);
-    let pulse = windows(&velocity, fs, 30.0, 5.0, 0.8, 2.5);
+    let wavelength = C / carrier_hz;
+    let subjects: Vec<serde_json::Value> = groups.iter().map(|g| {
+        let bin = g.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+        // phase steps, the receivers summed as phasors so their fixed phase offsets cancel
+        let mut phase = 0.0;
+        let mut displacement_mm = vec![0.0];
+        for t in 1..frames {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for r in 0..rx {
+                let (a, b) = (cube[(t * rx + r) * ns + bin], cube[((t - 1) * rx + r) * ns + bin]);
+                re += a.0 as f64 * b.0 as f64 + a.1 as f64 * b.1 as f64;
+                im += a.1 as f64 * b.0 as f64 - a.0 as f64 * b.1 as f64;
+            }
+            phase += im.atan2(re);
+            displacement_mm.push(phase * wavelength / (4.0 * std::f64::consts::PI) * 1000.0);
+        }
+        let velocity: Vec<f64> = displacement_mm.windows(2).map(|w| w[1] - w[0]).collect();   // the difference lifts the pulse above breathing
+        // a window in which the surface travelled further than a chest does is body movement, not vital signs
+        let still = |centre_s: f64| -> bool {
+            let (a, b) = (((centre_s - 15.0) * fs).max(0.0) as usize, (((centre_s + 15.0) * fs) as usize).min(frames));
+            let (lo, hi) = displacement_mm[a..b].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, &v| (m.0.min(v), m.1.max(v)));
+            hi - lo <= MOVED_MM
+        };
+        let breathing = windows(&displacement_mm, fs, 30.0, 5.0, 0.1, 0.6);
+        let pulse = windows(&velocity, fs, 30.0, 5.0, 0.8, 2.5);
+        let kept = |w: &[(f64, f64)]| median(w.iter().filter(|x| still(x.0)).map(|x| x.1).collect());
+        let moved: Vec<f64> = breathing.iter().filter(|x| !still(x.0)).map(|x| x.0).collect();
+        serde_json::json!({
+            "range_m": range_of(g[0].0), "strongest_echo_range_m": range_of(bin),
+            "echoes": g.iter().map(|&(k, db)| serde_json::json!({"range_m": range_of(k), "db": db})).collect::<Vec<_>>(),
+            "breathing_per_min": kept(&breathing), "pulse_per_min": kept(&pulse),
+            "windows": breathing.len(), "windows_with_body_movement": moved,
+            "breathing_windows": breathing, "pulse_windows": pulse, "displacement_mm": displacement_mm,
+        })
+    }).collect();
     Ok(serde_json::json!({
-        "method": "range transform of chirp-averaged frames; most-varying bin; phase of frame-to-frame products; strongest line in 0.1–0.6 Hz (breathing) and 0.8–2.5 Hz (pulse, from the displacement difference), 30 s windows every 5 s",
-        "frames": frames, "duration_s": frames as f64 * l.frame_period_s, "range_bin_m": bin_m, "subject_bin": bin, "subject_range_m": bin as f64 * bin_m,
-        "breathing_per_min": median(breathing.iter().map(|w| w.1).collect()), "pulse_per_min": median(pulse.iter().map(|w| w.1).collect()),
-        "breathing_windows": breathing, "pulse_windows": pulse, "displacement_mm": displacement_mm,
-        "not_judged": "spectral rates only: no quality gate, so motion or breathing harmonics can take the pulse line" }))
+        "method": "range transform of chirp-averaged frames; moving echoes = peaks of each bin's variation over time; echoes within SUBJECT_GAP_M form one subject (range = its nearest echo); displacement = phase of frame-to-frame products at its strongest echo; strongest line in 0.1–0.6 Hz (breathing) and 0.8–2.5 Hz (pulse, from the displacement difference), 30 s windows every 5 s; medians over windows without body movement",
+        "settings": {"echo_db_below_strongest": ECHO_DB, "subject_gap_m": SUBJECT_GAP_M, "body_movement_mm": MOVED_MM},
+        "frames": frames, "duration_s": frames as f64 * l.frame_period_s, "range_bin_m": bin_m, "subjects": subjects,
+        "not_judged": "two people closer than the subject gap read as one; a still reflector moved by someone else can appear as a subject" }))
 }
+
+pub const ECHO_DB: f64 = 12.0;
+pub const SUBJECT_GAP_M: f64 = 0.45;
+pub const MOVED_MM: f64 = 25.0;
 
 #[cfg(test)]
 mod tests {
