@@ -22,6 +22,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
+mod fastq;     // 2026-12-14: native FASTQ reader
 mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo parse for the graph tool)
 #[path = "../../shared/xml.rs"]
 mod xml;       // the shared native XML reader
@@ -70,6 +71,8 @@ pub enum DNAAction {
     FindGene { path: String, gene_name: String },
     /// 2026-11-27 (EDITED, uncompiled/untested): read every tree of a Newick file natively (newick.rs: iterative; annotations kept;
     /// multi-tree files read; unparseable lengths kept raw; genus monophyly incl. single-tip genera).
+    /// every read of a FASTQ file: length, G + C, N, mean quality (absent when the offset cannot be told)
+    ReadFastq { path: String },
     ReadNewick { path: String },
     /// 2026-12-02: NATIVE GFF3 → annotation graph. Per sequence id a Sequence node; gene / transcript / exon / CDS / other features as nodes with their spans and strand; the FILE'S
     /// `Parent` links give gene —TranscribesTo→ transcript and Contains (parent → child); nothing is derived from overlaps. Unreadable rows and unknown parents are listed on the root.
@@ -1094,6 +1097,9 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let mut v = similarity::neighbours(sets, k, &format!("Jaccard of canonical {kk}-mers (strand-independent)"));
             v["skipped_windows"] = serde_json::json!(skipped);
             ("SimilarityNeighbours", DNAResult::Json(v))
+        }
+        DNAAction::ReadFastq { path } => {
+            ("ReadFastq", DNAResult::Json(fastq::read(&path)?))
         }
         DNAAction::ReadNewick { path } => {
             let r = newick::read_newick(&path)?;

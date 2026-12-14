@@ -64,3 +64,17 @@ row("countries.shp", "features", a["feature_count"], len(G))
 row("countries.shp", "polygons", len(a["regions"]), sum(len(getattr(g, "geoms", [g])) for g in G))
 verts = [{(x, y) for poly in getattr(g, "geoms", [g]) for ring in [poly.exterior, *poly.interiors] for x, y in ring.coords} for g in G]
 row("countries.shp", "neighbouring pairs", (a.get("topology") or {}).get("edge_count"), sum(1 for i in range(len(G)) for j in range(i + 1, len(G)) if verts[i] & verts[j]))
+
+# FASTQ
+from Bio import SeqIO
+for p in sorted(glob.glob(F + "*.fastq")):
+    R_ = list(SeqIO.parse(p, "fastq"))
+    r = run("dna", {"type": "ReadFastq", "path": p})
+    if not r.get("success"): print(os.path.basename(p), r.get("error")); continue
+    q = r.get("result"); q = q.get("Json", q)
+    row(os.path.basename(p), "reads / ids / lengths", [(x["id"], x["length"]) for x in q["reads"]], [(x.description, len(x)) for x in R_])
+    row(os.path.basename(p), "G+C", [x["gc"] for x in q["reads"]], [sum(c in "GCS" for c in str(x.seq).upper()) for x in R_])
+    if q["quality_offset"]:
+        worst = max(abs(x["mean_quality"] - sum(y.letter_annotations["phred_quality"]) / len(y)) for x, y in zip(q["reads"], R_))
+        row(os.path.basename(p), "mean quality per read", worst < 1e-9, True)
+    else: print(os.path.basename(p), "quality offset not determinable")
