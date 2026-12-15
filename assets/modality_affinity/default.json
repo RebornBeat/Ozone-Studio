@@ -25,7 +25,7 @@
             "image_base64": "$base64",
             "project_id": 3
           },
-          "note": "Analyze + CreateGraph: the image becomes a PERSISTED graph \u2014 root, detected objects, text, colours, and (2026-11-18) value-zone regions with AdjacentTo / LeftOf / RightOf / Above / Below edges plus Light, ColourTemperature and ValueKey nodes"
+          "note": "Analyze + CreateGraph: the image becomes a PERSISTED graph — root, detected objects, text, colours, and (2026-11-18) value-zone regions with AdjacentTo / LeftOf / RightOf / Above / Below edges plus Light, ColourTemperature and ValueKey nodes"
         },
         {
           "mcp": "visual-mcp",
@@ -250,13 +250,13 @@
           "mcp": "bridges",
           "tool": "blender_create_object",
           "autostart": "none",
-          "note": "Blender bridge (:3210) \u2014 registered only when the farm bridge runs"
+          "note": "Blender bridge (:3210) — registered only when the farm bridge runs"
         },
         {
           "mcp": "threed-mcp",
           "tool": "threed",
           "autostart": "none",
-          "note": "family :3250 \u2014 registered only when running"
+          "note": "family :3250 — registered only when running"
         },
         {
           "mcp": "graph-mcp",
@@ -344,7 +344,7 @@
     {
       "modality": "electronics",
       "pipeline": null,
-      "owning_run": "(no owning pipeline yet \u2014 KiCad files are read by the tool)",
+      "owning_run": "(no owning pipeline yet — KiCad files are read by the tool)",
       "tools": [
         {
           "mcp": "ee-mcp",
@@ -702,6 +702,476 @@
           "note": "expression trees, equations with sympy simplification / solutions, theorem dependencies"
         }
       ]
+    },
+    {
+      "modality": "eeg",
+      "pipeline": null,
+      "owning_run": "(eeg pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "recording > channels, 1-second windows, bands, channel correlations"
+        },
+        {
+          "mcp": "cerebrix-mcp",
+          "tool": "eeg_window",
+          "autostart": "none",
+          "input": {
+            "data": "$json"
+          },
+          "note": "windows an EEG array for the BCI decoder; the eeg modality's windows and Cerebrix's share one definition"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "MNE-Python artefact / ICA / source tools (installed in the reference env, no MCP yet)",
+        "Cerebrix decoder for BCI intent (cerebrix-mcp exists for karaone trials)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "BCI",
+      "pipeline": null,
+      "owning_run": "(BCI pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "cerebrix-mcp",
+          "tool": "karaone_trial",
+          "autostart": "none",
+          "input": {
+            "sample": "$json"
+          },
+          "note": "a KaraOne trial and its label, the BCI modality's calibration set"
+        },
+        {
+          "mcp": "cerebrix-mcp",
+          "tool": "karaone_stats",
+          "autostart": "none",
+          "input": {},
+          "note": "dataset statistics"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "channels and windows"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a decoder-run tool wrapping the Cerebrix model for left/right imagery (not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "radar",
+      "pipeline": null,
+      "owning_run": "(radar pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "radar"
+          },
+          "note": "radar json: baseline / target graph"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "range/Doppler arrays as channels"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a range-Doppler detector tool (CFAR) as a nominator for the radar graph (not built)",
+        "SAR focusing tool (not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "sonar",
+      "pipeline": null,
+      "owning_run": "(sonar pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "echogram channels and windows"
+        },
+        {
+          "mcp": "ears-mcp",
+          "tool": "ears_identify",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "for hydrophone audio only: the detector zoo identifies the sound; the sonar modality owns echo data"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "echopype calibration tool (reference env has echopype; no MCP yet)",
+        "single-target / school detection tool (not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "thermal",
+      "pipeline": null,
+      "owning_run": "(thermal pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "visual-mcp",
+          "tool": "yolo_graph",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64",
+            "project_id": 3
+          },
+          "note": "object detection on the thermal frame's visible rendering: detected objects nominate regions; their temperature stats come from the thermal pipeline"
+        },
+        {
+          "mcp": "visual-mcp",
+          "tool": "yolo_segment",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64"
+          },
+          "note": "instance masks over the thermal image: region nodes with measured temperatures"
+        },
+        {
+          "mcp": "visual-mcp",
+          "tool": "pose_detect",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64"
+          },
+          "note": "body regions for the body_region field"
+        },
+        {
+          "mcp": "visual-mcp",
+          "tool": "depth_estimate",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64"
+          },
+          "note": "distance for the atmospheric / reflected-temperature correction"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a radiometric-JPEG decoder tool (the pipeline decodes EXIF natively; no MCP)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "IMU",
+      "pipeline": null,
+      "owning_run": "(IMU pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "channel windows, correlations"
+        },
+        {
+          "mcp": "visual-mcp",
+          "tool": "pose_detect",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64"
+          },
+          "note": "video-derived pose as the independent reference for body-segment motion (cross-modal, joined by time)"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a sensor-fusion filter tool (Madgwick/Kalman; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "haptic",
+      "pipeline": null,
+      "owning_run": "(haptic pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "force/torque channels and windows"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a contact-event detector tool (not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "hyperspectral",
+      "pipeline": null,
+      "owning_run": "(hyperspectral pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "geospatial-mcp",
+          "tool": "geo_features_near",
+          "autostart": "none",
+          "input": {
+            "lat": "$lat",
+            "lon": "$lon"
+          },
+          "note": "the scene's geographic context (land cover, water, buildings) when a footprint is known"
+        },
+        {
+          "mcp": "visual-mcp",
+          "tool": "yolo_graph",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64",
+            "project_id": 3
+          },
+          "note": "objects on a rendered RGB composite of the cube: region nominator for the spectral analysis"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "spectral-library match tool (USGS / ECOSTRESS libraries; not built)",
+        "unmixing tool (pysptools-style; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "electromagnetic",
+      "pipeline": null,
+      "owning_run": "(electromagnetic pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "IQ / spectrum channels and windows"
+        },
+        {
+          "mcp": "ears-mcp",
+          "tool": "ears_identify",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "demodulated audio of a signal, identified by the detector zoo"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a modulation classifier tool (not built)",
+        "a frequency-allocation lookup (regulatory table; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "depth",
+      "pipeline": null,
+      "owning_run": "(depth pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "visual-mcp",
+          "tool": "depth_estimate",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64"
+          },
+          "note": "monocular depth, the independent reference for stereo / sensor depth"
+        },
+        {
+          "mcp": "visual-mcp",
+          "tool": "depth_graph",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64",
+            "project_id": 3
+          },
+          "note": "depth zones as graph nodes"
+        },
+        {
+          "mcp": "mesh-mcp",
+          "tool": "mesh_analyze",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "for a surface / point-cloud export: watertight, components, bounding box"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "point-cloud registration tool (ICP; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "control",
+      "pipeline": null,
+      "owning_run": "(control pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "time-series channels of a logged plant"
+        },
+        {
+          "mcp": "craft-mcp",
+          "tool": "craft_study",
+          "autostart": "none",
+          "input": {
+            "modality": "control",
+            "path": "$path"
+          },
+          "note": "only if craft_modalities lists control; checked at run time"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a system-identification tool (python-control / scipy; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "biology",
+      "pipeline": null,
+      "owning_run": "(biology pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "dna-mcp",
+          "tool": "dna_find_gene",
+          "autostart": "none",
+          "input": {
+            "query": "$text"
+          },
+          "note": "gene lookup for an identifier found in a peak / expression table"
+        },
+        {
+          "mcp": "proteomics-mcp",
+          "tool": "protein_lookup",
+          "autostart": "none",
+          "input": {
+            "accession": "$text"
+          },
+          "note": "the protein record for an accession"
+        },
+        {
+          "mcp": "chemistry-mcp",
+          "tool": "chem_lookup",
+          "autostart": "none",
+          "input": {
+            "name": "$text"
+          },
+          "note": "a metabolite's structure by name"
+        },
+        {
+          "mcp": "connectome-mcp",
+          "tool": "fly_neuron_query",
+          "autostart": "none",
+          "input": {},
+          "note": "fly connectome neurons (cross-modal with EEG / BCI areas)"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "pathway lookup tool (KEGG / Reactome; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
+    },
+    {
+      "modality": "sound",
+      "pipeline": null,
+      "owning_run": "(sound pipeline; host-owned)",
+      "tools": [
+        {
+          "mcp": "ears-mcp",
+          "tool": "ears_identify",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "sound identification with the detector zoo"
+        },
+        {
+          "mcp": "ears-mcp",
+          "tool": "sound_baseline",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "engine-measured baseline of the heard sound"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "audio"
+          },
+          "note": "timeline graph: sections, onsets"
+        },
+        {
+          "mcp": "geospatial-mcp",
+          "tool": "geo_reverse",
+          "autostart": "none",
+          "input": {
+            "lat": "$lat",
+            "lon": "$lon"
+          },
+          "note": "place of a recording with coordinates (the geographic location node)"
+        }
+      ],
+      "sources_never_auto": [],
+      "candidate_tools_not_built": [
+        "a species classifier tool (BirdNET-style; not built)"
+      ],
+      "note": "added 2026-12-15: only tools that exist in tools/ are listed under tools; candidate_tools_not_built names what would enhance the modality and is NOT callable"
     }
   ],
   "chains_note": "cross-modality stacking: one source feeding several modality graphs (video -> frames -> image; Blender render -> image; CAD -> mesh -> 3D; camera frame -> image), each graph kept per modality with typed relationships between them (LinkToModality) so span-out and graph search can fan across.",
