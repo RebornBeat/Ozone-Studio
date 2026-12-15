@@ -1921,8 +1921,8 @@ async fn create_graph(
     run_judge: bool,
 ) -> ProteomicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("sequence_alignments", "AlignmentNode")]);
-    let supplied = supplied_records::records(&analysis, &["ms_quantifications", "protein_dna_interactions", "sequence_alignments", "taxon_id"]);
+    supplied_records::typed(&[("sequence_alignments", "AlignmentNode"), ("orthologs", "OrthologNode")]);
+    let supplied = supplied_records::records(&analysis, &["ms_quantifications", "protein_dna_interactions", "sequence_alignments", "taxon_id", "orthologs"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ProteomicsGraphNode> = Vec::new();

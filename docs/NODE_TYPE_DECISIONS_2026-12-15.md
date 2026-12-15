@@ -1,0 +1,34 @@
+# NODE TYPES: the decision for every declared type that had no construction site (2026-12-15)
+PURPOSE: nothing declared stays silent. For each of the 39 non-text types the catalogue (tools/calibration/node_type_catalogue.py) counted as never built, this records what was done or why a construction site is not the answer, so a later pass judges it again. Text's 146 grammar types are built at run time from the model's grammar tree (json_to_grammar_node). Supersedes nothing; read by the passes (master prompt 3b) and the register.
+RULE: a node exists because a stated or computed value implies it. A time series is NOT one node per sample (the hyperspectral explosion: 3,400 nodes from one spectrum); the series is an attribute of ONE node.
+| modality | type | decision |
+|---|---|---|
+| audio | Event | BUILT 2026-12-15: audio_events is a typed list (one Event node per detected event) |
+| depth | PointCloudNode | BUILT 2026-12-15: each point cluster is a sub-cloud node (typed list point_clusters) |
+| proteomics | OrthologNode | BUILT 2026-12-15: each ortholog relation is a node (typed list orthologs), beside the edge |
+| depth | NormalVectorField | construction needs the nested DepthStatedLinks.cluster_normals: explicit code, NOT yet written |
+| IMU | BodySegmentNode | nested in ArticulatedBodyModel.segments: explicit code, NOT yet written |
+| biology | SignalingEventNode | nested in StatedCorrelation.cell_signaling_events: explicit code, NOT yet written |
+| audio | Note | notes are nested in MelodyAnalysis.notes (a melody can hold hundreds): decide per melody whether a note is a node or an attribute of the melody node; NOT yet decided |
+| BCI | CSPComponentNode | DUPLICATE of CspFilterNode (built for every CSP component 2026-12-15): never built, ledgered |
+| BCI | ErrorPotentialNode | superseded by ERPComponentNode + the ErrorRelated edge from the tied epoch: never built, ledgered; an ERN / Pe component is named in the component's own name |
+| BCI | CrossModalCommandRef | placeholder reference node: replaced by the cross-modal link step (graph_crosslink writes the typed edge between the two graphs): ledgered |
+| control | CrossModalRef | same: replaced by the link step |
+| hyperspectral | CrossModalMaterialRef | same |
+| kinematics | COMTrajectoryNode | a centre-of-mass trajectory is a SERIES: one node carrying the series, not one per COMPoint; construction NOT yet written |
+| geospatial | TrajectoryPointNode | a trajectory fix per sample would explode a series: ONE trajectory node carries the points; per-fix nodes only for stated points of interest |
+| geospatial | NetworkNodeGeo / NetworkEdgeGeo | nodes / edges of a road network (GeoGraphNode / GeoGraphEdge): explicit code, NOT yet written |
+| radar | RangeDopplerCell / SARImagePatch / BeamPattern / InterferenceSource | cells of a range-Doppler map are a grid (an attribute of the map node); SAR patch needs an image tile definition; beam pattern and interference need stated antenna / spectrum data the analysis does not hold: NOT built, data absent |
+| sonar | SideScanStripe / SASImagePatch / GeographicLocation | stripes and patches need the image tiling; location needs stated navigation: NOT built, data absent unless the file states it |
+| sound | TemporalContextNode / GeographicLocationNode | need a stated recording time of day / site coordinates (metadata); geographic_range_note is free text: NOT built until a stated value exists |
+| thermal | GeographicLocationNode | EXIF GPS when the file states it (exif.rs): to build; NOT yet written |
+| haptic | SensorGeometryNode | needs the stated sensor description, not contact geometry: NOT built, data absent |
+| electromagnetic | FrequencyAllocationNode | a regulatory allocation lookup (a table of band owners), not measured occupancy: needs a vetted source: NOT built |
+| IMU | MagneticFieldNode | needs stated magnetometer channels in the analysis: NOT built, data absent |
+| CAD | JointGeometryNode | abstracted joint for kinematics: needs the CAD-to-kinematics link (cross-modal): NOT built |
+| chemistry | Bond / Property | bonds are EDGES and properties are node attributes: the declared types are duplicates; decide in pass 2 (never deleted: legacy) |
+| code | Module / Block | Module needs the project's module structure (one per file / crate), Block the AST block: NOT yet built |
+| eeg | ERP | ERP(ERPResult) needs the epoched event-related average: NOT built |
+| 3D | Sound | needs a stated sound object in the scene (sound_path): NOT yet written |
+| image | Quality | quality metrics (sharpness, noise) would be computed: NOT yet written |
+| math | Superscript | the structure parser represents powers as its own typed nodes; the older declared type is a duplicate to decide in pass 2 |

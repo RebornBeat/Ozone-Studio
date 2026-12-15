@@ -1519,8 +1519,8 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("registrations", "RegistrationResultNode")]);
-    let supplied = supplied_records::records(&analysis, &["classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations"]);
+    supplied_records::typed(&[("registrations", "RegistrationResultNode"), ("point_clusters", "PointCloudNode")]);
+    let supplied = supplied_records::records(&analysis, &["classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "point_clusters"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<DepthGraphNode> = Vec::new();
