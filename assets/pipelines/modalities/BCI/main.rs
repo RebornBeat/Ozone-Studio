@@ -2089,7 +2089,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("BCI create_graph: supplied records not drawn: {e}");
+        save_errors.push(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("bci save_graph failed: file=assets/pipelines/modalities/BCI/main.rs container={} stage=enriched error={e}", final_graph.graph_id);

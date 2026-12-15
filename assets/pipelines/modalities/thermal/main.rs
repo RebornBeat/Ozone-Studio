@@ -26,6 +26,10 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Thermal/
 
+#[path = "../../shared/exif.rs"]
+mod exif;
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -211,12 +215,17 @@ pub enum SimulationThermalFormat { Fluent_CAS, OpenFOAM, ANSYS_RST, FEniCS_HDF5,
 pub struct ThermalSensor {
     pub manufacturer: String,
     pub model: String,
+    #[serde(deserialize_with = "crate::nan_null::pair", default)]
     pub spectral_range_um: (f32, f32),   // e.g. (8.0, 14.0) for LWIR
     pub resolution: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub pixel_pitch_um: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub netd_mk: f32,                    // noise equivalent temperature difference in mK
     pub detector_type: ThermalDetectorType,
+    #[serde(deserialize_with = "crate::nan_null::pair", default)]
     pub fov_deg: (f32, f32),             // horizontal, vertical
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub focal_length_mm: f32,
 }
 
@@ -231,28 +240,42 @@ pub struct ThermalCalibration {
     pub calibration_date: String,
     pub reference_blackbody_temp_k: Vec<f32>,
     pub polynomial_coefficients: Vec<f64>,   // ADC → temperature polynomial
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub atmospheric_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub relative_humidity_percent: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub object_distance_m: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub emissivity_assumed: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub reflected_temp_k: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RadiometricCoefficients {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub planck_r1: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub planck_r2: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub planck_b: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub planck_f: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub planck_o: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub atmospheric_trans: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub emissivity: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalBandAssignment {
     pub band_number: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub center_wavelength_um: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub bandwidth_um: f32,
     pub temperature_range_k: (f32, f32),
 }
@@ -263,6 +286,7 @@ pub struct TempSensorPosition {
     pub location_description: String,
     pub pixel_x: Option<u32>,
     pub pixel_y: Option<u32>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_location: Option<[f64; 3]>,
 }
 
@@ -332,10 +356,15 @@ pub struct ThermalAnalysisResult {
     pub sensor_info: Option<ThermalSensor>,
 
     // TEMPERATURE STATISTICS
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub std_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub median_temp_k: f32,
     pub temperature_histogram: Vec<(f32, u32)>,   // (temp_k, pixel_count)
 
@@ -385,7 +414,9 @@ pub enum ThermalBand {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GeoExtent {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_lat: f64, pub max_lat: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_lon: f64, pub max_lon: f64,
 }
 
@@ -394,11 +425,16 @@ pub struct GeoExtent {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalHotspot {
     pub hotspot_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub background_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub delta_t_k: f32,            // above background
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_location: Option<[f64; 2]>,
     pub area_pixels: u32,
     pub area_m2: Option<f32>,
@@ -419,11 +455,16 @@ pub enum HotspotClass {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalColdspot {
     pub coldspot_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub background_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub delta_t_k: f32,            // below background (negative value)
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_location: Option<[f64; 2]>,
     pub area_pixels: u32,
     pub area_m2: Option<f32>,
@@ -444,11 +485,15 @@ pub enum ThermalRegionShape { #[default] Circular, Elongated, Irregular, Linear,
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalGradient {
     pub gradient_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub gradient_magnitude_k_per_m: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub gradient_direction_deg: f32,    // 0=right, 90=up
     pub start_pixel: (u32, u32),
     pub end_pixel: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub end_temp_k: f32,
     pub physical_interpretation: Option<String>,  // e.g. "thermal bridge", "insulation edge"
 }
@@ -456,6 +501,7 @@ pub struct ThermalGradient {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IsothermalContour {
     pub contour_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub temperature_k: f32,
     pub pixel_chain: Vec<(u32, u32)>,   // ordered pixel boundary
     pub area_enclosed_pixels: u32,
@@ -470,11 +516,14 @@ pub struct ThermalMaterialZone {
     pub zone_id: u64,
     pub material_class: ThermalMaterialClass,
     pub inferred_material: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub emissivity_estimate: f32,
     pub thermal_diffusivity: Option<f64>,  // m²/s
     pub representative_pixel: (u32, u32),
     pub area_pixels: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub temp_stability: f32,               // 0=volatile, 1=stable
     pub cross_modal_notes: Vec<String>,
 }
@@ -492,6 +541,7 @@ pub struct EmissivityMap {
     pub width_pixels: u32,
     pub height_pixels: u32,
     pub emissivity_grid: Vec<Vec<f32>>,    // 0.0–1.0 per pixel
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_emissivity: f32,
     pub method: EmissivityMethod,
 }
@@ -505,7 +555,9 @@ pub enum EmissivityMethod {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LandSurfaceTemp {
     pub lst_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_lst_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_lst_k: f32, pub max_lst_k: f32,
     pub urban_heat_island_delta_k: Option<f32>,
     pub lst_grid: Vec<Vec<f32>>,           // corrected LST per pixel
@@ -518,9 +570,13 @@ pub struct LandSurfaceTemp {
 pub struct ThermalAnomaly {
     pub anomaly_id: u64,
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_location: Option<[f64; 2]>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub anomaly_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub background_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub delta_t_k: f32,
     #[serde(default)]
     pub anomaly_score: Option<f32>,        // absent: exceeding the threshold is yes/no (the old ratio was always 1.0)
@@ -549,9 +605,13 @@ pub enum ThermalAnomalyMethod {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalFrameSummary {
     pub frame_index: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_temp_k: f32,
     pub hotspot_count: u32,
     pub anomaly_count: u32,
@@ -563,7 +623,9 @@ pub struct TemporalTrend {
     pub region: Option<PixelRegion>,
     pub time_series_k: Vec<(f32, f32)>,    // (time_sec, temp_k)
     pub trend_type: ThermalTrendType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub rate_k_per_sec: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub r_squared: f32,
     pub interpretation: String,
 }
@@ -587,7 +649,9 @@ pub struct HeatFluxMap {
     pub map_id: u64,
     pub width_pixels: u32, pub height_pixels: u32,
     pub flux_grid_w_per_m2: Vec<Vec<f32>>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_flux_w_per_m2: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_flux_w_per_m2: f32,
     pub total_power_estimate_w: Option<f32>,
     pub stefan_boltzmann_used: bool,
@@ -597,10 +661,15 @@ pub struct HeatFluxMap {
 pub struct HeatSource {
     pub source_id: u64,
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_location: Option<[f64; 2]>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub temperature_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub estimated_power_w: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub area_m2: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub emissivity: f32,
     pub source_class: HotspotClass,
 }
@@ -612,10 +681,14 @@ pub struct BiologicalThermalSignature {
     pub signature_id: u64,
     pub organism_type: BiologicalOrganismType,
     pub core_temp_k: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub surface_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub ambient_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub delta_t_k: f32,
     pub heat_loss_estimate_w: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub symmetry_score: f32,             // bilateral thermal symmetry (0=asymmetric, 1=symmetric)
     pub pixel_location: (u32, u32),
     pub body_region: Option<String>,     // "head", "thorax", "extremity", etc.
@@ -632,6 +705,7 @@ pub enum BiologicalOrganismType {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TempReference {
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub known_temp_k: f32,
     pub material: Option<String>,
 }
@@ -642,9 +716,13 @@ pub enum ThermalFusionMethod { Alpha_Blend, Colormapped_Overlay, Edge_Enhanced, 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalFrame {
     pub frame_index: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_temp_k: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_temp_k: f32,
     pub hotspot_count: u32,
 }
@@ -657,6 +735,8 @@ pub struct ThermalFrame {
 pub enum ThermalNodeType {
     /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
     SuppliedRecord,
+    /// One region of the temperature grid (hot / cold connected components and the grid they sit in).
+    RegionNode,
     #[default] ThermalScene,             // root
     ThermalImageNode,                    // a single thermal frame
     HotspotNode,                         // thermal hotspot
@@ -691,6 +771,7 @@ pub struct ThermalGraphNode {
     pub area_pixels: Option<u32>,
     pub area_m2: Option<f32>,
     pub pixel_location: Option<(u32, u32)>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_location: Option<[f64; 2]>,
     pub emissivity: Option<f32>,
     pub thermal_class: Option<String>,
@@ -702,6 +783,7 @@ pub struct ThermalGraphNode {
     #[serde(default)]
     pub visible_pixel: Option<(u32, u32)>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::nan_null::maybe")]
     pub visible_rgb: Option<[f32; 3]>,
     #[serde(default)]
     pub visible_luminance: Option<f32>,
@@ -716,6 +798,7 @@ pub struct ThermalGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -777,6 +860,7 @@ pub struct ThermalGraphEdge {
     pub edge_id: u64,
     pub from_node: u64, pub to_node: u64,
     pub edge_type: ThermalEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
@@ -1802,7 +1886,16 @@ fn read_temperature_log(path: &str, positions: &[TempSensorPosition]) -> Result<
 /// Temperatures of a FLIR radiometric JPEG, their statistics, and (asked for) the hot / cold regions.
 fn analyze_flir(executor: &PipelineExecutor, path: &str, regions: bool) -> Result<ThermalAnalysisResult, String> {
     let f = flir::read(path)?;
-    thermal_statistics(executor, format!("FLIR Radiometric: {path}"), f.width, f.height, f.temps_k, Some(f.constants), regions)
+    let mut out = thermal_statistics(executor, format!("FLIR Radiometric: {path}"), f.width, f.height, f.temps_k, Some(f.constants), regions)?;
+    // the camera and capture time the file's own EXIF states (2026-12-14: both were left empty); quantities it does not state stay unknown
+    let tags = exif::parse_exif(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?);
+    let tag = |k: &str| tags.get(k).and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let sensor_info = (tag("make").is_some() || tag("model").is_some()).then(|| ThermalSensor {
+        manufacturer: tag("make").unwrap_or_default(), model: tag("model").unwrap_or_default(), resolution: (out.width_pixels, out.height_pixels),
+        spectral_range_um: (f32::NAN, f32::NAN), pixel_pitch_um: f32::NAN, netd_mk: f32::NAN, fov_deg: (f32::NAN, f32::NAN), focal_length_mm: f32::NAN, ..Default::default() });
+    out.acquisition_time = tag("datetime_original").or_else(|| tag("datetime"));
+    out.sensor_info = sensor_info;
+    Ok(out)
 }
 
 /// Statistics, 1 K histogram and (asked for) the hot / cold region graph of a temperature grid in kelvin.
@@ -1839,7 +1932,8 @@ fn thermal_statistics(executor: &PipelineExecutor, source: String, width: u32, h
 
 async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram"]);
+    let region_graph = analysis.region_graph.clone();
+    let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram", "calibration_constants"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThermalGraphNode> = Vec::new();
@@ -2304,7 +2398,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
 
     let mut final_graph = ThermalGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("thermal create_graph: supplied records not drawn: {e}");
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
+    }
+    if let Some(regions) = region_graph.as_ref().map(|r| &r["graph"]) {
+        if let Err(e) = supplied_records::draw_regions(&mut final_graph.nodes, &mut final_graph.edges, final_graph.root_node_id, regions, "RegionNode") {
+            save_error.get_or_insert(format!("regions not drawn: {e}"));
+        }
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("thermal create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);

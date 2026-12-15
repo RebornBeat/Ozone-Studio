@@ -1197,6 +1197,8 @@ pub enum ViewportMode { Solid, Wireframe, Material, Rendered, Graph, Spatial }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub enum ThreeDNodeType {
+    /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] Scene, Collection, Object, Mesh, Vertex, Edge, Face, Loop,
     Curve, Spline, Surface, Metaball, Volume, GreasePencilLayer,
     Armature, Bone, Constraint, ShapeKey, VertexGroup, Lattice,
@@ -1912,7 +1914,7 @@ async fn create_graph(
     run_judge: bool,
 ) -> ThreeDModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "speakers", "surfaces", "tracking_markers", "volumes"]);
+    let supplied = supplied_records::records(&analysis, &["compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "speakers", "surfaces", "tracking_markers", "volumes", "unit_system"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThreeDGraphNode> = Vec::new();
@@ -2645,7 +2647,7 @@ async fn create_graph(
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("3D create_graph: supplied records not drawn: {e}");
+        save_errors.push(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("3D save_graph failed: file=assets/pipelines/modalities/3D/main.rs container={graph_id} stage=enriched error={e}");

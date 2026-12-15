@@ -36,6 +36,38 @@ pub fn records<A: Serialize>(analysis: &A, fields: &[&str]) -> Vec<(String, Valu
     out
 }
 
+/// Bring a region graph (`{nodes: [{key, kind, label, parent, attributes}]}`, parents by key) into a modality graph as nodes of
+/// `node_type`, each under its parent region, the top ones under the root; the content carries label, kind and attributes.
+pub fn draw_regions<N, E>(nodes: &mut Vec<N>, edges: &mut Vec<E>, root: u64, graph: &Value, node_type: &str) -> Result<usize, String>
+where
+    N: Serialize + DeserializeOwned,
+    E: Serialize + DeserializeOwned,
+{
+    let Some(regions) = graph.get("nodes").and_then(|n| n.as_array()).filter(|r| !r.is_empty()) else { return Ok(0) };
+    let records: Vec<(String, Value)> = regions.iter().map(|r| ("region".to_string(), r.clone())).collect();
+    let (first_node, first_edge) = (nodes.len(), edges.len());
+    draw(nodes, edges, Some(root), &records)?;
+    let value = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    let mut ids = std::collections::HashMap::new();
+    for (node, region) in nodes[first_node..].iter().zip(regions) {
+        let id = value(serde_json::to_value(node))?.get("node_id").and_then(|i| i.as_u64()).ok_or("region node without id")?;
+        ids.insert(region["key"].as_str().unwrap_or_default().to_string(), id);
+    }
+    for (node, region) in nodes[first_node..].iter_mut().zip(regions) {
+        let mut v = value(serde_json::to_value(&*node))?;
+        v["node_type"] = json!(node_type);
+        v["content"] = json!(format!("{} [{}] {}", region["label"].as_str().unwrap_or("region"), region["kind"].as_str().unwrap_or(""), region["attributes"]));
+        *node = serde_json::from_value(v).map_err(|e| format!("region node: {e}"))?;
+    }
+    for (edge, region) in edges[first_edge..].iter_mut().zip(regions) {
+        let Some(parent) = region["parent"].as_str().and_then(|k| ids.get(k)) else { continue };
+        let mut v = value(serde_json::to_value(&*edge))?;
+        for key in ["from_node", "from_node_id", "source_node", "source", "from"] { if v.get(key).is_some() { v[key] = json!(parent); } }
+        *edge = serde_json::from_value(v).map_err(|e| format!("region edge: {e}"))?;
+    }
+    Ok(records.len())
+}
+
 /// A node of this graph's own node type, made from an existing node's shape: the record is its content, nothing of the template's own description is carried over.
 fn node_like(template: &Value, node_id: u64, field: &str, index: usize, text: &str) -> Value {
     let mut node = template.clone();
@@ -95,7 +127,7 @@ where
     let mut next_node = values.iter().filter_map(id_of).max().unwrap_or(root_id) + 1;
     let edge_values: Vec<Value> = edges.iter().map(|e| as_json(serde_json::to_value(e))).collect::<Result<_, _>>()?;
     let mut next_edge = edge_values.iter().filter_map(|v| v.get("edge_id").or_else(|| v.get("id")).and_then(|i| i.as_u64())).max().map_or(1, |m| m + 1);
-    let edge_template = edge_values.into_iter().next().unwrap_or_else(|| json!({ "edge_id": 0, "from_node": 0, "to_node": 0, "edge_type": "Contains", "weight": 1.0, "provenance": "DerivedFromPrompt", "version": 1 }));
+    let edge_template = edge_values.into_iter().next().unwrap_or_else(|| json!({ "edge_id": 0, "from_node": 0, "to_node": 0, "edge_type": "Contains", "weight": 1.0, "provenance": "DerivedFromPrompt", "version": 1, "version_notes": [], "properties": {}, "created_by_step": null }));
     let mut seen: std::collections::HashMap<&str, usize> = Default::default();
     let mut drawn = 0;
     for (field, item) in records {

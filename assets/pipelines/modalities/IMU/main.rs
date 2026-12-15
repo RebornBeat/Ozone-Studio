@@ -26,6 +26,10 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/IMU/
 
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -309,6 +313,7 @@ pub struct IMUStream {
     pub mounting_frame: Option<[[f32; 3]; 3]>,  // rotation matrix: sensor → body segment frame
     pub file_path: Option<String>,
     pub samples: Option<Vec<IMUSample>>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sample_rate_hz: f32,
     pub sensor_model: IMUSensorModel,
 }
@@ -320,12 +325,16 @@ pub struct IMUStream {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IMUSample {
     pub sample_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
     /// Linear acceleration in m/s² (sensor frame, includes gravity unless removed)
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub accel: [f32; 3],
     /// Angular rate in rad/s (sensor frame)
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub gyro: [f32; 3],
     /// Magnetic field in µT (optional)
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub mag: Option<[f32; 3]>,
     /// Barometric pressure in Pa (optional)
     pub pressure_pa: Option<f32>,
@@ -340,6 +349,7 @@ pub struct IMUSample {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, Copy)]
 pub struct Quaternion {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub w: f32, pub x: f32, pub y: f32, pub z: f32,
 }
 
@@ -381,12 +391,17 @@ impl Quaternion {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IMUCalibration {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub accel_bias: [f32; 3],           // m/s²
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub gyro_bias: [f32; 3],            // rad/s
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub accel_scale: Option<[f32; 3]>,  // needs several poses; absent otherwise
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub gyro_scale: Option<[f32; 3]>,
     pub accel_misalignment: [[f32; 3]; 3],   // 3×3 misalignment matrix
     pub gyro_misalignment: [[f32; 3]; 3],
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub mag_hard_iron: Option<[f32; 3]>,
     pub mag_soft_iron: Option<[[f32; 3]; 3]>,
     pub calibration_temperature_c: Option<f32>,
@@ -409,8 +424,11 @@ impl Default for IMUCalibration {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RotationSequence {
     pub axis: char,                    // 'x', 'y', or 'z'
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub end_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub expected_angle_deg: f32,
 }
 
@@ -428,9 +446,12 @@ pub enum IntegrationMethod { #[default] Trapezoidal, RK4, Verlet }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PlatformState {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position: [f64; 3],            // m (ENU or NED frame)
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub velocity: [f32; 3],            // m/s
     pub orientation: Quaternion,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
     pub frame: CoordinateFrame,
 }
@@ -445,6 +466,7 @@ pub struct AHRSOutput {
     pub sample_count: u32,
     pub attitudes: Vec<AttitudeEstimate>,
     pub final_attitude: Quaternion,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub rms_gyro_bias: Option<[f32; 3]>,
     pub converged: Option<bool>,
     pub convergence_time_sec: Option<f32>,
@@ -452,9 +474,12 @@ pub struct AHRSOutput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AttitudeEstimate {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
     pub quaternion: Quaternion,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub euler_deg: [f32; 3],           // [roll, pitch, yaw]
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub uncertainty_deg: Option<[f32; 3]>,
 }
 
@@ -463,7 +488,9 @@ pub struct TrajectoryEstimate {
     pub trajectory_id: u64,
     pub method: IntegrationMethod,
     pub waypoints: Vec<TrajectoryWaypoint>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_distance_m: f32,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub final_position: [f64; 3],
     pub position_drift_m: Option<f32>,      // if ground truth known
     pub used_zupt: bool,
@@ -472,10 +499,14 @@ pub struct TrajectoryEstimate {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TrajectoryWaypoint {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub velocity: [f32; 3],
     pub orientation: Quaternion,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub accel_body: [f32; 3],
     pub is_stationary: bool,
 }
@@ -483,7 +514,9 @@ pub struct TrajectoryWaypoint {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ZuptEvent {
     pub event_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_sec: f64, pub end_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub velocity_correction: [f32; 3],
 }
 
@@ -509,6 +542,7 @@ pub struct MotionClassificationResult {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MotionWindow {
     pub window_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_sec: f64, pub end_sec: f64,
     pub motion_class: MotionClass,
     pub features: MotionFeatures,
@@ -523,13 +557,19 @@ pub enum MotionClass {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MotionFeatures {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub accel_mean: [f32; 3], pub accel_std: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub gyro_mean: [f32; 3], pub gyro_std: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub accel_magnitude_mean: f32, pub accel_magnitude_std: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub jerk_magnitude_mean: f32,
     pub dominant_freq_hz: Option<f32>,
     pub spectral_entropy: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub zero_crossing_rate: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub signal_magnitude_area: f32,
 }
 
@@ -547,9 +587,12 @@ pub enum EventType {
 pub struct IMUEvent {
     pub event_id: u64,
     pub event_type: EventType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
     pub duration_sec: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub magnitude: f32,                // peak acceleration or rotation magnitude
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub axis: Option<[f32; 3]>,        // principal axis of event
     pub impact_force_estimate_n: Option<f32>,
     pub height_estimate_m: Option<f32>,  // for jumps/falls
@@ -561,10 +604,14 @@ pub struct IMUEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ShockEvent {
     pub shock_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_g: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_ms: f32,
     pub srs_g: Vec<(f32, f32)>,        // shock response spectrum: (freq_hz, g)
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub axis: [f32; 3],
     pub half_sine_equivalent_ms: Option<f32>,
 }
@@ -585,10 +632,15 @@ pub struct IMUVibrationSpectrum {
     pub method: SpectrumMethod,
     pub freq_bins_hz: Vec<f32>,
     pub psd_g2_per_hz: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_freq_hz: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_psd_g2_per_hz: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub rms_g: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub grms: f32,                     // overall G RMS
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub bandwidth_hz: f32,
     pub dominant_harmonics: Vec<f32>,
 }
@@ -634,16 +686,23 @@ pub struct JointAngleEstimate {
     pub joint_id: String,
     pub joint_type: JointType,
     pub angles_deg: Vec<JointAngleSample>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_angle_deg: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub range_of_motion_deg: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_angular_velocity_deg_per_sec: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct JointAngleSample {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub angle_deg: f32,                // for hinge joints
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub angles_3d_deg: Option<[f32; 3]>, // for ball-socket
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub angular_velocity_deg_per_sec: f32,
 }
 
@@ -662,18 +721,28 @@ pub struct IMUAnalysisResult {
 
     // RAW / CALIBRATED
     pub sample_count: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sample_rate_hz: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f32,
     pub calibration: Option<IMUCalibration>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub accel_range_g: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub gyro_range_dps: f32,
 
     // STATISTICS
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub accel_mean: [f32; 3], pub accel_std: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub gyro_mean: [f32; 3], pub gyro_std: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub mag_mean: Option<[f32; 3]>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_accel_g: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_gyro_dps: f32,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub estimated_gravity: [f32; 3],
 
     // AHRS
@@ -710,6 +779,8 @@ pub struct IMUAnalysisResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum IMUNodeType {
+    /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] IMUScene,                // root
     RawSampleWindow,                    // time window of raw IMU samples
     AttitudeEstimateNode,               // AHRS attitude at a time
@@ -739,11 +810,16 @@ pub struct IMUGraphNode {
     // IMU-SPECIFIC
     pub timestamp_sec: Option<f64>,
     pub duration_sec: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub accel: Option<[f32; 3]>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub gyro: Option<[f32; 3]>,
     pub quaternion: Option<Quaternion>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub euler_deg: Option<[f32; 3]>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub position: Option<[f64; 3]>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub velocity: Option<[f32; 3]>,
     pub magnitude: Option<f32>,
     pub dominant_freq_hz: Option<f32>,
@@ -763,6 +839,7 @@ pub struct IMUGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -819,6 +896,7 @@ pub struct IMUGraphEdge {
     pub edge_id: u64,
     pub from_node: u64, pub to_node: u64,
     pub edge_type: IMUEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
@@ -1565,6 +1643,8 @@ fn map_imu_edge_str(s: &str) -> IMUEdgeType {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64, judge_near_ties: bool) -> IMUModalityOutput {
+    // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
+    let supplied = supplied_records::records(&analysis, &["ahrs_output"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<IMUGraphNode> = Vec::new();
@@ -1967,6 +2047,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
     for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
+    if let Err(e) = supplied_records::draw(&mut nodes, &mut edges, Some(root_id), &supplied) {
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
+    }
     let mut final_graph = IMUGraph {
         graph_id, project_id, source_description: analysis.source_description,
         nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
@@ -3769,6 +3852,9 @@ fn analyze_samples(executor: &PipelineExecutor, source: &str, samples: &[IMUSamp
     if vibration {
         let accel: Vec<[f32; 3]> = samples.iter().map(|s| s.accel).collect();
         let spectrum = executor.compute_vibration_psd(&accel, rate, &VibrationAxis::Total);
+        // the recording's own figures, from that spectrum (2026-12-14: left empty beside it)
+        r.overall_grms = Some(spectrum.grms);
+        r.dominant_vibration_freq_hz = Some(spectrum.peak_freq_hz);
         r.vibration_spectra = vec![spectrum];
     }
     if classify { eprintln!("IMU: motion classification is a model call (ClassifyMotion); a file read does not run it"); }

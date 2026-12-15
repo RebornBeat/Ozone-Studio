@@ -18,6 +18,8 @@
 //! - Nodes: Recording, Channel, Event, Epoch, Band, SleepStage
 //! - Edges: Contains, RecordedBy, Precedes, ConnectedTo, OccursDuring
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod gdf;   // 2026-11-27: native GDF 2.x reader
@@ -812,6 +814,8 @@ pub struct EEGGraphNode {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum EEGNodeType {
+    /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
+    SuppliedRecord,
     Recording,
     Channel,
     Event,
@@ -2299,6 +2303,8 @@ async fn create_graph(
     project_id: u64,
     graph_name: Option<String>,
 ) -> Result<EEGGraph, String> {
+    // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
+    let supplied = supplied_records::records(&analysis, &["recording_id"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -2540,6 +2546,9 @@ async fn create_graph(
         }
     }
 
+    if let Err(e) = supplied_records::draw(&mut nodes, &mut edges, None, &supplied) {
+        eprintln!("create_graph: supplied records not drawn: {e}");
+    }
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     Ok(EEGGraph {

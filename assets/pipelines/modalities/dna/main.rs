@@ -17,6 +17,8 @@
 //! - Nodes: Sequence, Gene, Feature, Exon, Intron, Variant, Motif, Protein
 //! - Edges: Contains, TranscribesTo, TranslatesTo, Overlaps, RegulatedBy
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -835,6 +837,8 @@ impl SequencePosition {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum DNANodeType {
+    /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
+    SuppliedRecord,
     Sequence,
     Gene,
     Exon,
@@ -2937,6 +2941,8 @@ async fn create_graph(
     graph_name: Option<String>,
     run_judge: bool,
 ) -> Result<DNAGraph, String> {
+    // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
+    let supplied = supplied_records::records(&analysis, &["metadata", "sequence", "sequence_id"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -3179,6 +3185,9 @@ async fn create_graph(
         }
     }
 
+    if let Err(e) = supplied_records::draw(&mut nodes, &mut edges, None, &supplied) {
+        eprintln!("create_graph: supplied records not drawn: {e}");
+    }
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     // JUDGED RELATIONS (2026-12-03). Regulates (+ its inverse RegulatedBy): each promoter / enhancer feature is nominated with the nearest gene that starts downstream of it on

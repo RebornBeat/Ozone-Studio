@@ -2368,7 +2368,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("kinematics create_graph: supplied records not drawn: {e}");
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("kinematics create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);

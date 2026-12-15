@@ -1545,7 +1545,7 @@ async fn create_graph(
     run_judge: bool,
 ) -> RadarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells"]);
+    let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<RadarGraphNode> = Vec::new();
@@ -2426,7 +2426,7 @@ async fn create_graph(
         }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("radar create_graph: supplied records not drawn: {e}");
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
 
     if let Err(e) = executor.save_graph(&final_graph) {

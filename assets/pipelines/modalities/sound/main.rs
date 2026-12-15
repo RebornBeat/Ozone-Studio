@@ -2211,7 +2211,7 @@ async fn create_graph(
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("sound create_graph: supplied records not drawn: {e}");
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sound create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);

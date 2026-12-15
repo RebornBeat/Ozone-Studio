@@ -1980,7 +1980,7 @@ fn map_net_edge_str(s: &str) -> NetworkEdgeType {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResult, project_id: u64) -> NetworkModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["as_paths", "network_segments", "overlay_networks", "wireless_aps"]);
+    let supplied = supplied_records::records(&analysis, &["as_paths", "network_segments", "overlay_networks", "wireless_aps", "capture_timestamp"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<NetworkGraphNode> = Vec::new();
@@ -2591,7 +2591,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("network create_graph: supplied records not drawn: {e}");
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("network create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);

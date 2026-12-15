@@ -3523,7 +3523,7 @@ impl CodeModalityPipeline {
 
     async fn create_graph(&self, analysis: CodeAnalysisResult, project_id: u64, link_to_existing: bool, judge: bool) -> CodeModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["call_sequence", "entry_points"]);
+    let supplied = supplied_records::records(&analysis, &["call_sequence", "entry_points", "comments", "complexity_metrics"]);
         let graph_id = self.generate_graph_id();
         // Extracted to build_graph_nodes_edges (task 65) so update_graph can
         // genuinely re-derive a graph's nodes/edges from re-analyzed content

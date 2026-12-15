@@ -25,6 +25,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Haptic/
 
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -256,7 +258,9 @@ pub struct HapticChannel {
     pub channel_name: String,
     pub channel_type: HapticChannelType,
     pub unit: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub range_min: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub range_max: f32,
 }
 
@@ -273,16 +277,23 @@ pub enum HapticChannelType {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PressureMap {
     pub map_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
     pub rows: u32,
     pub cols: u32,
     /// Row-major: pressures in Pa or normalized 0–1
     pub pressure_values: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_pressure: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_pressure: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_area_mm2: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub center_of_pressure: Option<[f32; 2]>,   // (row, col) sub-pixel
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sensor_pitch_mm: f32,                   // distance between taxels
     pub is_normalized: bool,
 }
@@ -317,21 +328,31 @@ pub struct TactileScan {
     pub scan_id: u64,
     pub sensor_model: TactileSensorModel,
     pub frames: Vec<PressureMap>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sample_rate_hz: f32,
     pub scan_velocity_mm_per_sec: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub normal_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub scan_direction: Option<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FTSample {
     pub sample_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub force_x_n: f32, pub force_y_n: f32, pub force_z_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub torque_x_nm: f32, pub torque_y_nm: f32, pub torque_z_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_torque_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub contact_point: Option<[f32; 3]>,
     pub wrench_in_world: bool,
 }
@@ -346,7 +367,9 @@ impl FTSample {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SensorGeometry {
     pub rows: u32, pub cols: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub pitch_mm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_area_mm2: f32,
     pub sensor_shape: SensorShape,
     pub curvature_radius_mm: Option<f32>,
@@ -381,6 +404,7 @@ pub struct TextureReference {
     pub texture_id: u64,
     pub material_name: String,
     pub surface_finish: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub roughness_ra_um: f32,
     pub feature_vector: Vec<f32>,
 }
@@ -428,19 +452,26 @@ pub struct HapticAnalysisResult {
 
     // PRESSURE / FORCE
     pub pressure_maps: Vec<PressureMap>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_pressure_pa: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_contact_pressure_pa: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_contact_area_mm2: f32,
     pub pressure_distribution: PressureDistribution,
 
     // FORCE-TORQUE
     pub ft_sequence: Vec<FTSample>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_torque_nm: f32,
     /// mean Fz: the sensor's z axis is taken as the contact normal
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_normal_force_n: f32,
     /// mean force magnitude √(Fx² + Fy² + Fz²)
     #[serde(default)]
+    #[serde(deserialize_with = "crate::nan_null::one")]
     pub mean_total_force_n: f32,
     pub force_profiles: Vec<ForceProfile>,
     pub torque_profiles: Vec<TorqueProfile>,
@@ -449,6 +480,7 @@ pub struct HapticAnalysisResult {
     pub shear_force_vectors: Vec<ShearVector>,
     pub slip_events: Vec<SlipEvent>,
     pub friction_coefficient: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub slip_ratio: f32,
 
     // VIBRATION / TEXTURE
@@ -474,7 +506,9 @@ pub struct HapticAnalysisResult {
     pub grip_analysis: Option<GripAnalysis>,
 
     // METADATA
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sample_rate_hz: f32,
     pub processing_notes: Vec<String>,
     /// 2026-12-03: relationships the input STATES that no other field carries (see `HapticStatedLinks`)
@@ -489,18 +523,27 @@ pub struct HapticAnalysisResult {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ContactEvent {
     pub event_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub end_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f32,
     pub contact_type: ContactType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub impulse_ns: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_area_mm2: f32,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub center_of_pressure: Option<[f32; 2]>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub contact_location_world: Option<[f32; 3]>,
     pub object_surface_id: Option<u64>,
     pub pre_contact_velocity_ms: Option<f32>,
     pub impact_force_n: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub normal_direction: Option<[f32; 3]>,
 }
 
@@ -515,8 +558,11 @@ pub enum ContactType {
 pub struct ContactPhase {
     pub phase_id: u64,
     pub phase_type: ContactPhaseType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub end_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_force_n: f32,
     pub description: String,
 }
@@ -529,11 +575,14 @@ pub enum ContactPhaseType {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PressureDistribution {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub uniformity_index: f32,          // 0=concentrated, 1=perfectly uniform
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_to_mean_ratio: f32,
     pub contact_ellipse_major_mm: Option<f32>,
     pub contact_ellipse_minor_mm: Option<f32>,
     pub eccentricity: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub skewness: [f32; 2],             // (row_skew, col_skew) of pressure distribution
 }
 
@@ -543,9 +592,13 @@ pub struct ForceProfile {
     pub axis: ForceAxis,
     pub timestamps_sec: Vec<f32>,
     pub values_n: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub rms_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub impulse_ns: f32,
     pub rise_time_sec: Option<f32>,
     pub fall_time_sec: Option<f32>,
@@ -563,31 +616,43 @@ pub struct TorqueProfile {
     pub axis: ForceAxis,
     pub timestamps_sec: Vec<f32>,
     pub values_nm: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_nm: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ShearVector {
     pub vector_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub shear_x_n: f32, pub shear_y_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub normal_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub shear_magnitude_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub direction_deg: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub friction_utilization: f32,      // ratio: shear/mu*normal, 0–1 (1 = about to slip)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SlipEvent {
     pub slip_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f32,
     pub slip_type: SlipType,
     pub slip_velocity_mm_per_sec: Option<f32>,
     pub slip_direction_deg: Option<f32>,
     pub pre_slip_friction_coeff: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub normal_force_at_slip_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub shear_force_at_slip_n: f32,
 }
 
@@ -601,11 +666,16 @@ pub enum SlipType { #[default] Unknown, TranslationalSlip, RotationalSlip, Incip
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VibrationEvent {
     pub event_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f32,
     pub trigger: VibrationTrigger,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_amplitude: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub rms_amplitude: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub dominant_freq_hz: f32,
     pub contact_force_n: Option<f32>,
     pub associated_texture_id: Option<u64>,
@@ -623,8 +693,11 @@ pub struct VibrationSpectrum {
     pub method: SpectrumMethod,
     pub freq_bins_hz: Vec<f32>,
     pub power_db: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_freq_hz: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_power_db: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub bandwidth_hz: f32,
     pub contact_force_n: Option<f32>,
     pub scan_velocity_mm_per_sec: Option<f32>,
@@ -641,7 +714,9 @@ pub enum SpectrumMethod { #[default] FFT, Welch, STFT, CWT, Hilbert_Huang }
 pub struct TextureDescriptor {
     pub descriptor_id: u64,
     pub method: TextureClassificationMethod,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub roughness_ra_um: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub roughness_rz_um: f32,
     pub spatial_period_mm: Option<f32>,
     pub dominant_direction_deg: Option<f32>,
@@ -658,6 +733,7 @@ pub struct TextureClassification {
     pub surface_finish: String,
     pub roughness_class: RoughnessClass,
     pub method: TextureClassificationMethod,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub match_score: f32,
     pub top_candidates: Vec<(String, f32)>,
     /// E10 §A 47 (2026-12-01): the reference-material judgements made (nearest |ΔRa| first, until one is judged a match); empty = not judged
@@ -702,6 +778,7 @@ pub struct MaterialCandidate {
     pub candidate_id: u64,
     pub material_name: String,
     pub category: MaterialCategory,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub match_score: f32,
     pub supporting_evidence: Vec<String>,
     pub youngs_modulus_estimate_pa: Option<f64>,
@@ -722,23 +799,34 @@ pub enum MaterialCategory {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DeformationMap {
     pub map_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub timestamp_sec: f64,
     pub rows: u32, pub cols: u32,
     pub displacement_mm: Vec<f32>,          // per-taxel deformation depth
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_deformation_mm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_deformation_mm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sensor_pitch_mm: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ContactGeometry {
     pub geometry_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_area_mm2: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_ellipse_major_mm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_ellipse_minor_mm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_ellipse_angle_deg: f32,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub center_of_pressure: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub normal_direction: [f32; 3],
     pub contact_polygon_mm: Vec<[f32; 2]>,
     pub edge_contacts: Vec<EdgeContact>,
@@ -752,8 +840,11 @@ pub enum ContactGeometryType { #[default] FullFace, Edge, Corner, Pinch, Wrap, L
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct EdgeContact {
     pub edge_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub location: [f32; 2],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub orientation_deg: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub force_concentration: f32,
 }
 
@@ -767,11 +858,15 @@ pub struct GripAnalysis {
     pub grasp_type: GraspType,
     pub num_contact_points: u32,
     pub contact_points: Vec<ContactPoint>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub grip_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub grip_stability: f32,                // 0–1, higher = more stable
     pub force_closure: bool,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub grasp_quality_metric: f32,
     pub object_pose_estimate: Option<ObjectPoseEstimate>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub slip_margin: f32,                   // how far from slip (0–1)
 }
 
@@ -785,10 +880,14 @@ pub enum GraspType {
 pub struct ContactPoint {
     pub point_id: u64,
     pub finger_id: Option<u32>,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub location_world: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub normal_force_n: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub shear_force_n: f32,
     pub friction_coefficient: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub contact_area_mm2: f32,
     pub is_slipping: bool,
     pub tactile_pattern: Option<String>,
@@ -796,9 +895,13 @@ pub struct ContactPoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ObjectPoseEstimate {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position: [f32; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub orientation_quat: [f32; 4],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub position_uncertainty_mm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub orientation_uncertainty_deg: f32,
 }
 
@@ -848,6 +951,7 @@ pub struct HapticGraphNode {
     pub stiffness_n_per_mm: Option<f32>,
     pub friction_coefficient: Option<f32>,
     pub dominant_freq_hz: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub location_world: Option<[f32; 3]>,
 
     // UNIVERSAL NODE FIELDS
@@ -860,6 +964,7 @@ pub struct HapticGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -918,6 +1023,7 @@ pub struct HapticGraphEdge {
     pub edge_id: u64,
     pub from_node: u64, pub to_node: u64,
     pub edge_type: HapticEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
@@ -1752,6 +1858,20 @@ fn force_torque_csv(text: &str, sample_rate_hz: f32) -> Result<Vec<(f64, [f32; 3
     Ok(out)
 }
 
+/// Rise and fall time of a force trace's largest excursion from its first sample: the time from 10 % to 90 % of that excursion on the way
+/// up to the peak, and from 90 % back to 10 % after it. None when the trace never gets there (it starts at the peak, or never returns).
+fn rise_fall(times: &[f32], values: &[f32]) -> (Option<f32>, Option<f32>) {
+    let Some(base) = values.first().copied() else { return (None, None) };
+    let away: Vec<f32> = values.iter().map(|v| (v - base).abs()).collect();
+    let Some((peak, top)) = away.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else { return (None, None) };
+    if top <= 0.0 { return (None, None); }
+    let last_below = |to: usize, level: f32| (0..to).rev().find(|i| away[*i] <= level);
+    let rise = last_below(peak, 0.1 * top).and_then(|a| (a..=peak).find(|i| away[*i] >= 0.9 * top).map(|b| times[b] - times[a]));
+    let start = (peak..away.len()).find(|i| away[*i] <= 0.9 * top);
+    let fall = start.and_then(|a| (a..away.len()).find(|i| away[*i] <= 0.1 * top).map(|b| times[b] - times[a]));
+    (rise, fall)
+}
+
 /// Samples → analysis. `fz` is taken as the NORMAL axis (the usual force / torque sensor convention) and the notes say so. Peaks are largest magnitudes; impulse is the
 /// trapezoidal integral over time.
 fn force_torque_analysis(samples: Vec<(f64, [f32; 3], Option<[f32; 3]>)>, profiles: bool) -> HapticAnalysisResult {
@@ -1768,7 +1888,7 @@ fn force_torque_analysis(samples: Vec<(f64, [f32; 3], Option<[f32; 3]>)>, profil
         ForceProfile {
             profile_id: id, axis, timestamps_sec: times.clone(), peak_n: values.iter().fold(0.0f32, |a, v| a.max(v.abs())), mean_n: values.iter().sum::<f32>() / n,
             rms_n: (values.iter().map(|v| v * v).sum::<f32>() / n).sqrt(), impulse_ns: (1..values.len()).map(|i| 0.5 * (values[i] + values[i - 1]) * (times[i] - times[i - 1])).sum(),
-            values_n: values, rise_time_sec: None, fall_time_sec: None, profile_type: ForceProfileType::Generic,
+            rise_time_sec: rise_fall(&times, &values).0, fall_time_sec: rise_fall(&times, &values).1, values_n: values, profile_type: ForceProfileType::Generic,
         }
     };
     let n = ft_sequence.len().max(1) as f32;
@@ -2301,7 +2421,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
 
     let mut final_graph = HapticGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("haptic create_graph: supplied records not drawn: {e}");
+        save_errors.push(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("haptic save_graph failed: file=assets/pipelines/modalities/haptic/main.rs container={} stage=enriched error={e}", final_graph.graph_id);

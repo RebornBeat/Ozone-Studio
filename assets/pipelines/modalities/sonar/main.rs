@@ -1402,7 +1402,7 @@ async fn create_graph(
     project_id: u64, run_judge: bool
 ) -> SonarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features"]);
+    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "echo_returns"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SonarGraphNode> = Vec::new();
@@ -1930,7 +1930,7 @@ async fn create_graph(
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-        eprintln!("sonar create_graph: supplied records not drawn: {e}");
+        save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sonar create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);

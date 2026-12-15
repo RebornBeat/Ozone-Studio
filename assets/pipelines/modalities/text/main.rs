@@ -929,6 +929,8 @@ pub enum ExtractionOutcome {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum GrammarNodeType {
+    /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
+    SuppliedRecord,
     Sentence,
     MainClause,
     SubordinateClause,

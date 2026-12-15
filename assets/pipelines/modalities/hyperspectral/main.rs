@@ -20,6 +20,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Hyperspectral/
 
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -302,7 +304,9 @@ pub enum SpectrumFormat { ENVI_ASCII, CSV, ASD, SVC, FieldSpec, Custom(String) }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MultispectralBand {
     pub band_name: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub center_wavelength_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub bandwidth_nm: f32,
     pub file_path_or_index: String,
 }
@@ -330,8 +334,11 @@ pub enum AtmosphericCorrectionMethod { FLAASH, QUAC, SCS, Empirical, DOS, ACORN,
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AtmosphericParams {
     pub aerosol_model: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub water_vapor_cm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub ozone_atm_cm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub elevation_m: f32,
     pub acquisition_date: String,
 }
@@ -343,7 +350,9 @@ pub struct AtmosphericParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmpiricalLineTarget {
     pub name: String,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub radiance: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub reflectance: Vec<f32>,
 }
 
@@ -354,6 +363,7 @@ pub enum ClassifierType { SVM, RandomForest, MaximumLikelihood, SAM, SID, Neural
 pub struct TrainingSample {
     pub class_label: String,
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub spectrum: Vec<f32>,
 }
 
@@ -407,10 +417,15 @@ pub struct HyperspectralAnalysisResult {
     pub band_count: u32,
     pub spatial_width: u32,
     pub spatial_height: u32,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub wavelengths_nm: Vec<f32>,           // wavelength for each band
+    #[serde(deserialize_with = "crate::nan_null::pair", default)]
     pub spectral_range_nm: (f32, f32),
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub spectral_resolution_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub spatial_resolution_m: f32,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_extent: Option<[f64; 4]>,       // [min_lat, min_lon, max_lat, max_lon]
     pub coordinate_reference: String,
     pub sensor: Option<String>,
@@ -457,7 +472,9 @@ pub struct SpectralSignature {
     pub signature_id: u64,
     pub pixel_location: Option<(u32, u32)>,
     pub geo_location: Option<(f64, f64)>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub wavelengths_nm: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub reflectance_values: Vec<f32>,       // dimensionless 0.0–1.0 (after correction)
     pub radiance_values: Option<Vec<f32>>,  // raw radiance (pre-correction)
     pub absorption_features: Vec<AbsorptionFeature>,
@@ -470,9 +487,13 @@ pub struct SpectralSignature {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AbsorptionFeature {
     pub feature_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub center_wavelength_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub depth: f32,                         // 0.0–1.0 relative to continuum
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub width_nm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub symmetry: f32,                      // 0=symmetric, positive=right-skewed
     pub associated_compound: Option<String>,
     pub molecular_bond: Option<String>,     // e.g., "O-H stretch", "C-H bend"
@@ -483,7 +504,9 @@ pub struct Endmember {
     pub endmember_id: u64,
     pub name: String,
     pub material_class: String,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub wavelengths_nm: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub reflectance: Vec<f32>,
     pub source: EndmemberSource,
     pub description: String,
@@ -504,7 +527,9 @@ pub struct UnmixedMap {
     pub endmember_name: String,
     /// Fractional abundance 0.0–1.0 per pixel [row][col]
     pub abundance_grid: Vec<Vec<f32>>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_abundance: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_abundance: f32,
     pub high_abundance_pixels: Vec<(u32, u32)>, // pixels with abundance > 0.5
 }
@@ -554,8 +579,11 @@ pub struct ChemicalMap {
     pub height_pixels: u32,
     /// Concentration per pixel
     pub concentration_grid: Vec<Vec<f32>>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_value: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_value: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_value: f32,
     pub mapping_method: String,
     pub validation_r_squared: Option<f32>,
@@ -567,6 +595,7 @@ pub struct ChemicalComponent {
     pub chemical_name: String,
     pub chemical_formula: Option<String>,
     pub cas_number: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub detection_wavelengths_nm: Vec<f32>,
     pub absorption_features: Vec<AbsorptionFeature>,
     pub estimated_concentration: Option<f32>,
@@ -591,8 +620,11 @@ pub struct SpectralIndexResult {
     pub health_map_id: Option<u64>,
     pub index_id: u64,
     pub index_type: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mean_value: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_value: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_value: f32,
     /// Index value per pixel [row][col]
     pub index_grid: Vec<Vec<f32>>,
@@ -602,9 +634,13 @@ pub struct SpectralIndexResult {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VegetationHealthMap {
     pub map_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub overall_health_score: f32,          // 0.0 (poor) – 1.0 (excellent)
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub stressed_fraction: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub healthy_fraction: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub senescent_fraction: f32,
     pub health_grid: Vec<Vec<f32>>,
     pub stress_causes: Vec<String>,
@@ -617,7 +653,9 @@ pub struct PlantStressIndicator {
     pub health_map_id: Option<u64>,
     pub indicator_id: u64,
     pub stress_type: PlantStressType,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub wavelength_signature_nm: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub affected_area_fraction: f32,
     pub severity: StressSeverity,
     pub spatial_locations: Vec<(u32, u32)>,
@@ -636,6 +674,7 @@ pub enum StressSeverity { #[default] None, Mild, Moderate, Severe, Critical }
 pub struct AnomalyMap {
     pub map_id: u64,
     pub method: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub threshold_sigma: f32,
     pub anomaly_count: u32,
     /// Anomaly score per pixel
@@ -647,8 +686,11 @@ pub struct AnomalyPixel {
     pub pixel_id: u64,
     pub pixel_location: (u32, u32),
     pub geo_location: Option<(f64, f64)>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub anomaly_score: f32,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub spectrum: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub deviation_from_background: Vec<f32>,
     pub possible_cause: Option<String>,
 }
@@ -666,7 +708,9 @@ pub struct LandCoverClass {
     pub class_id: u16,
     pub label: String,
     pub pixel_count: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub area_m2: f32,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub spectral_mean: Vec<f32>,
 }
 
@@ -674,6 +718,7 @@ pub struct LandCoverClass {
 pub struct LibraryMatch {
     pub library_name: String,
     pub matched_entry: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub match_score: f32,               // similarity metric (0.0–1.0)
     pub match_method: String,           // SAM, SID, Pearson, etc.
 }
@@ -682,7 +727,9 @@ pub struct LibraryMatch {
 pub struct SpectralMeasurement {
     pub measurement_id: u64,
     pub pixel_location: (u32, u32),
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub wavelengths_nm: Vec<f32>,
+    #[serde(deserialize_with = "crate::nan_null::list", default)]
     pub values: Vec<f32>,
     pub timestamp: Option<f64>,
 }
@@ -744,6 +791,7 @@ pub struct HyperspectralGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -804,6 +852,7 @@ pub struct HyperspectralGraphEdge {
     pub from_node: u64,
     pub to_node: u64,
     pub edge_type: HyperspectralEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
@@ -1654,7 +1703,7 @@ impl PipelineExecutor {
             run_judge: bool,
         ) -> HyperspectralModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
+    let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes", "radiance_values"]);
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();
             let mut nodes: Vec<HyperspectralGraphNode> = Vec::new();
@@ -2314,7 +2363,7 @@ impl PipelineExecutor {
                 zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
             };
             if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
-                eprintln!("hyperspectral create_graph: supplied records not drawn: {e}");
+                save_errors.push(format!("supplied records not drawn: {e}"));
             }
             if let Err(e) = executor.save_graph(&final_graph) {
                 eprintln!("hyperspectral save_graph failed: file=assets/pipelines/modalities/hyperspectral/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
@@ -2392,7 +2441,10 @@ impl PipelineExecutor {
                     Ok(HyperspectralModalityOutput { success: true, analysis: Some(res), measured: probe.get("results").cloned(), ..Default::default() })
                 }
                 HyperspectralModalityAction::ReadMatCube { path, variable, ground_truth_path, ground_truth_variable } => match read_mat_cube(&path, variable.as_deref(), ground_truth_path.as_deref(), ground_truth_variable.as_deref()) {
-                    Ok(v) => Ok(HyperspectralModalityOutput { success: true, measured: Some(v), ..Default::default() }),
+                    Ok(v) => match mat_cube_analysis(&executor, &path, &v, ground_truth_path.as_deref(), ground_truth_variable.as_deref()) {
+                        Ok(a) => Ok(HyperspectralModalityOutput { success: true, measured: Some(v), analysis: Some(a), ..Default::default() }),
+                        Err(e) => Ok(HyperspectralModalityOutput { success: false, measured: Some(v), error: Some(e), ..Default::default() }),
+                    },
                     Err(e) => Ok(HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() }),
                 },
                 HyperspectralModalityAction::Analyze {
@@ -3334,6 +3386,36 @@ fn read_mat_cube(path: &str, variable: Option<&str>, gt_path: Option<&str>, gt_v
             "note": "every label is reported, 0 included (the benchmark scenes use 0 for unlabelled pixels — the dataset's convention, not applied here)"});
     }
     Ok(out)
+}
+
+/// The measured cube as an analysis a graph can be built from (2026-12-14: a `.mat` cube ended at band statistics, with no graph). One
+/// signature per labelled class (its mean spectrum) or one for the whole scene; the values are the file's own numbers, so they are radiance /
+/// counts, not reflectance; the file states no wavelengths, so none are written.
+fn mat_cube_analysis(executor: &PipelineExecutor, path: &str, v: &serde_json::Value, gt_path: Option<&str>, gt_var: Option<&str>) -> Result<HyperspectralAnalysisResult, String> {
+    let n = |k: &str| v[k].as_u64().unwrap_or(0) as u32;
+    let numbers = |x: &serde_json::Value| x.as_array().map(|a| a.iter().map(|y| y.as_f64().unwrap_or(f64::NAN) as f32).collect::<Vec<f32>>()).unwrap_or_default();
+    let signature = |label: String, values: Vec<f32>| SpectralSignature { signature_id: executor.generate_id(), radiance_values: Some(values), classification_label: Some(label), ..Default::default() };
+    let classes = v["ground_truth"]["classes"].as_array().cloned().unwrap_or_default();
+    let spectral_signatures = if classes.is_empty() {
+        vec![signature("scene mean".into(), v["band_stats"].as_array().map(|a| a.iter().map(|b| b["mean"].as_f64().unwrap_or(f64::NAN) as f32).collect()).unwrap_or_default())]
+    } else {
+        classes.iter().map(|c| signature(format!("class {} ({} pixels)", c["label"], c["pixels"]), numbers(&c["mean_spectrum"]))).collect()
+    };
+    let material_map = match gt_path {
+        None => None,
+        Some(g) => {
+            let (rows, cols) = (n("rows") as usize, n("cols") as usize);
+            let vars = matfile::read(g)?;
+            let name = v["ground_truth"]["variable"].as_str().or(gt_var).ok_or("the label map has no variable name")?;
+            let labels = vars.get(name).and_then(|m| m.as_f64s()).ok_or("the label map is not numeric")?;
+            if labels.len() != rows * cols { return Err("the label map does not match the cube".into()); }
+            let class_map = (0..rows).map(|r| (0..cols).map(|c| labels[c * rows + r] as u16).collect()).collect();
+            Some(MaterialMap { map_id: executor.generate_id(), width_pixels: cols as u32, height_pixels: rows as u32, class_map, class_labels: classes.iter().map(|c| format!("class {}", c["label"])).collect(), ..Default::default() })
+        }
+    };
+    Ok(HyperspectralAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("MATLAB cube {path}: {}×{}×{} ({})", n("rows"), n("cols"), n("bands"), v["class"].as_str().unwrap_or("")),
+        band_count: n("bands"), spatial_width: n("cols"), spatial_height: n("rows"), spectral_range_nm: (f32::NAN, f32::NAN), spectral_resolution_nm: f32::NAN, spatial_resolution_m: f32::NAN,
+        spectral_signatures, material_map, ..Default::default() })
 }
 
 fn measure_spectra(items: &[SpectrumItem]) -> serde_json::Value {
