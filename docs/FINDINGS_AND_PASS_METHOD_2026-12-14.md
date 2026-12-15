@@ -41,3 +41,16 @@ audio (speaker, genre, melody, transcription, quality scores); chemistry (TPSA, 
 
 ## Call sites named today (to register, then judge)
 link length when several child joints / mesh / box; DNA GC window and k; DNS / gateway host identity; which population part; region typing for thermal components.
+
+## Pass 1, later measurements (2026-12-15)
+| check | result |
+|---|---|
+| math Evaluate vs GSM8K worked calculations (tools/calibration/sweep_math_gsm.py) | 4,282 of 4,282 equal the stated result |
+| Android view hierarchy (real uiautomator dump) | 12 of 12 elements (7 element + 5 text nodes) |
+| GeoPackage (4 files, layer counts vs the database itself) | every layer matches: 7 monuments; 250 names, 506 countries, 7,895 lines = 7,528 states + 356 borders + 11 others. A file with an undefined coordinate system is refused (candidate: read coordinates as undeclared, never transformed) |
+| peak files (NEW reader ReadPeaks, plain or gzip) | ChIP 13,217 peaks / 8,005 overlapping pairs; ATAC 55,575 / 32,624: both equal an independent count |
+| metabolite table (NEW reader ReadMetabolites) | 220 of 220 rows; names empty where the file states none (NMR bins) |
+| MATLAB hyperspectral cube | now reaches a graph (17 class signatures + class map); before it ended at band statistics |
+| test data fetched | GSM8K, miniF2F, ENCODE ChIP + ATAC peaks, MetaboLights MTBLS1, uiautomator dump, 4 GeoPackages, FSDKaggle2018 82 labelled clips (2 per label, by name order) |
+
+Still without a measurement against a label: FSD clips (the sound pipeline names species and events by its own rules; a judged event class is the call site), miniF2F proofs (AnalyzeProof not yet run on them).

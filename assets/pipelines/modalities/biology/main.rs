@@ -34,6 +34,8 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 mod xml; // the shared native XML reader (also URDF / GPX / KML)
 mod biopax; // 2026-12-02: native BioPAX Level 3 reader
 mod gmt; // 2026-12-02: native GMT gene-set reader
+mod peaks; // 2026-12-14: native BED / narrowPeak reader
+mod metabolites; // 2026-12-14: native MetaboLights metabolite table reader
 mod sbml; // 2026-12-02: native SBML reader — species / reactions / stated modifier roles
 mod export;   // 2026-12-03: GraphML / Cytoscape / TSV views of a stored graph
 mod kgml; // 2026-12-02: native KGML (KEGG pathway) reader — gene / compound / reaction rows → typed relationships
@@ -139,6 +141,12 @@ pub enum BiologyModalityAction {
     ReadSbml { path: String, project_id: u64 },
     /// 2026-12-02: NATIVE GMT gene sets → one PathwayNode per set, one GeneNode per distinct gene, gene —PartOf→ set (the file's membership; unread lines listed).
     ReadGmt { path: String, project_id: u64 },
+    /// 2026-12-14: NATIVE peak file (BED / narrowPeak / broadPeak, plain or gzip) → one RegulatoryElementNode per peak (coordinates, score, signal, p / q value, summit as the
+    /// file states them); two peaks on one chromosome whose intervals overlap are joined by an `AssociatedWith` edge (basis: coordinates overlap). Unread lines are listed.
+    ReadPeaks { path: String, project_id: u64 },
+    /// 2026-12-14: NATIVE metabolite assignment table (MetaboLights `m_*_maf.tsv`) → one MetaboliteNode per row with its identifier, formula, SMILES, InChI, name and every
+    /// sample's abundance as the file states them; unread rows are listed.
+    ReadMetabolites { path: String, project_id: u64 },
     /// 2026-12-02: NATIVE BioPAX Level 3 → pathway graph: substrate —SubstrateOf→ conversion, product —ProductOf→ conversion (RIGHT-TO-LEFT swaps the sides), conversion —CatalyzedBy→
     /// a Catalysis controller, controller —Activates / Inhibits→ controlled per `controlType`, component —PartOf→ complex / pathway. Unresolved references and controls without a
     /// stated type are listed in `query_result`.
@@ -1856,6 +1864,82 @@ async fn gmt_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> 
     if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
     if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
     BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
+/// Shared by the table readers: a root scene node, typed nodes, edges with the file as their source, then save + persist.
+fn finish_table_graph(executor: &PipelineExecutor, graph_id: u64, project_id: u64, source: String, nodes: Vec<BiologyGraphNode>, edges: Vec<BiologyGraphEdge>, root: u64, counts: serde_json::Value) -> impl std::future::Future<Output = BiologyModalityOutput> {
+    let mut graph = BiologyGraph { graph_id, project_id, source_description: source, nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), ..Default::default() };
+    let save = executor.save_graph(&graph);
+    async move {
+        let mut save_errors: Vec<String> = Vec::new();
+        if let Err(e) = save { save_errors.push(format!("created: {e}")); }
+        if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+        BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+    }
+}
+
+/// Build + persist the graph of one peak file (2026-12-14): a node per peak, an edge per overlapping pair.
+async fn peaks_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match peaks::read_text(path) { Ok(t) => t, Err(e) => return fail(e) };
+    let (list, unread) = peaks::parse(&text);
+    if list.is_empty() { return fail(format!("{path}: no peak could be read ({} unreadable lines)", unread.len())); }
+    let graph_id = executor.generate_id();
+    let shown = |v: Option<f64>| v.map(|x| format!("{x}")).unwrap_or_else(|| "not stated".into());
+    let mut nodes: Vec<BiologyGraphNode> = Vec::with_capacity(list.len() + 1);
+    nodes.push(BiologyGraphNode { node_id: 1, node_type: BiologyNodeType::BiologyScene, content: format!("Peaks from {path}: {} peaks on {} chromosomes", list.len(), list.iter().map(|p| p.chrom.as_str()).collect::<std::collections::BTreeSet<_>>().len()),
+        materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Peaks/1", project_id, graph_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), "peaks".into()], ..Default::default() });
+    for (i, p) in list.iter().enumerate() {
+        let id = i as u64 + 2;
+        nodes.push(BiologyGraphNode { node_id: id, node_type: BiologyNodeType::RegulatoryElementNode,
+            content: format!("Peak {}:{}-{} width {} score {} signal {} p {} q {} summit {} strand {}", p.chrom, p.start, p.end, p.end - p.start, shown(p.score), shown(p.signal), shown(p.p_value), shown(p.q_value),
+                p.summit.map(|s| s.to_string()).unwrap_or_else(|| "not stated".into()), p.strand.map(|c| c.to_string()).unwrap_or_else(|| "not stated".into())),
+            biological_id: Some(format!("{}:{}-{}", p.chrom, p.start, p.end)), expression_level: p.signal,
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Peaks/{}", project_id, graph_id, id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), "peak".into(), p.chrom.to_lowercase()], ..Default::default() });
+    }
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    let mk = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType, basis: &str| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!("peak file"));
+        properties.insert("basis".to_string(), serde_json::json!(basis));
+        edges.push(BiologyGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+    };
+    for i in 0..list.len() { mk(&mut edges, 1, i as u64 + 2, BiologyEdgeType::Contains, "line of the file"); }
+    let pairs = peaks::overlaps(&list);
+    for (a, b) in &pairs { mk(&mut edges, *a as u64 + 2, *b as u64 + 2, BiologyEdgeType::AssociatedWith, "coordinates overlap"); }
+    let counts = serde_json::json!({ "peaks": list.len(), "overlapping_pairs": pairs.len(), "nodes": nodes.len(), "edges": edges.len(), "unread_lines": unread.iter().map(|(l, why)| serde_json::json!({ "line": l, "reason": why })).collect::<Vec<_>>() });
+    finish_table_graph(executor, graph_id, project_id, format!("peaks {path}"), nodes, edges, 1, counts).await
+}
+
+/// Build + persist the graph of one metabolite assignment table (2026-12-14).
+async fn metabolites_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let (rows, unread) = match metabolites::parse(&text) { Ok(r) => r, Err(e) => return fail(format!("{path}: {e}")) };
+    if rows.is_empty() { return fail(format!("{path}: no metabolite row could be read ({} unreadable lines)", unread.len())); }
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<BiologyGraphNode> = vec![BiologyGraphNode { node_id: 1, node_type: BiologyNodeType::BiologyScene, content: format!("Metabolites from {path}: {} rows", rows.len()),
+        materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Metabolites/1", project_id, graph_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), "metabolites".into()], ..Default::default() }];
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    for r in &rows {
+        let id = nodes.len() as u64 + 1;
+        let get = |k: &str| r.fields.iter().find(|f| f.0 == k).map(|f| f.1.clone());
+        let name = get("metabolite_identification").or_else(|| get("database_identifier")).unwrap_or_else(|| format!("row {}", r.line));
+        let rest: Vec<String> = r.fields.iter().filter(|f| f.0 != "metabolite_identification").map(|f| format!("{}={}", f.0, f.1)).collect();
+        let abundance: Vec<String> = r.abundances.iter().map(|a| format!("{}={}", a.0, a.1)).collect();
+        let mut keywords = vec!["biology".into(), "metabolite".into(), name.to_lowercase()];
+        if let Some(s) = get("smiles") { keywords.push(s); }
+        nodes.push(BiologyGraphNode { node_id: id, node_type: BiologyNodeType::MetaboliteNode, content: format!("Metabolite {name}; {}; abundance: {}", rest.join("; "), if abundance.is_empty() { "none stated".into() } else { abundance.join(", ") }),
+            biological_id: get("database_identifier").or(Some(name)), species_name: get("species"),
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Metabolites/{}", project_id, graph_id, id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords, ..Default::default() });
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!("metabolite table"));
+        properties.insert("line".to_string(), serde_json::json!(r.line));
+        edges.push(BiologyGraphEdge { edge_id: edges.len() as u64 + 1, from_node: 1, to_node: id, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+    }
+    let counts = serde_json::json!({ "metabolites": rows.len(), "nodes": nodes.len(), "edges": edges.len(), "unread_lines": unread.iter().map(|(l, why)| serde_json::json!({ "line": l, "reason": why })).collect::<Vec<_>>() });
+    finish_table_graph(executor, graph_id, project_id, format!("metabolites {path}"), nodes, edges, 1, counts).await
 }
 
 /// Build + persist the graph of one BioPAX file (2026-12-02). See the action's doc.
@@ -3638,6 +3722,8 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
         BiologyModalityAction::ReadKgml { path, project_id } => Ok(kgml_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadSbml { path, project_id } => Ok(sbml_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadGmt { path, project_id } => Ok(gmt_graph(&executor, &path, project_id).await),
+        BiologyModalityAction::ReadPeaks { path, project_id } => Ok(peaks_graph(&executor, &path, project_id).await),
+        BiologyModalityAction::ReadMetabolites { path, project_id } => Ok(metabolites_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadBioPax { path, project_id } => Ok(biopax_graph(&executor, &path, project_id).await),
 
         BiologyModalityAction::ReadRegulatoryNetwork { path, judge: run_judge } => {
