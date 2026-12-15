@@ -722,10 +722,7 @@
           "mcp": "cerebrix-mcp",
           "tool": "eeg_window",
           "autostart": "none",
-          "input": {
-            "data": "$json"
-          },
-          "note": "windows an EEG array for the BCI decoder; the eeg modality's windows and Cerebrix's share one definition"
+          "note": "windows an EEG array for the BCI decoder; the eeg modality's windows and Cerebrix's share one definition [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         }
       ],
       "sources_never_auto": [],
@@ -744,10 +741,7 @@
           "mcp": "cerebrix-mcp",
           "tool": "karaone_trial",
           "autostart": "none",
-          "input": {
-            "sample": "$json"
-          },
-          "note": "a KaraOne trial and its label, the BCI modality's calibration set"
+          "note": "a KaraOne trial and its label, the BCI modality's calibration set [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         },
         {
           "mcp": "cerebrix-mcp",
@@ -906,10 +900,7 @@
           "mcp": "visual-mcp",
           "tool": "pose_detect",
           "autostart": "none",
-          "input": {
-            "image_base64": "$base64"
-          },
-          "note": "video-derived pose as the independent reference for body-segment motion (cross-modal, joined by time)"
+          "note": "video-derived pose as the independent reference for body-segment motion (cross-modal, joined by time) [listed, not run by the runner: needs an image (a rendered view), not this modality's file]"
         }
       ],
       "sources_never_auto": [],
@@ -949,22 +940,13 @@
           "mcp": "geospatial-mcp",
           "tool": "geo_features_near",
           "autostart": "none",
-          "input": {
-            "lat": "$lat",
-            "lon": "$lon",
-            "radius_m": 1000
-          },
-          "note": "the scene's geographic context (land cover, water, buildings) when a footprint is known"
+          "note": "the scene's geographic context (land cover, water, buildings) when a footprint is known [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         },
         {
           "mcp": "visual-mcp",
           "tool": "yolo_graph",
           "autostart": "none",
-          "input": {
-            "image_base64": "$base64",
-            "project_id": 3
-          },
-          "note": "objects on a rendered RGB composite of the cube: region nominator for the spectral analysis"
+          "note": "objects on a rendered RGB composite of the cube: region nominator for the spectral analysis [listed, not run by the runner: needs an image (a rendered view), not this modality's file]"
         }
       ],
       "sources_never_auto": [],
@@ -1015,20 +997,13 @@
           "mcp": "visual-mcp",
           "tool": "depth_estimate",
           "autostart": "none",
-          "input": {
-            "image_base64": "$base64"
-          },
-          "note": "monocular depth, the independent reference for stereo / sensor depth"
+          "note": "monocular depth, the independent reference for stereo / sensor depth [listed, not run by the runner: needs an image (a rendered view), not this modality's file]"
         },
         {
           "mcp": "visual-mcp",
           "tool": "depth_graph",
           "autostart": "none",
-          "input": {
-            "image_base64": "$base64",
-            "project_id": 3
-          },
-          "note": "depth zones as graph nodes"
+          "note": "depth zones as graph nodes [listed, not run by the runner: needs an image (a rendered view), not this modality's file]"
         },
         {
           "mcp": "mesh-mcp",
@@ -1077,28 +1052,19 @@
           "mcp": "dna-mcp",
           "tool": "dna_find_gene",
           "autostart": "none",
-          "input": {
-            "gene_name": "$text"
-          },
-          "note": "gene lookup for an identifier found in a peak / expression table"
+          "note": "gene lookup for an identifier found in a peak / expression table [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         },
         {
           "mcp": "proteomics-mcp",
           "tool": "protein_lookup",
           "autostart": "none",
-          "input": {
-            "accession_or_name": "$text"
-          },
-          "note": "the protein record for an accession"
+          "note": "the protein record for an accession [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         },
         {
           "mcp": "chemistry-mcp",
           "tool": "chem_lookup",
           "autostart": "none",
-          "input": {
-            "name_or_cid_or_smiles": "$text"
-          },
-          "note": "a metabolite's structure by name"
+          "note": "a metabolite's structure by name [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         },
         {
           "mcp": "connectome-mcp",
@@ -1151,11 +1117,7 @@
           "mcp": "geospatial-mcp",
           "tool": "geo_reverse",
           "autostart": "none",
-          "input": {
-            "lat": "$lat",
-            "lon": "$lon"
-          },
-          "note": "place of a recording with coordinates (the geographic location node)"
+          "note": "place of a recording with coordinates (the geographic location node) [listed, not run by the runner: its value comes from the cross-modal nominator step, not the file]"
         }
       ],
       "sources_never_auto": [],
