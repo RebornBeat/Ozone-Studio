@@ -10,7 +10,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 pub struct Flow { pub src: IpAddr, pub dst: IpAddr, pub src_port: Option<u16>, pub dst_port: Option<u16>, pub protocol: u8, pub packets: u64, pub bytes: u64, pub start: f64, pub end: f64, pub tcp_flags: u8 }
 
 #[derive(Debug, Default)]
-pub struct Capture { /// (outer source, outer destination, tunnel kind, inner source, inner destination) → packets
+pub struct Capture { /// every Ethernet source address each IP was seen sending from
+    pub macs: BTreeMap<IpAddr, std::collections::BTreeSet<[u8; 6]>>, /// per flow index, the application protocol its own payload shows
+    pub applications: BTreeMap<usize, &'static str>, /// (outer source, outer destination, tunnel kind, inner source, inner destination) → packets
     pub encapsulated: BTreeMap<(IpAddr, IpAddr, &'static str, IpAddr, IpAddr), u64>, pub flows: Vec<Flow>, pub packets: u64, pub bytes: u64, pub first: Option<f64>, pub last: Option<f64>, pub unused: BTreeMap<String, u64> }
 
 struct Packet<'a> { time: f64, link: u32, data: &'a [u8], original: u64 }
@@ -145,6 +147,30 @@ fn pcapng_packets<'a>(b: &'a [u8], unused: &mut BTreeMap<String, u64>) -> Result
 }
 
 /// `idle_timeout_s` = 0 keeps one flow per key; `ports` = false reads to the IP level only.
+/// The application protocol a transport payload itself shows, by its wire format (never by port number): HTTP request / status line, SSH
+/// banner, TLS record carrying a handshake, DNS message whose question section parses to the end.
+fn payload_protocol(protocol: u8, t: &[u8]) -> Option<&'static str> {
+    let data = match protocol { 6 => t.get((t.get(12)? >> 4) as usize * 4..)?, 17 => t.get(8..)?, _ => return None };
+    if data.is_empty() { return None; }
+    if protocol == 6 {
+        if data.starts_with(b"SSH-") { return Some("SSH"); }
+        if data.starts_with(b"HTTP/1.") || [b"GET ".as_slice(), b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS "].iter().any(|m| data.starts_with(m)) { return Some("HTTP"); }
+        if data.len() > 5 && data[0] == 0x16 && data[1] == 0x03 && matches!(data[5], 1 | 2) { return Some("TLS"); }
+        return None;
+    }
+    // DNS: header, then `qdcount` names (length-prefixed labels) each with type and class
+    if data.len() < 17 { return None; }
+    let (flags, questions) = (u16be(data, 2)?, u16be(data, 4)?);
+    if questions == 0 || questions > 4 || (flags >> 11) & 0xf > 2 || (flags & 0x0040) != 0 { return None; }
+    let mut at = 12;
+    for _ in 0..questions {
+        loop { let n = *data.get(at)? as usize; at += 1; if n == 0 { break; } if n > 63 { return None; } if !data.get(at..at + n)?.iter().all(|c| c.is_ascii_graphic()) { return None; } at += n; }
+        if !matches!(u16be(data, at + 2)? & 0x7fff, 1 | 3 | 255) { return None; }
+        at += 4;
+    }
+    Some("DNS")
+}
+
 pub fn read(bytes: &[u8], idle_timeout_s: u32, ports: bool) -> Result<Capture, String> {
     let mut cap = Capture::default();
     let mut unused = BTreeMap::new();
@@ -162,6 +188,7 @@ pub fn read(bytes: &[u8], idle_timeout_s: u32, ports: bool) -> Result<Capture, S
         let has_ports = ports && matches!(protocol, 6 | 17 | 132 | 33);
         let (src_port, dst_port) = match transport.filter(|_| has_ports) { Some(t) => (u16be(t, 0), u16be(t, 2)), None => (None, None) };
         let flags = if protocol == 6 { transport.and_then(|t| t.get(13).copied()).unwrap_or(0) } else { 0 };
+        if p.link == 1 { if let Some(m) = p.data.get(6..12).and_then(|m| <[u8; 6]>::try_from(m).ok()) { cap.macs.entry(src).or_default().insert(m); } }
         cap.packets += 1;
         cap.bytes += p.original;
         cap.first = Some(cap.first.map_or(p.time, |f| f.min(p.time)));
@@ -176,8 +203,10 @@ pub fn read(bytes: &[u8], idle_timeout_s: u32, ports: bool) -> Result<Capture, S
                 f.start = f.start.min(p.time);
                 f.end = f.end.max(p.time);
                 f.tcp_flags |= flags;
+                if let Some(a) = transport.and_then(|t| payload_protocol(protocol, t)) { cap.applications.entry(i).or_insert(a); }
             }
             None => {
+                if let Some(a) = transport.and_then(|t| payload_protocol(protocol, t)) { cap.applications.insert(cap.flows.len(), a); }
                 open.insert(key, cap.flows.len());
                 cap.flows.push(Flow { src, dst, src_port, dst_port, protocol, packets: 1, bytes: p.original, start: p.time, end: p.time, tcp_flags: flags });
             }

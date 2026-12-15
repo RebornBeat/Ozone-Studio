@@ -2500,11 +2500,16 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                             for l in lines { for p in &l { seen(p); } let len = geodesy::path_length_m(&l, &mut fallbacks);
                                 res.routes.push(GeoRoute { route_id: executor.generate_id(), name: name.clone(), geometry: GeoLineString { points: l.iter().map(|p| gp(p)).collect(), length_m: len }, length_m: len, ..Default::default() }); } }
                         "Polygon" | "MultiPolygon" => { let polys: Vec<Vec<Vec<[f64; 2]>>> = if gt == "Polygon" { vec![g["coordinates"].as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()] } else { g["coordinates"].as_array().map(|a| a.iter().map(|pp| pp.as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()).collect()).unwrap_or_default() };
-                            for pl in &polys { if pl.is_empty() { continue; } for p in &pl[0] { seen(p); }
+                            // the population the source states under its own column name belongs to the whole feature: it goes on its largest part
+                            // only, so adding up the regions never counts it twice (2026-12-14: it was left empty)
+                            let population = ["population", "POP_EST", "pop_est", "POPULATION"].iter().find_map(|k| props.get(*k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))).filter(|v| *v >= 0.0).map(|v| v as u64);
+                            let area_of = |pl: &Vec<Vec<[f64; 2]>>| pl.first().map(|r| geodesy::ring_area_m2(r).abs()).unwrap_or(0.0);
+                            let largest = polys.iter().enumerate().max_by(|a, b| area_of(a.1).total_cmp(&area_of(b.1))).map(|x| x.0);
+                            for (part, pl) in polys.iter().enumerate() { if pl.is_empty() { continue; } for p in &pl[0] { seen(p); }
                                 if let Err(why) = geodesy::polygon_validity(pl) { invalid.push(format!("{}: {why}", name.clone().unwrap_or_else(|| "(unnamed)".into()))); }
                                 let area = (geodesy::ring_area_m2(&pl[0]) - pl[1..].iter().map(|h| geodesy::ring_area_m2(h)).sum::<f64>()).abs();
                                 let c = geodesy::centroid(&[pl.clone()]).map(|c| gp(&c)).unwrap_or_default();
-                                res.regions.push(GeoRegion { region_id: executor.generate_id(), name: name.clone(), polygon: GeoPolygon { exterior: pl[0].iter().map(|p| gp(p)).collect(), holes: pl[1..].iter().map(|h| h.iter().map(|p| gp(p)).collect()).collect(), area_m2: area, perimeter_m: geodesy::path_length_m(&pl[0], &mut fallbacks), centroid: c }, area_km2: area / 1e6, properties: props.clone(), ..Default::default() }); } }
+                                res.regions.push(GeoRegion { region_id: executor.generate_id(), name: name.clone(), polygon: GeoPolygon { exterior: pl[0].iter().map(|p| gp(p)).collect(), holes: pl[1..].iter().map(|h| h.iter().map(|p| gp(p)).collect()).collect(), area_m2: area, perimeter_m: geodesy::path_length_m(&pl[0], &mut fallbacks), centroid: c }, area_km2: area / 1e6, population: population.filter(|_| Some(part) == largest), properties: props.clone(), ..Default::default() }); } }
                         // 2026-11-27: a feature WITHOUT geometry (OSM way with nodes outside the extract, a membership-only relation, a null shape) is
                         // reported with its id, name and the reader's reason — it was folded into "type '' is not mapped"
                         "" => invalid.push(format!("{} ({}): no geometry — {}", f["id"].as_str().unwrap_or("(no id)"), name.clone().unwrap_or_else(|| "(unnamed)".into()), f["geometry_absent"].as_str().unwrap_or("the source gave none"))),

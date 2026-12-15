@@ -1482,6 +1482,8 @@ pub fn features_to_analysis(features: Vec<ParsedFeature>, source: &str, mut note
                     name: name.clone(),
                     polygon: GeoPolygon { exterior, holes, area_m2, perimeter_m, centroid },
                     area_km2: area_m2 / 1e6,
+                    // the population the source states under its own column name (2026-12-14: left empty though the file had it)
+                    population: ["population", "POP_EST", "pop_est", "POPULATION"].iter().find_map(|k| prop_str(&f.props, k)).and_then(|s| s.parse::<f64>().ok()).filter(|v| *v >= 0.0).map(|v| v as u64),
                     properties: props,
                     admin_level: prop_str(&f.props, "admin_level").and_then(|s| s.parse::<u8>().ok()),
                     ..Default::default()

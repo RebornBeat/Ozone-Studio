@@ -1391,7 +1391,7 @@ fn analysis_from_parsed(
             is_in_ring: in_ring_atom[i],
             isotope: a.isotope,
             position: a.pos.map(|p| Position3D { x: p[0], y: p[1], z: p[2] }),
-            partial_charge: None,
+            partial_charge: a.partial,
         })
         .collect();
 

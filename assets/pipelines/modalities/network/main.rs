@@ -2673,13 +2673,24 @@ fn capture_analysis(executor: &PipelineExecutor, path: &str, idle_timeout_s: u32
     let flow_paths: Vec<FlowPath> = cap.flows.iter().enumerate().map(|(i, f)| {
         let protocol = match f.protocol { 6 => TransportProtocol::TCP, 17 => TransportProtocol::UDP, 132 => TransportProtocol::SCTP, 33 => TransportProtocol::DCCP, _ => TransportProtocol::ICMP };
         let flags = [(0x01, TCPFlag::FIN), (0x02, TCPFlag::SYN), (0x04, TCPFlag::RST), (0x08, TCPFlag::PSH), (0x10, TCPFlag::ACK), (0x20, TCPFlag::URG), (0x40, TCPFlag::ECE), (0x80, TCPFlag::CWR)].into_iter().filter(|(bit, _)| f.tcp_flags & bit != 0).map(|(_, flag)| flag).collect();
-        FlowPath { flow_id: i as u64 + 1, src_ip: f.src.to_string(), dst_ip: f.dst.to_string(), src_port: f.src_port, dst_port: f.dst_port, protocol, application_protocol: None, bytes: f.bytes, packets: f.packets, duration_sec: (f.end - f.start) as f32, start_time: f.start, end_time: f.end, hops: Vec::new(), flags, ..Default::default() }
+        FlowPath { flow_id: i as u64 + 1, src_ip: f.src.to_string(), dst_ip: f.dst.to_string(), src_port: f.src_port, dst_port: f.dst_port, protocol, application_protocol: cap.applications.get(&i).map(|a| match *a { "HTTP" => ApplicationProtocol::HTTP, "SSH" => ApplicationProtocol::SSH, "DNS" => ApplicationProtocol::DNS, _ => ApplicationProtocol::HTTPS }), bytes: f.bytes, packets: f.packets, duration_sec: (f.end - f.start) as f32, start_time: f.start, end_time: f.end, hops: Vec::new(), flags, ..Default::default() }
     }).collect();
     let mut seen: std::collections::BTreeMap<std::net::IpAddr, f64> = std::collections::BTreeMap::new();
     for f in &cap.flows { for ip in [f.src, f.dst] { let t = seen.entry(ip).or_insert(f.end); if f.end > *t { *t = f.end; } } }
     // a private / loopback / link-local address is internal by the address plan's definition
     let internal = |ip: &std::net::IpAddr| match ip { std::net::IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(), std::net::IpAddr::V6(a) => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80 };
     let hosts: Vec<NetworkHost> = seen.iter().enumerate().map(|(i, (ip, last))| NetworkHost { host_id: i as u64 + 1, ip_addresses: vec![ip.to_string()], last_seen: *last, is_internal: internal(ip), ..Default::default() }).collect();
+    // a MAC is the host's own only when that MAC was seen with that one IP; a MAC carrying several IPs is a next hop (router), tagged as such
+    let mut ips_per_mac: std::collections::BTreeMap<[u8; 6], usize> = Default::default();
+    for set in cap.macs.values() { for m in set { *ips_per_mac.entry(*m).or_insert(0) += 1; } }
+    let text = |m: &[u8; 6]| m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
+    let mut hosts = hosts;
+    for h in hosts.iter_mut() {
+        let Some(set) = h.ip_addresses.first().and_then(|a| a.parse::<std::net::IpAddr>().ok()).and_then(|a| cap.macs.get(&a)) else { continue };
+        for m in set {
+            if set.len() == 1 && ips_per_mac[m] == 1 { h.mac_address = Some(text(m)); } else { h.tags.push(format!("frames-from:{}", text(m))); }
+        }
+    }
     let mut processing_notes = vec![
         format!("engine: native capture reader; {} IP packets, {} flows (one direction each, idle timeout {} s)", cap.packets, cap.flows.len(), idle_timeout_s),
         "not determined from a capture and left unset: application protocol, encryption, flow direction, anomaly score, hops, host type".to_string(),

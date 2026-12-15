@@ -136,6 +136,8 @@ pub fn fill_hydrogens(symbol: &str, charge: i32, bond_sum: f32) -> Option<u8> {
 pub struct PAtom {
     pub element: String,
     pub charge: i32,
+    /// partial charge the source states (SDF data field), never computed here
+    pub partial: Option<f64>,
     pub isotope: Option<u16>,
     pub pos: Option<[f64; 3]>,
     pub aromatic: bool,
@@ -241,6 +243,20 @@ fn apply_valence_fill(mol: &mut ParsedMol, only_unset: bool) {
 // MDL Molfile / SDF V2000
 // ----------------------------------------------------------------------------
 
+/// Partial charges an SDF data field states (PubChem: `> <PUBCHEM_MMFF94_PARTIAL_CHARGES>`, a count line, then "atom charge" rows; an
+/// atom not listed has charge 0 in that field). Empty when the file has no such field.
+pub fn stated_partial_charges(text: &str, atoms: usize) -> Vec<f64> {
+    let mut lines = text.lines().skip_while(|l| !(l.starts_with('>') && l.contains("PARTIAL_CHARGES")));
+    if lines.next().is_none() { return Vec::new(); }
+    let Some(n) = lines.next().and_then(|l| l.trim().parse::<usize>().ok()) else { return Vec::new() };
+    let mut out = vec![0.0; atoms];
+    for row in lines.take(n) {
+        let mut f = row.split_whitespace();
+        match (f.next().and_then(|x| x.parse::<usize>().ok()), f.next().and_then(|x| x.parse::<f64>().ok())) { (Some(i), Some(q)) if i >= 1 && i <= atoms => out[i - 1] = q, _ => return Vec::new() }
+    }
+    out
+}
+
 pub fn parse_molfile(text: &str) -> Result<ParsedMol, String> {
     let lines: Vec<&str> = text.lines().collect();
     let k = lines
@@ -253,9 +269,6 @@ pub fn parse_molfile(text: &str) -> Result<ParsedMol, String> {
     let counts = lines[k];
     let natoms: usize = counts.get(0..3).unwrap_or("").trim().parse().map_err(|_| "bad atom count in counts line".to_string())?;
     let nbonds: usize = counts.get(3..6).unwrap_or("").trim().parse().map_err(|_| "bad bond count in counts line".to_string())?;
-    if natoms > 20000 || nbonds > 40000 {
-        return Err("Molfile too large for this pipeline (limit 20000 atoms)".to_string());
-    }
     if lines.len() < k + 1 + natoms + nbonds {
         return Err("Molfile is truncated: fewer atom/bond lines than the counts line states".to_string());
     }
@@ -303,7 +316,7 @@ pub fn parse_molfile(text: &str) -> Result<ParsedMol, String> {
                 _ => 0,
             };
         }
-        mol.atoms.push(PAtom { element: sym, charge, isotope: iso, pos: Some(pos), aromatic: false, implicit_h: None, label: None });
+        mol.atoms.push(PAtom { element: sym, charge, isotope: iso, pos: Some(pos), aromatic: false, implicit_h: None, label: None, partial: None });
     }
     // A flat (all z = 0) Molfile is a 2D drawing, not a 3D structure.
     mol.has_coords = any_z;
@@ -360,6 +373,7 @@ pub fn parse_molfile(text: &str) -> Result<ParsedMol, String> {
     }
     apply_valence_fill(&mut mol, true);
     perceive_aromaticity(&mut mol);
+    for (atom, q) in mol.atoms.iter_mut().zip(stated_partial_charges(text, natoms)) { atom.partial = Some(q); }
     Ok(mol)
 }
 
@@ -447,7 +461,7 @@ pub fn parse_xyz(text: &str) -> Result<ParsedMol, String> {
         if !finite3(pos) {
             return Err(format!("XYZ atom {} has out-of-range coordinates", i + 1));
         }
-        mol.atoms.push(PAtom { element: sym, charge: 0, isotope: None, pos: Some(pos), aromatic: false, implicit_h: None, label: None });
+        mol.atoms.push(PAtom { element: sym, charge: 0, isotope: None, pos: Some(pos), aromatic: false, implicit_h: None, label: None, partial: None });
     }
     finish_3d_only(&mut mol);
     Ok(mol)
@@ -559,7 +573,7 @@ pub fn parse_pdb_small(text: &str) -> Result<ParsedMol, String> {
                 })
                 .unwrap_or(0);
             serial_to_idx.insert(serial, mol.atoms.len());
-            mol.atoms.push(PAtom { element: sym, charge, isotope: None, pos: Some(pos), aromatic: false, implicit_h: None, label: Some(name) });
+            mol.atoms.push(PAtom { element: sym, charge, isotope: None, pos: Some(pos), aromatic: false, implicit_h: None, label: Some(name), partial: None });
         } else if l.starts_with("CONECT") {
             let first: i64 = l.get(6..11).unwrap_or("").trim().parse().unwrap_or(-1);
             for q in 0..4 {
@@ -712,7 +726,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
                 } else {
                     return Err(format!("unexpected character '{}' at position {}", c, i));
                 };
-                let atom = PAtom { element: sym, charge: 0, isotope: None, pos: None, aromatic: arom, implicit_h: None, label: None };
+                let atom = PAtom { element: sym, charge: 0, isotope: None, pos: None, aromatic: arom, implicit_h: None, label: None, partial: None };
                 let before = prev; let nb0 = mol.bonds.len(); add_atom(&mut mol, &mut prev, &mut pending, atom); if mol.bonds.len() > nb0 { bdir.push(pending_dir.take()); } else { pending_dir = None; } link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(None);
                 i += adv;
             }
@@ -848,7 +862,7 @@ fn parse_bracket(body: &[char], stereo_seen: &mut bool) -> Result<PAtom, String>
     if i < body.len() && body[i] != ':' {
         return Err(format!("unsupported content in bracket atom: '{}'", body[i..].iter().collect::<String>()));
     }
-    Ok(PAtom { element: sym, charge, isotope: iso, pos: None, aromatic: arom, implicit_h: Some(h), label: None })
+    Ok(PAtom { element: sym, charge, isotope: iso, pos: None, aromatic: arom, implicit_h: Some(h), label: None, partial: None })
 }
 
 // ----------------------------------------------------------------------------

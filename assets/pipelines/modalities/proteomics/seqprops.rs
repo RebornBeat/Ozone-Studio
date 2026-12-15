@@ -24,6 +24,22 @@ pub fn props(raw: &str) -> Props {
     Props { length: n, unknown, molecular_weight: (mw * 100.0).round() / 100.0, isoelectric_point: ((lo + hi) / 2.0 * 100.0).round() / 100.0, gravy: seq.iter().map(|c| kd(*c)).sum::<f64>() / n as f64, aromaticity: frac("FWY"), helix: frac("VIYFWL"), turn: frac("NPGS"), sheet: frac("EMAL") }
 }
 /// Every FASTA record (header id = first word after '>'); sequence lines concatenated; no cap.
+/// What a UniProt-style header line states: `>db|ACC|ENTRY Description OS=organism OX=taxon GN=gene PE=n SV=n` (2026-12-14: only the
+/// accession was kept). Keyed by the first word, as `parse_fasta` keys its records. A tag that is not there is absent.
+pub struct Header { pub description: Option<String>, pub organism: Option<String>, pub taxon: Option<u32>, pub gene: Option<String> }
+
+pub fn headers(text: &str) -> std::collections::HashMap<String, Header> {
+    let tags = ["OS=", "OX=", "GN=", "PE=", "SV="];
+    text.lines().filter_map(|l| l.trim_end().strip_prefix('>')).map(|h| {
+        let (id, rest) = h.split_once(char::is_whitespace).unwrap_or((h, ""));
+        let mut marks: Vec<(usize, &str)> = tags.iter().filter_map(|t| rest.find(&format!("{t}")).filter(|i| *i == 0 || rest[..*i].ends_with(' ')).map(|i| (i, *t))).collect();
+        marks.sort();
+        let value = |tag: &str| marks.iter().position(|m| m.1 == tag).map(|k| rest[marks[k].0 + 3..marks.get(k + 1).map(|m| m.0).unwrap_or(rest.len())].trim().to_string()).filter(|v| !v.is_empty());
+        let description = Some(rest[..marks.first().map(|m| m.0).unwrap_or(rest.len())].trim().to_string()).filter(|d| !d.is_empty());
+        (id.to_string(), Header { description, organism: value("OS="), taxon: value("OX=").and_then(|v| v.parse().ok()), gene: value("GN=") })
+    }).collect()
+}
+
 pub fn parse_fasta(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for line in text.lines() { let l = line.trim_end(); if let Some(h) = l.strip_prefix('>') { out.push((h.split_whitespace().next().unwrap_or("").to_string(), String::new())); } else if let Some(last) = out.last_mut() { last.1.push_str(l.trim()); } }

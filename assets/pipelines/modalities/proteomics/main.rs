@@ -2624,10 +2624,19 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
             if let ProteomicsDataSource::FASTA { file_path, organism } = &data {
                 let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() }) };
                 let mut res = ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("native FASTA read of {file_path}"), organism: organism.clone(), ..Default::default() };
+                let headers = seqprops::headers(&text);
                 for (id, seq) in seqprops::parse_fasta(&text) {
                     let (acc, entry) = structure::split_uniprot_id(&id);
-                    res.proteins.push(Protein { protein_id: executor.generate_id(), accession: acc, entry_name: entry, full_name: id.clone(), sequence_length: seq.len() as u32,
-                        molecular_weight_da: structure::protein_mass(&seq).unwrap_or(f64::NAN), isoelectric_point: structure::isoelectric_point(&seq).map(|x| x as f32).unwrap_or(f32::NAN), organism: organism.clone().unwrap_or_default(), sequence: seq, ..Default::default() });
+                    let head = headers.get(&id);
+                    let stated_organism = head.and_then(|h| h.organism.clone()).or_else(|| organism.clone());
+                    res.proteins.push(Protein { protein_id: executor.generate_id(), accession: acc, entry_name: entry, full_name: head.and_then(|h| h.description.clone()).unwrap_or_else(|| id.clone()),
+                        gene_name: head.and_then(|h| h.gene.clone()), taxon_id: head.and_then(|h| h.taxon).unwrap_or(0), sequence_length: seq.len() as u32,
+                        molecular_weight_da: structure::protein_mass(&seq).unwrap_or(f64::NAN), isoelectric_point: structure::isoelectric_point(&seq).map(|x| x as f32).unwrap_or(f32::NAN), organism: stated_organism.unwrap_or_default(), sequence: seq, ..Default::default() });
+                }
+                // the result-level organism / taxon only when every record states the same one
+                if let Some(first) = res.proteins.first().map(|p| (p.organism.clone(), p.taxon_id)) {
+                    if res.organism.is_none() && !first.0.is_empty() && res.proteins.iter().all(|p| p.organism == first.0) { res.organism = Some(first.0.clone()); }
+                    if first.1 != 0 && res.proteins.iter().all(|p| p.taxon_id == first.1) { res.taxon_id = Some(first.1); }
                 }
                 return Ok(ProteomicsModalityOutput { success: true, analysis: Some(res), ..Default::default() });
             }
