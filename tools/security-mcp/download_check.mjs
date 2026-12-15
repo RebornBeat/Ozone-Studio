@@ -48,7 +48,8 @@ const ACTIVE_TEXT = [
   ["desktop_entry", /^\[Desktop Entry\]/m],
 ];
 
-const run = (cmd, args, timeout = 60000) => new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding: "utf8" }, (e, so, se) => res({ ok: !e, missing: e?.code === "ENOENT", stdout: so ?? "", stderr: String(se ?? "").trim() })));
+const run = (cmd, args, timeout = 0) =>   // 0 = no limit: a slow listing or scan finishes (2026-12-14)
+   new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding: "utf8" }, (e, so, se) => res({ ok: !e, missing: e?.code === "ENOENT", stdout: so ?? "", stderr: String(se ?? "").trim() })));
 const which = (cmd) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, cmd)).find((p) => { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
 const check = (name, pass, evidence) => ({ check: name, pass: pass === null ? null : !!pass, evidence }); // pass:null = not applicable / not performed (said, never silently passed)
 
@@ -162,7 +163,7 @@ export async function downloadCheck(input = {}) {
   // ClamAV (local, user-level) — hash-only external lookup is NOT done here: it needs operator approval + jurisdiction review (requirement 6)
   const clam = which("clamscan");
   if (clam && st.size <= 512 * 1024 * 1024) {
-    const c = await run(clam, ["--no-summary", file], 10 * 60000);
+    const c = await run(clam, ["--no-summary", file]);
     out.checks.push(check("clamav_scan", c.ok && !/FOUND/.test(c.stdout), c.stdout.trim().slice(0, 300) || c.stderr.slice(0, 300)));
   } else out.checks.push(check("clamav_scan", null, clam ? "file over 512 MB — not scanned" : "clamscan not installed — NOT scanned (offer to install at user level)"));
   const failed = out.checks.filter((c) => c.pass === false);

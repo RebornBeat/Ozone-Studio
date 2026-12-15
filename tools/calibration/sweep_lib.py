@@ -3,7 +3,7 @@ import json, os, subprocess
 
 R = os.path.expanduser("~/ozone-data/real")
 
-def run(crate, action, timeout=900, wrap=True):
+def run(crate, action, timeout=None, wrap=True):   # no time limit: a slow run is finished and seen, never killed (2026-12-14)
     env = {**os.environ, "OZONE_ZSEI_DATA_DIR": "/tmp/ozone-sweep"}
     env.pop("OZONE_HOST_URL", None)
     p = subprocess.run([f"target/pipelines/release/{crate}"], input=json.dumps({"action": action} if wrap else action), capture_output=True, text=True, timeout=timeout, env=env)
