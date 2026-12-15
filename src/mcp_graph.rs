@@ -193,6 +193,23 @@ pub async fn persist_from_output_called(
     Some(persist(zsei, data_dir, tool, agent, graph, &scope).await)
 }
 
+/// The edges that carry facts of their own, by source key: everything except `from`.
+fn stated_edge_facts(edges: &[Value]) -> std::collections::HashMap<String, Vec<Value>> {
+    let mut out: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+    for e in edges {
+        let Some(o) = e.as_object() else { continue };
+        if !o.keys().any(|k| k != "from" && k != "to" && k != "relation") {
+            continue;
+        }
+        if let Some(from) = o.get("from").and_then(|v| v.as_str()) {
+            let mut fact = o.clone();
+            fact.remove("from");
+            out.entry(from.to_string()).or_default().push(Value::Object(fact));
+        }
+    }
+    out
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -469,6 +486,9 @@ async fn persist(
 
     let mut key_to_id: HashMap<String, u64> = HashMap::new();
     let mut pending: Vec<&Value> = nodes.iter().collect();
+    // what an edge states beyond its two ends and name (multiplicity, self-loop, activating / repressing sign, the judgement behind
+    // it) has no place on a Relation: it is kept WHOLE with the source node, not dropped
+    let mut facts = stated_edge_facts(&edges);
     while !pending.is_empty() {
         let batch = std::mem::take(&mut pending);
         let before = batch.len();
@@ -513,6 +533,7 @@ async fn persist(
                 "label": raw_label, // the FULL label; the container name above may be shortened for display
                 "tool": tool,
                 "attributes": attributes_value,
+                "edges_stated": facts.remove(key).unwrap_or_default(),
             });
             tokio::fs::write(
                 format!("{}/{}", data_dir, rel_path),
@@ -922,6 +943,14 @@ mod spatial_tests {
         edges.iter().any(|e| {
             e["from"] == from && e["to"] == to && e["relation"] == rel
         })
+    }
+
+    #[test]
+    fn facts_on_edges_are_kept_with_their_source() {
+        let edges = vec![json!({"from": "a", "to": "b", "relation": "Regulates", "sign": "-"}), json!({"from": "a", "to": "c", "relation": "Contains"})];
+        let got = stated_edge_facts(&edges);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got["a"], vec![json!({"to": "b", "relation": "Regulates", "sign": "-"})]);
     }
 
     #[test]
