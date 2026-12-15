@@ -1894,6 +1894,10 @@ fn analyze_flir(executor: &PipelineExecutor, path: &str, regions: bool) -> Resul
         manufacturer: tag("make").unwrap_or_default(), model: tag("model").unwrap_or_default(), resolution: (out.width_pixels, out.height_pixels),
         spectral_range_um: (f32::NAN, f32::NAN), pixel_pitch_um: f32::NAN, netd_mk: f32::NAN, fov_deg: (f32::NAN, f32::NAN), focal_length_mm: f32::NAN, ..Default::default() });
     out.acquisition_time = tag("datetime_original").or_else(|| tag("datetime"));
+    // 2026-12-15: a position the file STATES (EXIF GPS) is the scene's location: a zero-area extent; absent when the file states none (never guessed)
+    if let (Some(la), Some(lo)) = (tags.get("gps_latitude").and_then(|v| v.as_f64()), tags.get("gps_longitude").and_then(|v| v.as_f64())) {
+        out.geo_extent = Some(GeoExtent { min_lat: la, max_lat: la, min_lon: lo, max_lon: lo });
+    }
     out.sensor_info = sensor_info;
     Ok(out)
 }
@@ -1933,7 +1937,7 @@ fn thermal_statistics(executor: &PipelineExecutor, source: String, width: u32, h
 async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let region_graph = analysis.region_graph.clone();
-    supplied_records::typed(&[("emissivity_map", "EmissivityZoneNode")]);
+    supplied_records::typed(&[("emissivity_map", "EmissivityZoneNode"), ("geo_extent", "GeographicLocationNode")]);
     let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram", "calibration_constants", "emissivity_map"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
