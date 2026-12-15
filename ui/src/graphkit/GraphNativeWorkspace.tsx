@@ -28,6 +28,7 @@ import {
   GitBranch,
   Crosshair,
   ExternalLink,
+  ArrowLeft,
   Maximize2,
   Minimize2,
   Orbit,
@@ -94,6 +95,12 @@ export interface GraphNativeWorkspaceProps {
   onOpenInEngine?: (modality: string) => void;
   /** Inspector → switch to the Files lens. */
   onOpenFiles?: () => void;
+  /** 2026-12-15 (EDITED, not compiled): the active lens owns the WHOLE workspace. An engine selected in the Engines lens is not a small docked panel
+   * beside an always-drawn 3D world: it takes all the space, the world is not drawn, and a visible "Graph world" button brings the world (and the
+   * dock beside it) back; the engine stays mounted so its state is kept. */
+  fullSpace?: boolean;
+  /** Name shown on the way-back / way-in buttons (e.g. "3D engine"). */
+  fullSpaceLabel?: string;
 }
 
 // ── Persisted UI prefs (best-effort; the workspace renders without them) ──
@@ -369,7 +376,7 @@ const RootSummary: React.FC = () => {
 
 export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   projectId, worldLens, lenses, activeLens, onLens, subs, activeSub, onSub, detail, banner, statusStrip,
-  onOpenInEngine, onOpenFiles,
+  onOpenInEngine, onOpenFiles, fullSpace, fullSpaceLabel,
 }) => {
   useGraphKitProject(projectId);
   const status = useGraphKit((s) => s.status);
@@ -396,6 +403,13 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   }, []);
   const [dockTab, setDockTab] = useState<"inspector" | "detail" | "calls">("detail");
   const [dockExpanded, setDockExpanded] = useState(false);
+  // FULL-SPACE LENS (2026-12-15): while the lens owns the whole workspace the world is not drawn; `worldPeek` brings it (and the dock beside it) back.
+  // Entering a full-space lens, or picking a lens again, starts without the world: an engine that was just chosen takes the whole space.
+  const [worldPeek, setWorldPeek] = useState(false);
+  useEffect(() => {
+    setWorldPeek(false);
+  }, [fullSpace, activeLens]);
+  const expanded = dockExpanded || (!!fullSpace && !worldPeek);
   const [narrow, setNarrow] = useState(false);
   const [isFs, setIsFs] = useState(false);
   const [solo, setSolo] = useState<string | null>(null);
@@ -666,7 +680,8 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
       e.preventDefault();
       searchRef.current?.focus();
     } else if (e.key === "Escape") {
-      if (dockExpanded) setDockExpanded(false);
+      if (fullSpace && !worldPeek) setWorldPeek(true);
+      else if (dockExpanded) setDockExpanded(false);
       else setSelectedId(null);
     } else if (e.key === "f" || e.key === "F") frameSelection();
     else if (e.key === "r" || e.key === "R") resetView();
@@ -771,8 +786,10 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   if (trunc.files.shown < trunc.files.total) truncNotes.push(`${trunc.files.shown} of ${trunc.files.total} files`);
 
   // Without WebGL the dock IS the workspace — never let it be closed away.
-  const dockVisible = prefs.dockOpen || !webglOk;
-  const dockStyle: React.CSSProperties = dockExpanded
+  const dockVisible = prefs.dockOpen || !webglOk || expanded;
+  // with the world not drawn there is nothing to inspect: the Inspector tab falls back to the lens view
+  const tab = expanded && dockTab === "inspector" ? "detail" : dockTab;
+  const dockStyle: React.CSSProperties = expanded
     ? { width: "100%" }
     : narrow
       ? { width: "min(94%, " + prefs.dockWidth + "px)" }
@@ -781,7 +798,7 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   return (
     <div
       ref={rootRef}
-      className={"gnw" + (narrow ? " gnw-narrow" : "") + (isFs ? " gnw-fs" : "")}
+      className={"gnw" + (narrow ? " gnw-narrow" : "") + (isFs ? " gnw-fs" : "") + (fullSpace && expanded ? " gnw-fullspace" : "")}
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
@@ -843,7 +860,7 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
 
       {/* World + dock */}
       <div className="gnw-main">
-        {!dockExpanded && (
+        {!expanded && (
           <div className="gnw-world">
             {layout.nodes.length > 0 && webglOk && (
               <WorldBoundary onError={() => updatePrefs({ dockOpen: true })}>
@@ -989,8 +1006,8 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
         )}
 
         {dockVisible && (
-          <div className={"gnw-dock" + (narrow && !dockExpanded ? " gnw-dock-overlay" : "")} style={dockStyle}>
-            {!dockExpanded && !narrow && (
+          <div className={"gnw-dock" + (narrow && !expanded ? " gnw-dock-overlay" : "")} style={dockStyle}>
+            {!expanded && !narrow && (
               <div
                 className="gnw-resize"
                 onPointerDown={onResizeDown}
@@ -1000,12 +1017,24 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
               />
             )}
             <div className="gnw-dock-head">
-              <div className="gnw-seg">
-                <button className={dockTab === "inspector" ? "on" : ""} onClick={() => setDockTab("inspector")}>
-                  Inspector
+              {fullSpace && expanded && (
+                <button
+                  className="gnw-btn gnw-back"
+                  onClick={() => setWorldPeek(true)}
+                  title={`Show the graph world beside the ${fullSpaceLabel ?? "view"} (Esc). The ${fullSpaceLabel ?? "view"} keeps its state.`}
+                >
+                  <ArrowLeft size={13} /> Graph world
                 </button>
-                <button className={dockTab === "detail" ? "on" : ""} onClick={() => setDockTab("detail")}>
-                  Detail
+              )}
+              <div className="gnw-seg">
+                {/* nothing to inspect while the world is not drawn */}
+                {!expanded && (
+                  <button className={dockTab === "inspector" ? "on" : ""} onClick={() => setDockTab("inspector")}>
+                    Inspector
+                  </button>
+                )}
+                <button className={tab === "detail" ? "on" : ""} onClick={() => setDockTab("detail")}>
+                  {fullSpace && fullSpaceLabel ? fullSpaceLabel : "Detail"}
                 </button>
                 {callLayer && (
                   <button className={dockTab === "calls" ? "on" : ""} onClick={() => setDockTab("calls")}>
@@ -1016,17 +1045,27 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
               <span className="gnw-head-spacer" />
               <button
                 className="gnw-ibtn"
-                onClick={() => setDockExpanded((v) => !v)}
-                title={dockExpanded ? "Back to the world (Esc)" : "Expand the detail over the world"}
+                onClick={() => (fullSpace ? setWorldPeek((v) => !v) : setDockExpanded((v) => !v))}
+                title={
+                  fullSpace
+                    ? expanded
+                      ? "Show the graph world beside it (Esc)"
+                      : `Give the ${fullSpaceLabel ?? "view"} the whole space`
+                    : dockExpanded
+                      ? "Back to the world (Esc)"
+                      : "Expand the detail over the world"
+                }
               >
-                {dockExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </button>
-              <button className="gnw-ibtn" onClick={() => updatePrefs({ dockOpen: false })} title="Close dock (D)">
-                <X size={14} />
-              </button>
+              {!(fullSpace && expanded) && (
+                <button className="gnw-ibtn" onClick={() => updatePrefs({ dockOpen: false })} title="Close dock (D)">
+                  <X size={14} />
+                </button>
+              )}
             </div>
 
-            {dockTab === "calls" && callLayer ? (
+            {tab === "calls" && callLayer ? (
               <div className="gnw-dock-body">
                 {cgScene && cgLit ? (
                   <CallGraphInspector
@@ -1050,7 +1089,7 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
                 {/* the classic list view of the same graphs (accessible fallback; overlays the single watched run when it has a task) */}
                 <CallGraphView compact taskId={runEvents.watched.length === 1 ? runEvents.watched[0].task_id : null} follow={runEvents.watched.length !== 1} />
               </div>
-            ) : dockTab === "inspector" ? (
+            ) : tab === "inspector" ? (
               <div className="gnw-dock-body">
                 {selectedNode ? (
                   <Inspector

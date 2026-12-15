@@ -7680,3 +7680,10 @@ button.gnw-ind-chip:hover, .gnw-ind-chip.on { background: rgba(79,195,247,.1); b
 .ocg-notes { margin-top: 8px; font-size: 11.5px; color: #8b98ab; }
 .ocg-compact { margin-top: 12px; }
 .ocg-compact > summary { cursor: pointer; font-weight: 700; color: #e8eef6; font-size: 12.5px; }
+
+/* FULL-SPACE LENS (2026-12-15, EDITED, not compiled): an engine selected in the Engines lens owns the whole workspace; the 3D world is not drawn and
+   the dock fills the area. The back button is the way to the graph world; the engine stays mounted (state kept). */
+.gnw-fullspace .gnw-dock { border-left: 0; }
+.gnw-fullspace .gnw-detail { padding: 14px 20px; }
+.gnw-fullspace .gnw-subs { padding: 8px 20px; }
+.gnw-back { display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; }
