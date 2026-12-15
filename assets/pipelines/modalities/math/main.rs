@@ -3447,6 +3447,37 @@ async fn create_graph(
             variables_count += 1;
             node_id_counter += 1;
         }
+        // THE TREE ITSELF (2026-12-15): every node of the parsed expression is a graph node, every operand an edge from the node it belongs to, a variable
+        // occurrence an edge to its variable node, a quantifier's bound variable a BindsVariable edge. A query such as "every integral" or "what does this sum
+        // range over" is then a traversal. Nodes the parser kept unread carry their annotation.
+        fn add_tree(nodes: &mut Vec<MathGraphNode>, edges: &mut Vec<MathGraphEdge>, counter: &mut u64, n: &MathNode, parent: u64, vars: &HashMap<String, u64>, role: usize) {
+            let kind = format!("{:?}", n.node_type);
+            if n.node_type == MathNodeType::Variable {
+                if let Some(&vid) = n.value.as_ref().and_then(|v| vars.get(v)) {
+                    let mut p = HashMap::new(); p.insert("role".to_string(), Value::from(role));
+                    edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: parent, to_node: vid, edge_type: MathEdgeType::UsesVariable, weight: 1.0, properties: p });
+                    return;
+                }
+            }
+            let id = *counter; *counter += 1;
+            let mut props = HashMap::new();
+            props.insert("structure".to_string(), Value::from(kind.clone()));
+            if let Some(v) = &n.value { props.insert("value".to_string(), Value::from(v.clone())); }
+            if let Some(a) = &n.type_annotation { props.insert("annotation".to_string(), Value::from(a.clone())); }
+            nodes.push(MathGraphNode { node_id: id, node_type: if n.node_type == MathNodeType::Constant { MathGraphNodeType::Constant } else { MathGraphNodeType::Expression }, label: format!("{kind} {}", n.value.clone().unwrap_or_default()).trim().to_string(), content: format!("{kind} {}", n.value.clone().unwrap_or_default()).trim().to_string(), step_number: None, properties: props, annotations: vec![] });
+            let mut p = HashMap::new(); p.insert("role".to_string(), Value::from(role));
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: parent, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: p });
+            for (i, c) in n.children.iter().enumerate() {
+                add_tree(nodes, edges, counter, c, id, vars, i);
+                // a quantifier binds the variables of its bound expressions: every child but the body (the last)
+                if n.node_type == MathNodeType::Quantifier && i + 1 < n.children.len() {
+                    fn first_var(m: &MathNode) -> Option<String> { if m.node_type == MathNodeType::Variable { return m.value.clone(); } m.children.iter().find_map(first_var) }
+                    if let Some(name) = first_var(c) { if let Some(&vid) = vars.get(&name) { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: id, to_node: vid, edge_type: MathEdgeType::BindsVariable, weight: 1.0, properties: HashMap::new() }); } }
+                }
+            }
+        }
+        let var_ids: HashMap<String, u64> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::Variable && n.step_number.is_none()).map(|n| (n.label.clone(), n.node_id)).collect();
+        add_tree(&mut nodes, &mut edges, &mut node_id_counter, &parse.ast, root_node_id, &var_ids, 0);
     }
 
     // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `UsesVariable` step → variable when the step's STATEMENT contains the variable's name as a whole identifier token (exact token match on the formal statement; the defining step is excluded — it already `Defines` it). Token = maximal run of letters / digits / `_` / `'`.
