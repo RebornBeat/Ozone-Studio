@@ -951,7 +951,8 @@
           "autostart": "none",
           "input": {
             "lat": "$lat",
-            "lon": "$lon"
+            "lon": "$lon",
+            "radius_m": 1000
           },
           "note": "the scene's geographic context (land cover, water, buildings) when a footprint is known"
         },
@@ -1059,16 +1060,6 @@
             "modality": "signal"
           },
           "note": "time-series channels of a logged plant"
-        },
-        {
-          "mcp": "craft-mcp",
-          "tool": "craft_study",
-          "autostart": "none",
-          "input": {
-            "modality": "control",
-            "path": "$path"
-          },
-          "note": "only if craft_modalities lists control; checked at run time"
         }
       ],
       "sources_never_auto": [],
@@ -1087,7 +1078,7 @@
           "tool": "dna_find_gene",
           "autostart": "none",
           "input": {
-            "query": "$text"
+            "gene_name": "$text"
           },
           "note": "gene lookup for an identifier found in a peak / expression table"
         },
@@ -1096,7 +1087,7 @@
           "tool": "protein_lookup",
           "autostart": "none",
           "input": {
-            "accession": "$text"
+            "accession_or_name": "$text"
           },
           "note": "the protein record for an accession"
         },
@@ -1105,7 +1096,7 @@
           "tool": "chem_lookup",
           "autostart": "none",
           "input": {
-            "name": "$text"
+            "name_or_cid_or_smiles": "$text"
           },
           "note": "a metabolite's structure by name"
         },
