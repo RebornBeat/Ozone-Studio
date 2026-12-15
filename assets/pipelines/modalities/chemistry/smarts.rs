@@ -102,6 +102,7 @@ impl<'a> Cursor<'a> {
                 self.i += 1;
                 match c { b'B' | b'C' | b'N' | b'O' | b'P' | b'S' | b'F' | b'I' => Ok(AtomExpr::Element(z_of(&(c as char).to_string())?, false)),
                     b'b' | b'c' | b'n' | b'o' | b'p' | b's' => Ok(AtomExpr::Element(z_of(&(c as char).to_ascii_uppercase().to_string())?, true)),
+                    b'a' => Ok(AtomExpr::Aromatic), b'A' => Ok(AtomExpr::Aliphatic),   // SMARTS wildcards: any aromatic / any aliphatic atom
                     _ => Err(format!("'{}' outside brackets is not an organic-subset atom", c as char)) }
             }
             other => Err(format!("an atom was expected, found {:?}", other.map(|c| c as char))),
