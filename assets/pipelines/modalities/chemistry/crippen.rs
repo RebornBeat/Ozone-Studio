@@ -33,7 +33,7 @@ mod tests {
     fn of(smiles: &str) -> Crippen { compute(&crate::molparse::parse_smiles(smiles).unwrap()).unwrap() }
     // reference: RDKit Crippen.MolLogP / MolMR on the same structures
     #[test] fn matches_rdkit_on_small_molecules() {
-        for (smiles, lp, mr) in [("C", 0.6361, 6.7310), ("CCO", -0.0014, 12.7598), ("c1ccccc1", 1.6866, 26.4420), ("CC(=O)O", 0.0909, 13.3098), ("O", -0.8247, 3.6138), ("c1ccncc1", 1.0816, 24.2370)] {
+        for (smiles, lp, mr) in [("C", 0.6361, 6.7310), ("CCO", -0.0014, 12.7598), ("c1ccccc1", 1.6866, 26.4420), ("CC(=O)O", 0.0909, 13.3098), ("O", -0.8247, 3.6138), ("c1ccncc1", 1.0816, 24.2370), ("c1cc[nH]c1", 1.0147, 20.7927), ("O=C1NNC(=O)N1", -1.609, 22.034)] {
             let c = of(smiles);
             assert!((c.log_p - lp).abs() < 1e-3 && (c.molar_refractivity - mr).abs() < 1e-3, "{smiles}: logP {} MR {} unmatched {:?}", c.log_p, c.molar_refractivity, c.unmatched);
         }

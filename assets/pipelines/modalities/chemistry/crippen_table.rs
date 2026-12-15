@@ -1,5 +1,9 @@
 // Wildman-Crippen atom types: (type id, SMARTS, logP contribution, molar refractivity contribution). GENERATED 2026-12-15 from RDKit's Data/Crippen.txt (BSD licence, Copyright (C) 2002-2012 Greg Landrum
 // and Rational Discovery LLC), in the file's order: the FIRST pattern an atom matches types it. A blank refractivity in the source is 0.0 there too. Wildman SA, Crippen GM, J Chem Inf Comput Sci 1999, 39, 868.
+// CORRECTION 2026-12-15 (found by the NCI sweep). RDKit's DATA FILE Data/Crippen.txt and RDKit's COMPILED table disagree: the file writes the two H2 rows with aliphatic-only `!C;!N;!O`, which lets an AROMATIC n / c through as
+// 'alcohol H', so a pyrrole or urazole N-H got -0.2677 instead of 0.2142 (140 of 4,991 NCI structures differ). Reading those rows as `!#6;!#7;!#8` (any carbon, nitrogen, oxygen) reproduces RDKit's COMPILED logP on all
+// 4,991 parseable structures. WHAT IS AND IS NOT ESTABLISHED: matched to a reference IMPLEMENTATION's output; NOT verified against the paper's own Table 1 (Wildman and Crippen 1999, J Chem Inf Comput Sci 39, 868), which
+// was not reachable here. Verify those two rows against the paper in pass 2; until then they follow the compiled implementation and say so.
 pub const TABLE: &[(&str, &str, f64, f64)] = &[
     ("C1", "[CH4]", 0.1441, 2.503),
     ("C1", "[CH3]C", 0.1441, 2.503),
@@ -42,8 +46,8 @@ pub const TABLE: &[(&str, &str, f64, f64)] = &[
     ("CS", "[#6]", 0.08129, 3.243),
     ("H1", "[#1][#6,#1]", 0.123, 1.057),
     ("H2", "[#1]O[CX4,c]", -0.2677, 1.395),
-    ("H2", "[#1]O[!C;!N;!O;!S]", -0.2677, 1.395),
-    ("H2", "[#1][!C;!N;!O]", -0.2677, 1.395),
+    ("H2", "[#1]O[!#6;!#7;!#8;!#16]", -0.2677, 1.395),
+    ("H2", "[#1][!#6;!#7;!#8]", -0.2677, 1.395),
     ("H3", "[#1][#7]", 0.2142, 0.9627),
     ("H3", "[#1]O[#7]", 0.2142, 0.9627),
     ("H4", "[#1]OC=[#6,#7,O,S]", 0.298, 1.805),
