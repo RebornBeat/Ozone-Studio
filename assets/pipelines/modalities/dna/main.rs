@@ -64,12 +64,12 @@ pub struct DNAModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DNAAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE GenBank summary — accession, organism, length, topology, GC % (Biopython gc_fraction definition), gene and CDS
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE GenBank summary — accession, organism, length, topology, GC % (Biopython gc_fraction definition), gene and CDS
     /// counts, every feature key counted. `fasta_path` supplies the sequence of a CON record (as the old worker did).
     GenBankInfo { path: String, #[serde(default)] fasta_path: Option<String> },
     /// every gene / CDS feature whose /gene qualifier equals `gene_name` (case-insensitive): 1-based inclusive spans, strand, locus_tag, product
     FindGene { path: String, gene_name: String },
-    /// 2026-11-27 (EDITED, uncompiled/untested): read every tree of a Newick file natively (newick.rs: iterative; annotations kept;
+    /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): read every tree of a Newick file natively (newick.rs: iterative; annotations kept;
     /// multi-tree files read; unparseable lengths kept raw; genus monophyly incl. single-tip genera).
     /// every read of a FASTQ file: length, G + C, N, mean quality (absent when the offset cannot be told)
     ReadFastq { path: String },
@@ -81,7 +81,7 @@ pub enum DNAAction {
     ReadOrthoXml { path: String, project_id: u64 },
     /// 2026-12-03: NATIVE VCF → variant graph (one node per ALT allele; absent QUAL / DP / AF stay absent). Positions refer to the reference the file names; no sequence is invented.
     ReadVcf { path: String, project_id: u64 },
-    /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
+    /// SimilarTo NOMINATOR (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
     /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
     /// translate a nucleotide sequence with an NCBI genetic-code table (1, 4 or 11)
@@ -413,7 +413,7 @@ pub struct Gene {
     /// Cross-references
     pub xrefs: Vec<CrossReference>,
     // Confidence score
-    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): legacy confidence removed (no self-reported scores)
 }
 
 impl Gene {
@@ -506,7 +506,7 @@ pub struct SequenceFeature {
     /// Feature qualifiers
     pub qualifiers: HashMap<String, String>,
     // Confidence
-    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): legacy confidence removed (no self-reported scores)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -723,14 +723,14 @@ pub struct StructurePrediction {
     pub method: StructurePredictionMethod,
     pub secondary_structure: Option<SecondaryStructure>,
     pub domains: Vec<ProteinDomain>,
-    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): legacy confidence removed (no self-reported scores)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SecondaryStructure {
     /// Per-residue secondary structure (H=helix, E=sheet, C=coil)
     pub prediction: String,
-    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): legacy confidence removed (no self-reported scores)
     /// Helix percentage
     pub helix_percent: f64,
     /// Sheet percentage
@@ -808,7 +808,7 @@ pub struct DNAGraphNode {
     pub content: String,
     pub position: Option<SequencePosition>,
     pub strand: Option<Strand>,
-    // H-conf (EDITED 2026-11-26, uncompiled): the legacy `confidence: f32` field is removed — graph nodes carry measured values or nothing (no self-reported scores); a variant's QUAL is kept as the `qual` property
+    // H-conf (EDITED 2026-11-26, compiles 2026-12-14): the legacy `confidence: f32` field is removed — graph nodes carry measured values or nothing (no self-reported scores); a variant's QUAL is kept as the `qual` property
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -853,7 +853,7 @@ pub enum DNANodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): legacy confidence removed (no self-reported scores)
     pub source: String,
 }
 
@@ -2074,7 +2074,7 @@ async fn annotate_sequence(
     _feature_types: &[FeatureType],
 ) -> Result<AnnotationResult, String> {
     // HONESTY (audit D3): the original body below returns a canned example; it is kept in place but UNREACHABLE — the arm FAILS instead of presenting canned output as a result.
-    // H-conf2 (EDITED 2026-11-26, uncompiled): the unreachable canned example body (fabricated gene / structure with confidence values) is deleted — git history keeps it.
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): the unreachable canned example body (fabricated gene / structure with confidence values) is deleted — git history keeps it.
     Err("sequence annotation is not implemented: no annotation database is wired (the previous output was a canned example gene); use the dna-mcp provider".to_string())
 }
 
@@ -2669,7 +2669,7 @@ async fn predict_structure(
     method: StructurePredictionMethod,
 ) -> Result<StructurePrediction, String> {
     // HONESTY (audit D6): the original body below returns a canned example; it is kept in place but UNREACHABLE — the arm FAILS instead of presenting canned output as a result.
-    // H-conf2 (EDITED 2026-11-26, uncompiled): the unreachable canned example body (fabricated gene / structure with confidence values) is deleted — git history keeps it.
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): the unreachable canned example body (fabricated gene / structure with confidence values) is deleted — git history keeps it.
     Err("structure prediction is not implemented: no predictor is wired (the previous output was canned); use a protein-structure provider".to_string())
 }
 
@@ -3120,7 +3120,7 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): ORFs and their TRANSLATIONS — each `analysis.orfs` entry becomes an ORF node (span, strand, frame, codons) and, when its
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): ORFs and their TRANSLATIONS — each `analysis.orfs` entry becomes an ORF node (span, strand, frame, codons) and, when its
     // translated sequence is non-empty, a Protein node carrying that sequence, joined by `TranslatesTo` (ORF → Protein: the translation the analysis itself computed).
     // TranscribesTo stays unwritten: there are no transcript (mRNA) nodes — a gene's exons are not a transcript without splice evidence (recorded gap).
     for orf in &analysis.orfs {
@@ -3137,7 +3137,7 @@ async fn create_graph(
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): INTERVAL relationships between positioned nodes (coordinates inclusive, `SequencePosition`), derived only from start/end: `ContainedBy` (A lies inside B, not identical), `Overlaps` (partial overlap, neither contains the other), `AdjacentTo` (A ends at B.start − 1). The Sequence root is excluded. Sweep over start-sorted nodes with an early break, so cost follows the overlaps, not n². Functional relations (TranscribesTo, RegulatedBy, UpstreamOf …) need annotation products and stay in the triage (K16).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): INTERVAL relationships between positioned nodes (coordinates inclusive, `SequencePosition`), derived only from start/end: `ContainedBy` (A lies inside B, not identical), `Overlaps` (partial overlap, neither contains the other), `AdjacentTo` (A ends at B.start − 1). The Sequence root is excluded. Sweep over start-sorted nodes with an early break, so cost follows the overlaps, not n². Functional relations (TranscribesTo, RegulatedBy, UpstreamOf …) need annotation products and stay in the triage (K16).
     {
         let mut iv: Vec<(usize, usize, u64)> = nodes.iter().filter(|n| n.node_type != DNANodeType::Sequence).filter_map(|n| n.position.as_ref().map(|p| (p.start, p.end, n.node_id))).collect();
         iv.sort();
@@ -3157,7 +3157,7 @@ async fn create_graph(
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): SEQUENCE-ORDER relations from position + strand. `UpstreamOf` (A → B) / `DownstreamOf` (B → A) between CONSECUTIVE Gene nodes on the same strand, in transcription direction (Forward: lower start is upstream; Reverse: higher start is upstream; Unknown strand: no relation). `SplicedTo` between CONSECUTIVE Exon nodes lying inside the same Gene, in the gene's transcription direction. Positions are the measured intervals; nothing else is inferred (TranscribesTo/TranslatesTo/RegulatedBy need annotation products and stay in the triage).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): SEQUENCE-ORDER relations from position + strand. `UpstreamOf` (A → B) / `DownstreamOf` (B → A) between CONSECUTIVE Gene nodes on the same strand, in transcription direction (Forward: lower start is upstream; Reverse: higher start is upstream; Unknown strand: no relation). `SplicedTo` between CONSECUTIVE Exon nodes lying inside the same Gene, in the gene's transcription direction. Positions are the measured intervals; nothing else is inferred (TranscribesTo/TranslatesTo/RegulatedBy need annotation products and stay in the triage).
     {
         let push = |edges: &mut Vec<DNAGraphEdge>, a: u64, b: u64, t: DNAEdgeType| { let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
         let genes: Vec<(u64, usize, usize, Strand)> = nodes.iter().filter(|n| n.node_type == DNANodeType::Gene).filter_map(|n| n.position.as_ref().map(|p| (n.node_id, p.start, p.end, n.strand.clone().unwrap_or(Strand::Unknown)))).collect();

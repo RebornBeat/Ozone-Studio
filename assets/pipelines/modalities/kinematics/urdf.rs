@@ -1,4 +1,4 @@
-//! NATIVE URDF READER (written 2026-11-26; EDITED, not compiled, not tested). Replaces the empty success AnalyzeChain returned for every linked .urdf file
+//! NATIVE URDF READER (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14). Replaces the empty success AnalyzeChain returned for every linked .urdf file
 //! (joints and links were never read). A small, strict XML element reader (comments, processing instructions, CDATA skipped; attributes in '…' or "…"; entities
 //! &lt; &gt; &amp; &quot; &apos; decoded), then the URDF mapping:
 //!   <link name> with <inertial><mass value/><origin xyz/><inertia ixx ixy ixz iyy iyz izz/></inertial>

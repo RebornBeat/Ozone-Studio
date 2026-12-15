@@ -53,7 +53,7 @@ pub struct ImageModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ImageAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE vision measurements at FULL resolution (no downscale, no cap): `hue_tiles` (32×32 grid — or the image size if smaller — of circular-mean hue °, mean saturation, mean value), `lines` (Canny 50/150 on a 3×3 Gaussian grey, deterministic Hough segments with the old extractor's length/gap rules), `vfx` (alpha-matte edge width over the 4-neighbour boundary length, grain, CIELAB means vs `plate`).
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE vision measurements at FULL resolution (no downscale, no cap): `hue_tiles` (32×32 grid — or the image size if smaller — of circular-mean hue °, mean saturation, mean value), `lines` (Canny 50/150 on a 3×3 Gaussian grey, deterministic Hough segments with the old extractor's length/gap rules), `vfx` (alpha-matte edge width over the 4-neighbour boundary length, grain, CIELAB means vs `plate`).
     VisionStudy { path: String, #[serde(default)] plate: Option<String>, #[serde(default)] hue_tiles: bool, #[serde(default)] lines: bool, #[serde(default)] vfx: bool, /// F2: feed the collinear relationship back (merge + re-fit); originals kept
         #[serde(default)] refine_lines: bool },
     /// Analyze image and detect objects, regions, composition
@@ -229,7 +229,7 @@ pub struct ImageAnalysisResult {
     pub quality: ImageQuality,
     /// EXIF and other metadata
     pub metadata: HashMap<String, Value>,
-    // 2026-11-26 (EDITED, uncompiled): `confidence` removed — it was 1.0 when pixel statistics were computed and an invented 0.5 when not (whether stats exist is a fact the quality fields already carry)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): `confidence` removed — it was 1.0 when pixel statistics were computed and an invented 0.5 when not (whether stats exist is a fact the quality fields already carry)
     /// Drawing/painting fundamentals measured from the pixels, incl. value ZONES found by a tile traversal (art_study.rs); becomes graph nodes + relationships in CreateGraph
     #[serde(default)]
     pub art_study: Option<art_study::ArtStudyResult>,
@@ -2310,7 +2310,7 @@ async fn create_graph(
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): `ContainedBy` between nodes that carry a bounding box — A's box lies inside B's (not identical) and A is not the root image node. Derived from the measured boxes only.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `ContainedBy` between nodes that carry a bounding box — A's box lies inside B's (not identical) and A is not the root image node. Derived from the measured boxes only.
     {
         let bx: Vec<(u64, f32, f32, f32, f32)> = nodes.iter().filter(|n| n.node_type != ImageNodeType::Image).filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.x, b.y, b.x + b.width, b.y + b.height))).collect();
         for a in &bx { for b in &bx { if a.0 != b.0 && b.1 <= a.1 && b.2 <= a.2 && a.3 <= b.3 && a.4 <= b.4 && !(a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) {

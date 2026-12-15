@@ -2,7 +2,7 @@
 //! the text graph is the pipeline's `Analyze` → `CreateGraph`, built through its call sites (text_sentence_list, text_paragraph, text_entities,
 //! text_sentence_relationships …). This file is a port of the graph tool's old STATIC extractor; it builds no graph and no host path calls it.
 //! It is kept for the recorded legacy comparison (static vs call-site graphs on the same files), then retired under the register's gate.
-//! NATIVE DOCUMENT STRUCTURE (written 2026-11-27; EDITED, not compiled, not tested) — a faithful PORT of the graph tool's text extractor
+//! NATIVE DOCUMENT STRUCTURE (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — a faithful PORT of the graph tool's text extractor
 //! (`tools/graph-mcp/extractors/text.py`; that file becomes text_legacy.py for comparison) so measurement is native and the extractor only
 //! maps. Deterministic, no model: Document > Section (markdown headings, CHAPTER lines, ALL-CAPS heading lines; a short chapter title joins the
 //! next non-empty line) > Paragraph (blank-line separated) > Sentence (readability.rs splitter: after . ! ? + whitespace + capital / digit).

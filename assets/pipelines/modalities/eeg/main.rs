@@ -65,10 +65,10 @@ pub struct EEGModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum EEGAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): read a MATLAB Level-5 file NATIVELY and return its variables as JSON (numeric arrays with `dims`, column-major as stored;
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): read a MATLAB Level-5 file NATIVELY and return its variables as JSON (numeric arrays with `dims`, column-major as stored;
     /// chars as text; structs/cells nested; unsupported classes named with the reason) — the native replacement for scipy.io.loadmat in the tools.
     ReadMat { path: String },
-    /// J11 (EDITED 2026-11-25, uncompiled/untested): NATIVE per-span measurement. For each span {id,start_s,end_s} and each channel: Welch band power (Hann, 50 % overlap, own radix-2 FFT) in the requested bands — absolute (µV²) and relative to total 0.5–45 Hz power. Raw data only (a FilePath/Url
+    /// J11 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): NATIVE per-span measurement. For each span {id,start_s,end_s} and each channel: Welch band power (Hann, 50 % overlap, own radix-2 FFT) in the requested bands — absolute (µV²) and relative to total 0.5–45 Hz power. Raw data only (a FilePath/Url
     /// is refused with a reason: decode through the EEG tool that owns the format, never guessed). Spans shorter than two analysis segments are reported as `too_short`, not padded; nothing is sampled or capped.
     Measure {
         eeg_data: EEGData,
@@ -78,7 +78,7 @@ pub enum EEGAction {
         #[serde(default)]
         segment_seconds: Option<f32>,
     },
-    /// 2026-11-27 (EDITED, uncompiled/untested): native MULTICHANNEL WINDOW ANALYSIS (signal_windows.rs) for any time series (EEG / IMU /
+    /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): native MULTICHANNEL WINDOW ANALYSIS (signal_windows.rs) for any time series (EEG / IMU /
     /// haptic): channel stats, per-window channel power, per-band peak channel, channel-pair power correlations. Needs raw channels and a
     /// stated sample rate (EEGData::Raw). Bands, window length and the |r| nomination threshold are the caller's (no defaults invented
     /// beyond the legacy's stated 1 s / 0.5).
@@ -1277,7 +1277,7 @@ async fn analyze_eeg(
     extract_bands_flag: bool,
     detect_artifacts_flag: bool,
 ) -> Result<EEGAnalysisResult, String> {
-    // 2026-11-26 (EDITED, uncompiled/untested): EDF / EDF+ / BDF are READ NATIVELY (edf.rs): every signal (its own rate, unit, transducer, prefilter), every
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): EDF / EDF+ / BDF are READ NATIVELY (edf.rs): every signal (its own rate, unit, transducer, prefilter), every
     // EDF+ annotation as an event, and whole-recording Welch band powers measured per sampling-rate group (signals at different rates are never resampled or dropped).
     if let EEGData::FilePath(p) = _eeg_data {
         let low = p.to_lowercase();
@@ -1299,7 +1299,7 @@ async fn analyze_eeg(
                 metadata });
         }
     }
-    // 2026-11-27 (EDITED, uncompiled/untested): GDF 2.x READ NATIVELY (gdf.rs): every signal (own rate, unit, transducer, prefilter), the event
+    // 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): GDF 2.x READ NATIVELY (gdf.rs): every signal (own rate, unit, transducer, prefilter), the event
     // table as events, whole-recording Welch band powers per sampling-rate group in 60 s chunks (record-span reads; nothing resampled or dropped).
     if let EEGData::FilePath(p) = _eeg_data {
         if p.to_lowercase().ends_with(".gdf") {
@@ -1322,7 +1322,7 @@ async fn analyze_eeg(
                 metadata });
         }
     }
-    // 2026-11-27 (EDITED, uncompiled/untested): BrainVision (.vhdr + .vmrk + .eeg) READ NATIVELY (brainvision.rs): every channel (name, reference,
+    // 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): BrainVision (.vhdr + .vmrk + .eeg) READ NATIVELY (brainvision.rs): every channel (name, reference,
     // resolution, unit), every marker as an event, whole-recording Welch band powers in 60 s chunks read span by span (constant memory, every sample used).
     if let EEGData::FilePath(p) = _eeg_data {
         if p.to_lowercase().ends_with(".vhdr") {
@@ -1352,7 +1352,7 @@ async fn analyze_eeg(
                 metadata });
         }
     }
-    // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — an EEGLAB .set (+ .fdt) is READ NATIVELY (read_eeglab, the reader Measure already uses): every
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): WORKSPACE LINK PATH — an EEGLAB .set (+ .fdt) is READ NATIVELY (read_eeglab, the reader Measure already uses): every
     // channel, every event marker (its EEGLAB type kept as Custom), duration / rate / samples, and Welch band powers of the WHOLE recording per channel (measure_eeglab
     // over one span, standard bands). Quality scores are absent (NaN) — nothing judges the recording here. Other formats (EDF/BDF/…) keep the honest refusal below.
     if let EEGData::FilePath(p) = _eeg_data {
@@ -2480,7 +2480,7 @@ async fn create_graph(
         }
     }
 
-    // J3 (EDITED 2026-11-25, uncompiled/untested): the relationships this builder declared in `EEGEdgeType` but never wrote (audit 2026-11-25: only `Contains` was emitted). All derived from MEASURED times / the measured connectivity matrix, no judgment:
+    // J3 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): the relationships this builder declared in `EEGEdgeType` but never wrote (audit 2026-11-25: only `Contains` was emitted). All derived from MEASURED times / the measured connectivity matrix, no judgment:
     //   Precedes / Follows (events in start order; Follows stored as the inverse so "what came before me" is reachable inbound) · Overlaps (events/artifacts that overlap in time) · OccursDuring (an event or artifact inside a sleep-stage window)
     //   · CorrelatesWith (channel pairs whose connectivity value reaches the analysis threshold; the VALUE rides on the edge as property `value`).
     // Left to cross-modal / device passes and listed in reserved_edge_types.json: (2026-12-03: RecordedBy, ConnectedTo and CausesChange are now written below) DescribedBy (prompt / text link, see eeg_trials).
@@ -3036,7 +3036,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-/// 2026-11-25 (EDITED, uncompiled/untested): NATIVE EEGLAB reader (replaces scipy/h5py for .set/.fdt). The .set is a Level-5 MAT-file (shared/matfile.rs); the struct may be
+/// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE EEGLAB reader (replaces scipy/h5py for .set/.fdt). The .set is a Level-5 MAT-file (shared/matfile.rs); the struct may be
 /// saved as one variable `EEG` or as its fields at top level (both handled). `data` is either the name of the companion .fdt (float32 little-endian, column-major
 /// nbchan × pnts × trials → channels interleaved per sample) or an in-file numeric matrix. Channel labels from `chanlocs.labels`; events from `event.type` / `event.latency`.
 pub struct EegLab { pub nbchan: usize, pub pnts: usize, pub srate: f64, pub labels: Vec<String>, pub events: Vec<(String, f64)>, fdt: Option<std::path::PathBuf>, inline: Option<Vec<f64>> }

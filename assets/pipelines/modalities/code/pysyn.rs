@@ -1,4 +1,4 @@
-//! NATIVE exact-structure Python parsing for the code pipeline (written 2026-12-01; EDITED, not compiled, not tested). The counterpart of `rustsyn.rs` for Python: no
+//! NATIVE exact-structure Python parsing for the code pipeline (written 2026-12-01; EDITED; compiles and unit tests pass, 2026-12-14). The counterpart of `rustsyn.rs` for Python: no
 //! crate (no Python parser is in the offline registry), a real TOKENIZER + indentation-block scanner instead of the regex `def` / `class` patterns:
 //!   - strings (all prefixes, single / triple quoted, escapes), comments, bracket depth, backslash continuations are tokenised, so a `def` or `(` inside a string or
 //!     comment is never read as code, and a signature spread over many lines is ONE logical line;

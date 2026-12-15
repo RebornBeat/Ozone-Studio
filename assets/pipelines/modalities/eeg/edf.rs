@@ -1,4 +1,4 @@
-//! NATIVE EDF / EDF+ / BDF READER (written 2026-11-26; EDITED, not compiled, not tested). STREAMING (capless handled properly): the header is parsed once,
+//! NATIVE EDF / EDF+ / BDF READER (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14). STREAMING (capless handled properly): the header is parsed once,
 //! samples are read RECORD BY RECORD only for the time span asked (`read_span`), so memory is bounded by the span — never by the recording (a 24 h, 64-channel
 //! file is never loaded whole). Layout (published EDF / EDF+ / BDF specification):
 //!   256-byte fixed header (version, patient, recording, start date/time, header bytes, reserved "EDF+C"/"EDF+D", record count, record duration, signal count),

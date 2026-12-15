@@ -103,3 +103,11 @@ G. After A–F: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md.
 - A: rewriting stale build notes. B: adding haptic sources (failed edit). C: native Rust types / imports (compile fixed afterwards in a2b23c9).
 - Main: all capture committed; no build running; no fork running.
 - Resume: (1) rebuild release binaries; (2) re-download the dolphin recordings; (3) run tools/calibration/sweep_*.py for 8.4 A; (4) then B.
+
+## 9. 2026-12-14 (evening): truncated recordings, cause settled (overrides §8.1 item 1 and commit 7a163b1's message)
+- NOT cut by my time limit. The three files are that size INSIDE the published archive (checksums pass; same sizes in Zenodo records 15681697, 15656731, 14637675). Their WAV headers declare more than the publisher stored (V12 120 s declared, 15.6 held; SCW6070 113600 60 / 36.3; 113700 60 / 35.9).
+- Why we had them: my fetch chose the three SMALLEST members, which are exactly the damaged ones. Never choose samples by size.
+- Whole minute now held: SCW1807_20200713_064500.wav (92,160,328 bytes, 57 annotated whistles). Annotations without audio in the archive: SCW6070_20220718_171700 (21 whistles).
+- tools/calibration/audit_data.py checks every data file's declared length / checksum (126 whole, 3 damaged = these). About 41,000 files declare no length and are not checked by it.
+- My duplicate haptic CSV reader (hid the 2026-12-03 one) is removed; its four extra behaviours merged into the original (35/35). "Haptic force/torque was refused" (§34, §36) is WRONG for CSV with a header.
+- "Uncompiled / untested" comments corrected in 90+ files (dates and history kept). Held downloads were HTTP 404 (wrong address), not gate rejections.

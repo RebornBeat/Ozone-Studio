@@ -1,4 +1,4 @@
-//! AMPLITUDE-MODULATION measurement of one event (written 2026-12-03; EDITED, not compiled, not tested). The envelope is the mean absolute amplitude of consecutive 1 ms
+//! AMPLITUDE-MODULATION measurement of one event (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14). The envelope is the mean absolute amplitude of consecutive 1 ms
 //! blocks; the rate is the strongest non-zero frequency of the mean-removed envelope (direct DFT); depth = (max − min) / (max + min) of the envelope. These are MEASUREMENTS of
 //! any signal — they do not by themselves say the sound IS amplitude modulated.
 

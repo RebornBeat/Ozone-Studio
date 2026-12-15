@@ -1,4 +1,4 @@
-//! STREAM A STORED GRAPH TO THE UI (written 2026-11-26; EDITED, not compiled, not tested). Replaces the `StreamToUI` arms that returned
+//! STREAM A STORED GRAPH TO THE UI (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14). Replaces the `StreamToUI` arms that returned
 //! success without streaming anything (18 modality crates). The UI already listens to per-node construction events: the host's
 //! `POST /orchestration/node-event` republishes each event on its hub (`orchestration_events::emit_node_event`) and the engine views render
 //! them (ThreeDEngine's live indicator was the only consumer that ever saw a real producer). This sends EVERY node (`node_streamed`) and

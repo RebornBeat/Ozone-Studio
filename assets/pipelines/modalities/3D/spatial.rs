@@ -12,7 +12,7 @@
 //!  * up axis Y (glTF): front is +Z.
 //!  * up axis X: front/behind are NOT emitted (no defined convention).
 //!
-//! UNCOMPILED pending the build gate (2026-10-31, modality fork B).
+//! compiles since 2026-12-14 (built locally; was marked pending the build gate, 2026-10-31, modality fork B).
 
 use serde_json::{json, Value};
 

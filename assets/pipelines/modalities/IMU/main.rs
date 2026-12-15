@@ -1735,7 +1735,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
         });
         edges.push(IMUGraphEdge { edge_id, from_node: root_id, to_node: mnid, edge_type: IMUEdgeType::ClassifiedAsMotion, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; motion_nid = Some(mnid); node_id += 1;
-        // K17 (EDITED 2026-11-25, uncompiled/untested): per classified WINDOW, MEASURED motion axes (sensor frame) — no thresholds, no judgement:
+        // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): per classified WINDOW, MEASURED motion axes (sensor frame) — no thresholds, no judgement:
         //  RotatesAbout → a RotationEventNode carrying the window's MEAN angular-velocity vector (axis = its unit vector, rate = its norm); absent when the mean is exactly zero;
         //  AcceleratesAlong → an AccelerationEventNode for the axis of LARGEST accelerometer standard deviation (the dynamic axis; the mean is not used because it carries gravity);
         //  SensorMeasures sensor → the motion node (the sensor's samples are what was classified).
@@ -1748,7 +1748,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
                     timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), gyro: Some(g), magnitude: Some(rate), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
                 edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: rid, edge_type: IMUEdgeType::RotatesAbout, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }
-            // H-imu (EDITED 2026-11-26, uncompiled/untested): no hidden tie-break — EVERY axis whose std equals the largest gets its own node (an exact tie is two measured facts, not
+            // H-imu (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): no hidden tie-break — EVERY axis whose std equals the largest gets its own node (an exact tie is two measured facts, not
             // one picked), and each node states the ratio second-largest / largest std so a near-tie is visible to review instead of being resolved by an index order.
             let sd = w.features.accel_std; let top = sd.iter().cloned().fold(f32::MIN, f32::max);
             let mut sorted = sd; sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal)); let ratio = if sorted[0] > 0.0 { sorted[1] / sorted[0] } else { 0.0 };
@@ -3569,7 +3569,7 @@ fn main() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; }
         else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: imu_sensing --input '<json>'");
@@ -3591,7 +3591,7 @@ fn main() {
     };
     // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
-    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (FuseOrientation) was written (c5af961) but the module was never declared, so the
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): real.rs WIRED — its native handler (FuseOrientation) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
     if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
     // RAW-DATA DESIGN LADDER (2026-10-16): see radar/main.rs for the full
@@ -3638,7 +3638,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+// ===== K14 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]

@@ -1,4 +1,4 @@
-//! SUPPLIED RECORDS (2026-12-03; EDITED, not compiled, not tested). A graph builder draws the analysis lists it understands; for the lists it does not, every supplied item
+//! SUPPLIED RECORDS (2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14). A graph builder draws the analysis lists it understands; for the lists it does not, every supplied item
 //! becomes ONE node of type `SuppliedRecord`, holding the item WHOLE, linked from the graph's root by `Contains`. Nothing is interpreted, derived, ranked or cut: these
 //! nodes carry data, not meaning — a typed node / edge for a list replaces its entry in that builder's list when it is written.
 use serde::de::DeserializeOwned;

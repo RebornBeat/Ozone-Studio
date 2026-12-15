@@ -2278,7 +2278,7 @@ async fn create_graph(
     // ── ZSEI HOOK 1: OnGraphCreated ──
     // (graph container registration happens in persist_radar_graph)
     // Register in /Modalities/Radar root container
-    // F10 (EDITED 2026-11-25, uncompiled/untested): TRACKING FEEDBACK (evidence only). For every track (targets sharing a track_id, ordered by detection time) the next
+    // F10 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TRACKING FEEDBACK (evidence only). For every track (targets sharing a track_id, ordered by detection time) the next
     // range is PREDICTED from the last detection with its measured radial velocity (constant-velocity, positive = receding). An UNTRACKED detection whose time falls in
     // (last_t, last_t + 2 × the track's median Δt] and whose range is within the track's own gate (3 × the median |prediction residual| along the track, data-derived; tracks
     // with < 3 detections have no gate and nominate nothing) is listed on the target node as `candidate_track` — for review, never re-assigned automatically.
@@ -2306,7 +2306,7 @@ async fn create_graph(
         for n in nodes.iter_mut() { if let Some(path) = n.materialized_path.as_deref() { if let Some(id) = path.rsplit("/Target/").nth(0).filter(|_| path.contains("/Target/")).and_then(|x| x.parse::<u64>().ok()) { if let Some(c) = cands.get(&id) { n.properties.insert("candidate_track".to_string(), serde_json::json!(c)); } } } }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER of the radar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse `TemporalFollows` (inbound reachability). `TemporalPrecedes` is the same relation as `Precedes` under another name and is reserved (not duplicated); `PartOf` is carried by `TracksTarget`/Contains.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TIME ORDER of the radar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse `TemporalFollows` (inbound reachability). `TemporalPrecedes` is the same relation as `Precedes` under another name and is reserved (not duplicated); `PartOf` is carried by `TracksTarget`/Contains.
     {
         let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
         for n in &nodes { if let Some(t) = n.timestamp { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((t, n.node_id)); } }
@@ -3114,7 +3114,7 @@ fn main() {
             i += 1;
         }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: radar_sensing --input '<json>'");
@@ -3136,7 +3136,7 @@ fn main() {
     };
     // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
-    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (RangeDopplerCfar) was written (c5af961) but the module was never declared, so the
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): real.rs WIRED — its native handler (RangeDopplerCfar) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
     if let Some(out) = real::try_handle(&input_json) { println!("{}", cfar_with_analysis(&out)); return; }
     // RAW-DATA DESIGN LADDER (2026-10-16): `data: RadarDataSource` is a
@@ -3196,7 +3196,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+// ===== K14 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]

@@ -2016,7 +2016,7 @@ async fn create_graph(
                 edge_id += 1;
             }
         }
-        // K17 (EDITED 2026-11-25, uncompiled/untested): `MeasuredBy` — the loop's plant is measured by each of the loop's sensors (exact plant / sensor ids)
+        // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `MeasuredBy` — the loop's plant is measured by each of the loop's sensors (exact plant / sensor ids)
         if let Some(&p_nid) = plant_nid.get(&floop.plant_id) { for sid_ in &floop.sensor_ids { if let Some(&s_nid) = sensor_nid.get(sid_) {
             edges.push(ControlGraphEdge { edge_id, from_node: p_nid, to_node: s_nid, edge_type: ControlEdgeType::MeasuredBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
             edge_id += 1;
@@ -2026,7 +2026,7 @@ async fn create_graph(
             if let Some(&outer_nid) = loop_nid.get(&outer_id) {
                 edges.push(ControlGraphEdge { edge_id, from_node: outer_nid, to_node: lid, edge_type: ControlEdgeType::CascadeInner, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
                 edge_id += 1;
-                // K17 (EDITED 2026-11-25, uncompiled/untested): stored inverse — inner loop → its outer loop
+                // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): stored inverse — inner loop → its outer loop
                 edges.push(ControlGraphEdge { edge_id, from_node: lid, to_node: outer_nid, edge_type: ControlEdgeType::CascadeOuter, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
                 edge_id += 1;
             }
@@ -3272,7 +3272,7 @@ Return ONLY valid JSON:
         }
 
         ControlModalityAction::ExportProduct { graph_id, format } => {
-            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the body below was already HONEST (it writes the graph for JSON_Schema with real error handling and refuses
+            // SALVAGED 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): the body below was already HONEST (it writes the graph for JSON_Schema with real error handling and refuses
             // every other format by name) but sat unreachable behind the X1 early return, so even the working JSON export was disabled. The early return is removed.
             let ext = match &format {
                 ControlExportFormat::MATLAB_M         => "m",
@@ -3392,7 +3392,7 @@ fn gaussian_elimination(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
 // ─────────────────────────────────────────────────────────────────────────────
 // PURE-MATH HELPERS (honesty pass 2026-10-31, fork G): real linear algebra and
 // polynomial root finding so no result is canned or silently empty.
-// UNCOMPILED pending the EU build gate.
+// compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn mat_mul(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
@@ -4954,7 +4954,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: control_systems --input '<json>'");

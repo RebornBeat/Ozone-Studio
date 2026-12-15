@@ -1,4 +1,4 @@
-//! NATIVE POINT-CLOUD READERS (written 2026-11-26; EDITED, not compiled, not tested). The depth workspace link path refused every .pcd / .las (Analyze was the
+//! NATIVE POINT-CLOUD READERS (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14). The depth workspace link path refused every .pcd / .las (Analyze was the
 //! honest "not implemented"). Read from the published layouts, every point (no caps):
 //!  * PCD (Point Cloud Library): text header (FIELDS SIZE TYPE COUNT WIDTH HEIGHT POINTS DATA), then DATA ascii | binary | binary_compressed
 //!    (binary_compressed = u32 compressed size, u32 raw size, LZF block — decompressed here natively — holding the fields column by column).

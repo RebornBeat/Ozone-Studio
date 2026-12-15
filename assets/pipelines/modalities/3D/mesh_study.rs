@@ -118,7 +118,7 @@ pub struct MeshStudyResult {
     pub boundary_edges: usize,
     pub nonmanifold_edges: usize,
     pub volume: Option<f64>,
-    /// 2026-11-25 (ported from the removed trimesh path; EDITED, uncompiled): total surface area (fan triangulation of every face), Euler characteristic V − E + F of the
+    /// 2026-11-25 (ported from the removed trimesh path; EDITED; compiles 2026-12-14): total surface area (fan triangulation of every face), Euler characteristic V − E + F of the
     /// WELDED mesh, connected components (bodies) over shared welded vertices, genus per closed single-body mesh = (2 − χ) / 2 (None otherwise — stated)
     pub surface_area: f64,
     pub euler_number: Option<i64>,
@@ -476,7 +476,7 @@ mod real_data_tests {
     }
 }
 
-/// 2026-11-25 (EDITED, uncompiled/untested): NATIVE 3-D CONVEX HULL volume (incremental hull: start from an extreme tetrahedron, add each point by removing the faces it sees
+/// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE 3-D CONVEX HULL volume (incremental hull: start from an extreme tetrahedron, add each point by removing the faces it sees
 /// and closing the horizon with new faces; tolerance relative to the model size). Returns None for fewer than 4 non-coplanar points. Replaces trimesh's convex_hull for the
 /// `convex_hull_volume_ratio` the removed path reported.
 pub fn convex_hull_volume(pts: &[[f64; 3]]) -> Option<f64> {

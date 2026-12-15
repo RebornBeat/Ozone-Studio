@@ -58,7 +58,7 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
-// Geometric engine (fork D, 2026-10-31, UNCOMPILED): spatial relations from geometry,
+// Geometric engine (fork D, 2026-10-31, compiles 2026-12-14): spatial relations from geometry,
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
 mod geometry;
 mod textgeo;   // 2026-12-14: WKT / CSV points / GeoPackage
@@ -75,7 +75,7 @@ use geometry::SpatialParams;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum GeoModalityAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE GeoJSON study — EVERY feature (no cap): geometry type, shapely-style validity with the reason, WGS84 area (authalic
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE GeoJSON study — EVERY feature (no cap): geometry type, shapely-style validity with the reason, WGS84 area (authalic
     /// sphere) and perimeter/length (Vincenty), planar centroid. Replaces pyproj + shapely in graph-mcp autotool_geo.
     GeoStudy { file_path: String },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
@@ -2008,7 +2008,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TOPOLOGY ON BOUNDING BOXES (`basis: bbox` — exact polygon predicates need the geometry, not done here): A `Within` B / B `Encloses` A (A's box inside B's, not identical), `Overlaps` (interiors intersect, neither contains the other), `Borders` (boxes touch along an edge/corner, interiors disjoint). `Intersects`, `Adjacent`, `NeighborOf` are unions/synonyms of these on boxes (or need a distance rule) and are reserved, not duplicated.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TOPOLOGY ON BOUNDING BOXES (`basis: bbox` — exact polygon predicates need the geometry, not done here): A `Within` B / B `Encloses` A (A's box inside B's, not identical), `Overlaps` (interiors intersect, neither contains the other), `Borders` (boxes touch along an edge/corner, interiors disjoint). `Intersects`, `Adjacent`, `NeighborOf` are unions/synonyms of these on boxes (or need a distance rule) and are reserved, not duplicated.
     {
         let bx: Vec<(u64, f64, f64, f64, f64)> = nodes.iter().filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.min_lon, b.min_lat, b.max_lon, b.max_lat))).collect();
         // F7 (EDITED 2026-11-25): exact shells for region nodes — the bbox relation only NOMINATES a candidate pair; when both have exact polygons the exact relation decides (basis "exact"), else the bbox relation stands (basis "bbox"). Holes not used yet (stated).
@@ -2074,7 +2074,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): ROUTE CONNECTIVITY — two routes `ConnectsTo` each other when an ENDPOINT of one equals an endpoint of the other EXACTLY
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): ROUTE CONNECTIVITY — two routes `ConnectsTo` each other when an ENDPOINT of one equals an endpoint of the other EXACTLY
     // (same lon/lat as stored; no snapping tolerance — a near-miss is not asserted as a junction). The shared point is kept on the edge. Interior crossings are not tested
     // here (they need segment intersection and the operator's call on whether a crossing without a node is a junction — over/underpasses).
     {
@@ -2087,7 +2087,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         } }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — `elevation_profiles` are in the analysis but were never graphed: one ElevationProfileNode each (length, min/max elevation, cumulative gain/loss, sample count) and `HasElevationProfile` route → profile when `profile.route_id` matches a route node (exact id). A profile with no route id stays linked only to the root.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PRODUCT STEP — `elevation_profiles` are in the analysis but were never graphed: one ElevationProfileNode each (length, min/max elevation, cumulative gain/loss, sample count) and `HasElevationProfile` route → profile when `profile.route_id` matches a route node (exact id). A profile with no route id stays linked only to the root.
     for ep in &analysis.elevation_profiles {
         let pid = node_id; node_id += 1;
         nodes.push(GeoGraphNode { node_id: pid, node_type: GeoNodeType::ElevationProfileNode, content: format!("Elevation profile: {:.0} m, {:.1}–{:.1} m, +{:.1}/−{:.1} m, {} samples", ep.total_length_m, ep.min_elevation_m, ep.max_elevation_m, ep.cumulative_gain_m, ep.cumulative_loss_m, ep.samples.len()), length_m: Some(ep.total_length_m), materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/ElevationProfile/{}", project_id, graph_id, ep.profile_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["elevation-profile".into()], hotness_score: 0.0, ..Default::default() });
@@ -2428,7 +2428,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
         GeoModalityAction::Analyze { data, extract_features, build_topology, compute_terrain, extract_routes } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — GeoJSON (file or inline text) is READ NATIVELY into a real GeoAnalysisResult with the same
+            // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): WORKSPACE LINK PATH — GeoJSON (file or inline text) is READ NATIVELY into a real GeoAnalysisResult with the same
             // geodesy GeoStudy uses: Point / MultiPoint → locations; LineString / MultiLineString → routes (geodesic length, Vincenty with the counted haversine fallback);
             // Polygon / MultiPolygon → regions (geodesic area, perimeter, centroid; invalid rings are kept and their reason recorded). Every feature (no cap); feature
             // properties are carried. GPX, KML, KMZ, Shapefile (geographic CRS) and OSM XML are read natively (2026-11-27); OSM PBF keeps the honest refusal below until their readers exist.
@@ -3467,7 +3467,7 @@ fn main() {
             i += 1;
         }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: geospatial_sensing --input '<json>'");
@@ -3537,7 +3537,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-/// 2026-11-26 (EDITED, uncompiled/untested): GPX / KML → a GeoJSON FeatureCollection (shared/xml.rs), so the native Analyze mapping handles them like GeoJSON.
+/// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): GPX / KML → a GeoJSON FeatureCollection (shared/xml.rs), so the native Analyze mapping handles them like GeoJSON.
 /// GPX: <wpt lat lon> → Point; <rte>/<rtept> → LineString; <trk>/<trkseg>/<trkpt> → one LineString per segment; names from <name>, elevations kept as the 3rd
 /// coordinate. KML: every <Placemark> (at any depth) → one feature per Point / LineString / Polygon it contains (MultiGeometry expanded), coordinates parsed from the
 /// "lon,lat[,alt]" text; polygons take outerBoundaryIs + innerBoundaryIs rings. KMZ (zipped) is not read here. Nothing is invented: an element without coordinates is skipped and counted.

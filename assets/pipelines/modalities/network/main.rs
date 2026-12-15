@@ -142,7 +142,7 @@ pub enum NetworkModalityAction {
         method: SegmentationMethod,
     },
     QueryGraph { graph_id: u64, query: NetworkGraphQuery },
-    /// 2026-11-27 (EDITED, uncompiled/untested): read a generic graph file (GML / JSON / text edge list) natively — nodes with degree and
+    /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): read a generic graph file (GML / JSON / text edge list) natively — nodes with degree and
     /// component, edges with multiplicity and self-loops kept (edgelist.rs). Read-only: no graph is stored by this action.
     ReadEdgeList { path: String },
     GetGraph { graph_id: u64 },
@@ -2406,7 +2406,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TOPOLOGY from exact identifiers the analysis carries. `InVLAN` subnet → VLAN (`Subnet.vlan_id` matches a VLAN node). `ConnectedViaRouter` router → each subnet whose CIDR string equals an entry of `Router.connected_subnets` (exact string match; unmatched entries are not guessed), and `TopologicallyConnected` between every pair of subnets that share such a router (one edge per pair, router id on the edge). `ConnectedViaSwitch` / `LoadBalancedBy` / `AdvertisesPrefix` need port/host membership products the analysis does not carry as ids (triage).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TOPOLOGY from exact identifiers the analysis carries. `InVLAN` subnet → VLAN (`Subnet.vlan_id` matches a VLAN node). `ConnectedViaRouter` router → each subnet whose CIDR string equals an entry of `Router.connected_subnets` (exact string match; unmatched entries are not guessed), and `TopologicallyConnected` between every pair of subnets that share such a router (one edge per pair, router id on the edge). `ConnectedViaSwitch` / `LoadBalancedBy` / `AdvertisesPrefix` need port/host membership products the analysis does not carry as ids (triage).
     {
         // I6 (EDITED 2026-11-25): CANONICAL CIDR — "10.0.0.5/24", "10.0.0.0/24" and " 10.0.0.0/24 " are the same network; IPv4/IPv6 parsed, host bits masked, re-printed. A string that does not parse as CIDR is kept verbatim (exact) and is the only case that still needs string equality.
         fn canon_cidr(c: &str) -> String {
@@ -3646,7 +3646,7 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
         }
 
         NetworkModalityAction::ExportProduct { graph_id, format } => {
-            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the export body that sat unreachable behind the honest early return was REAL serialization (CSV edge list,
+            // SALVAGED 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): the export body that sat unreachable behind the honest early return was REAL serialization (CSV edge list,
             // DOT, D3 JSON, Cytoscape JSON). It was disabled for two faults, now fixed instead of discarded: (1) write errors were ignored and `success: true` was returned
             // anyway → a failed write is now an error; (2) formats it did not implement got the graph's JSON under a .graphml/.gexf/... name → GraphML, GEXF and GeoJSON
             // are written for real; Nmap XML / NetFlow CSV are CAPTURE formats (writing them from a graph would invent scan or flow records) and Custom have no writer →
@@ -3843,7 +3843,7 @@ fn main() {
             i += 1;
         }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: network_topology --input '<json>'");

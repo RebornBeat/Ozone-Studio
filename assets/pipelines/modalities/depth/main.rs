@@ -1222,7 +1222,7 @@ Return ONLY valid JSON array:
     }
 
     // ICP (Iterative Closest Point) — point-to-point, simplified implementation
-    /// SALVAGED 2026-11-26 (EDITED, uncompiled/untested): REAL point-to-point ICP (the previous body returned the identity with a "5 mm placeholder" RMSE).
+    /// SALVAGED 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): REAL point-to-point ICP (the previous body returned the identity with a "5 mm placeholder" RMSE).
     /// Each iteration: nearest target point for EVERY source point (exhaustive search — exact, no KD-tree approximation), then the optimal rigid transform by Horn's
     /// closed-form quaternion method (largest eigenvector of the 4×4 symmetric matrix, Jacobi eigen-decomposition), applied and accumulated. Stops when the RMSE
     /// changes by less than `tolerance_m` (converged = true) or after `max_iterations` (converged = false, said so). Returns (transform source→target, final RMSE m,
@@ -1780,7 +1780,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): `AdjacentCluster` between point-cluster nodes whose 3D axis-aligned bounding boxes touch or overlap (gap <= 0 on every axis). Boxes are the measured `bounding_box.min/max`; this is a box test, not a surface-contact test (stated, not hidden).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `AdjacentCluster` between point-cluster nodes whose 3D axis-aligned bounding boxes touch or overlap (gap <= 0 on every axis). Boxes are the measured `bounding_box.min/max`; this is a box test, not a surface-contact test (stated, not hidden).
     {
         let boxes: Vec<(u64, [f64; 3], [f64; 3])> = nodes.iter().filter(|n| matches!(n.node_type, DepthNodeType::PointClusterNode)).filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.min, b.max))).collect();
         for i in 0..boxes.len() { for j in (i + 1)..boxes.len() {
@@ -1971,7 +1971,7 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
         DepthModalityAction::Analyze { data, extract_surfaces, extract_objects, extract_normals, compute_topology, compute_occlusion } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — PCD and LAS are READ NATIVELY (pointcloud.rs): every point; bounding box; mean
+            // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): WORKSPACE LINK PATH — PCD and LAS are READ NATIVELY (pointcloud.rs): every point; bounding box; mean
             // nearest-neighbour spacing over every point (cell grid, exact); XY-footprint density (points / bounding-box XY area — stated as a bounding-box density).
             // Attribute presence comes from the file's own fields / point format. LAZ is refused by name (LASzip not native). Other sources keep the refusal below.
             let cloud = match &data { DepthDataSource::PCDFile { file_path, .. } => Some(pointcloud::read_pcd(file_path)), DepthDataSource::LiDARFile { file_path, .. } => Some(pointcloud::read_las(file_path)), DepthDataSource::PLYFile { file_path, .. } => Some(pointcloud::read_ply(file_path)), DepthDataSource::XYZFile { file_path, delimiter, has_rgb, has_intensity } => Some(pointcloud::read_xyz(file_path, *delimiter, *has_rgb, *has_intensity)),
@@ -2112,7 +2112,7 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
         }
 
         DepthModalityAction::Register { source_graph_id, target_graph_id, method, initial_transform } => {
-            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the arm's graph loading and point collection were real; the ICP under it was a stub (identity + "5 mm
+            // SALVAGED 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): the arm's graph loading and point collection were real; the ICP under it was a stub (identity + "5 mm
             // placeholder"). It now runs the real ICP (icp_point_to_point). The point sets are the graphs' node CENTROIDS (cluster centroids — a coarse registration of
             // the segmented scenes, stated in the result; raw-point registration needs the point clouds, which the graphs do not store). An initial transform, when
             // given, is applied to the source first and composed into the result. Only point-to-point ICP is native: other methods are refused by name.
@@ -2790,7 +2790,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: depth_sensing --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the

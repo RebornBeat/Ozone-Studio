@@ -1,4 +1,4 @@
-//! NATIVE INTERACTION-LIST READER (SIF and the same three columns tab / space separated; written 2026-12-02; EDITED, not compiled, not tested): `source interaction target [target…]`.
+//! NATIVE INTERACTION-LIST READER (SIF and the same three columns tab / space separated; written 2026-12-02; EDITED; compiles and unit tests pass, 2026-12-14): `source interaction target [target…]`.
 //! The interaction WORD is the file's statement; only words with one clear meaning are mapped (see `meaning`), every other row is returned as unmapped with its word.
 
 #[derive(Debug, Clone, Copy, PartialEq)]

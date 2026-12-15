@@ -1,4 +1,4 @@
-//! C2 — NATIVE FreeCAD .FCStd READER (written 2026-11-25; EDITED, not compiled, not tested). An .FCStd file is a zip archive; its `Document.xml` holds the document's
+//! C2 — NATIVE FreeCAD .FCStd READER (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). An .FCStd file is a zip archive; its `Document.xml` holds the document's
 //! objects (type + name), every object's properties (scalars, links, link lists, link-subs) and, for sketches, the geometry + constraint lists. This module reads the zip
 //! (`zip` crate), scans the XML with a small native element scanner (no XML dependency; entities &lt; &gt; &amp; &quot; &apos; decoded), and returns objects,
 //! properties and the DEPENDENCY edges (every link property → the linked object) — the graph FreeCAD's `OutList` gives, without FreeCAD. Shape geometry lives in the

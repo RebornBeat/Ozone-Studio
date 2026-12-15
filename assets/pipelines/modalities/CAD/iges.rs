@@ -1,4 +1,4 @@
-//! C3 — NATIVE IGES READER (written 2026-11-25; EDITED, not compiled, not tested). IGES 5.x: 80-column records, column 73 = section letter (S G D P T). Directory (D) = two
+//! C3 — NATIVE IGES READER (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). IGES 5.x: 80-column records, column 73 = section letter (S G D P T). Directory (D) = two
 //! lines per entity (type, parameter pointer, …, form); Parameter (P) = free-format values (delimiter ',' and record end ';' — the defaults; a file declaring others in G is
 //! reported) with the owning DE pointer in columns 66–72. Every entity is parsed (counts by type returned). Topology when the file has it: 186 manifold solid → 514 shell →
 //! 510 face (surface pointer + loops) → 508 loop (edge-list pointer + index per edge) → 504 edge list (curve, start/end vertex-list pointer + index) → 502 vertex list.

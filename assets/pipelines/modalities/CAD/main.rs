@@ -77,7 +77,7 @@ pub enum CADModalityAction {
         #[serde(default)] judge: bool },
     UpdateGraph       { graph_id: u64, updates: Vec<CADUpdate>, project_id: u64 },
     QueryGraph        { graph_id: u64, query: CADGraphQuery },
-    /// 2026-11-27 (EDITED, uncompiled/untested): read a KiCad .kicad_pcb natively (kicad.rs: KiCad 5 `module` + 6–9 `footprint`, arcs with true
+    /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): read a KiCad .kicad_pcb natively (kicad.rs: KiCad 5 `module` + 6–9 `footprint`, arcs with true
     /// arc length, unparseable numbers absent + counted, decoupling candidates by the stated rule). Read-only: no graph is stored.
     /// E10 §A 57 (2026-12-01): `judge` = run the decoupling JUDGEMENT SITE (strength-N yes/no per nominated capacitor → IC pair, evidence in
     /// the question). Default false: the graph-tool route (no model access) gets the NOMINATIONS, labelled as such.
@@ -1969,7 +1969,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): the B-REP, which the analysis carries (`bodies`, `faces`, `edges`, `vertices`) but the builder never graphed. Product step: SolidBodyNode / FaceNode / EdgeNode / VertexNode (every one, nothing capped), `Contains` part→body→face/edge/vertex, then the relations the ids give exactly: `AdjacentFace` (face↔face from `adjacent_face_ids`, once per pair), `BoundsFace` (edge → face from `face.bounding_edge_ids` and `edge.adjacent_face_ids`, once per pair), `ConnectsVertex` (edge → its start and end vertex), `FeatureCreatesFace` (feature → each face in `faces_created` that exists), `FeatureCreatesBody` (feature → the body of a face it created) and `FeatureConsumesBody` (feature → the body of a face it consumed, only when that face is still present in the analysis). Ids that resolve to no node are skipped (never invented). `ParametricDrivesFeature` means a parametric EQUATION drives a feature parameter (not sketch→feature) and needs the parametric-relations product — left in the triage.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): the B-REP, which the analysis carries (`bodies`, `faces`, `edges`, `vertices`) but the builder never graphed. Product step: SolidBodyNode / FaceNode / EdgeNode / VertexNode (every one, nothing capped), `Contains` part→body→face/edge/vertex, then the relations the ids give exactly: `AdjacentFace` (face↔face from `adjacent_face_ids`, once per pair), `BoundsFace` (edge → face from `face.bounding_edge_ids` and `edge.adjacent_face_ids`, once per pair), `ConnectsVertex` (edge → its start and end vertex), `FeatureCreatesFace` (feature → each face in `faces_created` that exists), `FeatureCreatesBody` (feature → the body of a face it created) and `FeatureConsumesBody` (feature → the body of a face it consumed, only when that face is still present in the analysis). Ids that resolve to no node are skipped (never invented). `ParametricDrivesFeature` means a parametric EQUATION drives a feature parameter (not sketch→feature) and needs the parametric-relations product — left in the triage.
     {
         let mut body_nid: HashMap<u64, u64> = HashMap::new(); let mut face_nid: HashMap<u64, u64> = HashMap::new(); let mut edge_nid: HashMap<u64, u64> = HashMap::new(); let mut vert_nid: HashMap<u64, u64> = HashMap::new();
         macro_rules! mk { ($ty:expr, $label:expr, $kw:expr, $path:expr) => {{ let id = node_id; nodes.push(CADGraphNode { node_id: id, node_type: $ty, content: $label, materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
@@ -2152,7 +2152,7 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
         CADModalityAction::AnalyzeDrawing { data, .. } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3/T3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success. An analysis that did not run FAILS.
-            // C1 (EDITED 2026-11-25, uncompiled/untested): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
+            // C1 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
             if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(&executor, file_path)); }
             if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(&executor, file_path)); }
             if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(&executor, file_path)); }
@@ -3528,7 +3528,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i+1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: parametric_cad --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
@@ -3587,7 +3587,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-/// C1 (EDITED 2026-11-25, uncompiled/untested): build the CAD analysis from the native STEP reader. Every body/face/edge/vertex of the file (no cap). Fields Tier 1 cannot
+/// C1 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): build the CAD analysis from the native STEP reader. Every body/face/edge/vertex of the file (no cap). Fields Tier 1 cannot
 /// measure are NaN (serialised as null = absent) and named in the notes: face area, solid volume/area, non-line edge length. `center_mm` of a face = the mean of its
 /// boundary VERTICES (a boundary statistic, not the surface centroid — stated); the body bounding box = the vertex bounding box (curved faces can bulge beyond it — stated).
 /// E10 §A 43 (2026-12-01): an open shell is a measured FACT (an edge used by one face; kept static); whether it is an INTENDED open surface
@@ -3675,7 +3675,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 
-/// C2 (EDITED 2026-11-25, uncompiled/untested): CAD analysis from the native .FCStd reader — every document object as a FEATURE (FreeCAD type mapped where the CAD
+/// C2 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): CAD analysis from the native .FCStd reader — every document object as a FEATURE (FreeCAD type mapped where the CAD
 /// vocabulary has it, else Unknown with the FreeCAD type kept in the name), numeric properties as parameters, every link as a parent dependency, sketches' geometry /
 /// constraint counts and constraint types, `sketch_id` from a feature's `Profile` link. Ids are the object's position in the document (stable for one file).
 fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
@@ -3694,7 +3694,7 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
     for o in d.objects.iter().filter(|o| o.type_.starts_with("Sketcher::")) { let mut ct: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new(); for (t, _) in &o.sketch_constraints { *ct.entry(t.as_str()).or_insert(0) += 1; } notes.push(format!("sketch {}: {} geometry elements, {} constraints {:?}", o.name, o.sketch_geometry, o.sketch_constraints.len(), ct)); }
     let unknown: Vec<String> = d.objects.iter().filter(|o| matches!(ft(&o.type_), FeatureType::Unknown)).map(|o| o.type_.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     if !unknown.is_empty() { notes.push(format!("FreeCAD object types without a CAD-vocabulary mapping (kept as Unknown, type in the name): {}", unknown.join(", "))); }
-    // C2b (EDITED 2026-11-25, uncompiled/untested): faces from the .brp shapes — surface type per face, area from the STORED triangulation (tessellated, stated)
+    // C2b (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): faces from the .brp shapes — surface type per face, area from the STORED triangulation (tessellated, stated)
     let mut faces: Vec<FaceInfo> = Vec::new(); let mut bodies: Vec<SolidBodyInfo> = Vec::new();
     for (k, (name, text)) in d.brp_texts.iter().enumerate() { brep_into(name, text, k, &mut faces, &mut bodies, &mut notes); }
     // 2026-12-03: parametric relations from the expression engine — each names the object (feature) whose property it computes
@@ -3708,7 +3708,7 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
 /// One OCC .brp text → faces (surface type, tessellated area) + closed-shell bodies (volume, centroid) + notes. Shared by the FCStd reader and plain .brp files (2026-11-26).
 fn brep_into(name: &str, text: &str, k: usize, faces: &mut Vec<FaceInfo>, bodies: &mut Vec<SolidBodyInfo>, notes: &mut Vec<String>) {
         let b = brep::read(text);
-        // C6/C7 (EDITED 2026-11-26, uncompiled/untested): enclosed volume + centroid of each closed shell of the stored tessellation (brep::shells states why when not computed)
+        // C6/C7 (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): enclosed volume + centroid of each closed shell of the stored tessellation (brep::shells states why when not computed)
         match brep::shells(&b) {
             Ok(sh) => { if sh.len() > 1 { notes.push(format!("{name}: {} closed shells — listed one by one; nesting (cavities) is not resolved, so no total volume is claimed", sh.len())); }
                 for (j, x) in sh.iter().enumerate() { let size = [x.bbox_max_mm[0] - x.bbox_min_mm[0], x.bbox_max_mm[1] - x.bbox_min_mm[1], x.bbox_max_mm[2] - x.bbox_min_mm[2]];
@@ -3723,7 +3723,7 @@ fn brep_into(name: &str, text: &str, k: usize, faces: &mut Vec<FaceInfo>, bodies
         for f in &b.faces { let s = f.surface.and_then(|i| b.surfaces.get(i - 1)); faces.push(FaceInfo { face_id: (k as u64 + 1) * 1_000_000 + f.index as u64, body_id: k as u64 + 1, surface_type: s.map(|x| st(&x.kind)).unwrap_or(SurfaceType::Unrecognised), area_mm2: f.area_mm2_tessellated.unwrap_or(f64::NAN), center_mm: [f64::NAN; 3], ..Default::default() }); }
 }
 
-/// 2026-11-26 (EDITED, uncompiled/untested): a plain OpenCASCADE .brp file (CADDataSource::BREP / OCC) is read by the same native BRep reader the FCStd path uses
+/// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): a plain OpenCASCADE .brp file (CADDataSource::BREP / OCC) is read by the same native BRep reader the FCStd path uses
 /// (it was only reachable inside .FCStd archives; a .brp given directly got the "not implemented" refusal).
 fn native_brep_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
     let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return CADModalityOutput { success: false, error: Some(format!("cannot read {file_path}: {e} (binary BRep is not read yet — C8)")), ..Default::default() } };
@@ -3735,7 +3735,7 @@ fn native_brep_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 
-/// C3 (EDITED 2026-11-25, uncompiled/untested): CAD analysis from the native IGES reader — faces with exact surface types and (when the file has topology) adjacency via shared
+/// C3 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): CAD analysis from the native IGES reader — faces with exact surface types and (when the file has topology) adjacency via shared
 /// edges, vertices in mm, solids/shells counted, entity type counts in processing_notes. Area/volume absent (Tier 2).
 fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
     let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return CADModalityOutput { success: false, error: Some(format!("cannot read {file_path}: {e}")), ..Default::default() } };

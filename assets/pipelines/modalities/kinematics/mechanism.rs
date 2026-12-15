@@ -1,4 +1,4 @@
-//! GEAR-TRAIN and CAM-FOLLOWER computation (written 2026-12-03; EDITED, not compiled, not tested). Only what the input states is used: which gears mesh must be stated
+//! GEAR-TRAIN and CAM-FOLLOWER computation (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14). Only what the input states is used: which gears mesh must be stated
 //! (a flat gear list says nothing about it) and a cam profile is read only when its meaning is stated.
 
 use std::collections::BTreeMap;

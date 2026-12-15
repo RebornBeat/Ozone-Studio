@@ -1,4 +1,4 @@
-//! A1–A3 NATIVE SPEECH RECOGNITION (written 2026-11-25; EDITED, not compiled, not tested). What Whisper does (audio → words with times), built from what Ozone
+//! A1–A3 NATIVE SPEECH RECOGNITION (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). What Whisper does (audio → words with times), built from what Ozone
 //! already holds on the graph: the OWN ALIGNER's acoustic model (per-phone Gaussians over 13 mel-cepstra, tied left-to-right sub-states, durations — `align.rs`), the
 //! LEXICON as the pronunciation dictionary (every alternate pronunciation kept), and a word BIGRAM language model counted from the graph's transcripts (word
 //! `Precedes` edges / transcript order — built by tools/voicebox-presentation/build_graph_lm.py). Decoder: frame-synchronous Viterbi token passing over a Lexicon

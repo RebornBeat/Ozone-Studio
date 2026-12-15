@@ -803,7 +803,7 @@ pub struct CognitiveStateEstimate {
     pub estimate_id: u64,
     pub timestamp_sec: f64,
     pub window_duration_sec: f32,
-    // 2026-11-26 (EDITED, uncompiled): only PUBLISHED indices, as raw values — the previous 0–1 scalings, fixed-weight composites (attention 0.6/0.4, fatigue
+    // 2026-11-26 (EDITED; compiles 2026-12-14): only PUBLISHED indices, as raw values — the previous 0–1 scalings, fixed-weight composites (attention 0.6/0.4, fatigue
     // 0.4/0.4/-0.2/+0.2, arousal 0.6/0.4, vigilance 0.8/0.2) and threshold booleans (flow / mind-wandering) were invented and are removed (absent = None).
     /// θ/α power ratio (raw; a workload correlate — NOT scaled to 0–1)
     pub mental_workload: f32,
@@ -1948,7 +1948,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         node_id += 1;
     }
 
-    // J4 (EDITED 2026-11-25, uncompiled/untested): trial-structure relationships declared in `BCIEdgeType` but never written (audit 2026-11-25). Derived from the analysis' own identifiers, no judgment:
+    // J4 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): trial-structure relationships declared in `BCIEdgeType` but never written (audit 2026-11-25). Derived from the analysis' own identifiers, no judgment:
     //   SameTrialAs — a decoded output and a P300 response of the SAME epoch_id are different signals of one trial (both are already linked to the epoch node; this links them to EACH OTHER so the trial's signals are mutually reachable);
     //   CorrelatesWithIntent — a decoded output whose class matched the epoch's cue (`correct == true`) → the epoch (the cued intent), property `cue_label`.
     // Not written here and listed in reserved_edge_types.json with reasons: PhysiologicallyConnects (needs BrainRegion nodes), SpatialFilterOf / EncodesTuning / PhaseLockedTo / SSVEPDetectedAt / ErrorRelated / CognitiveStateFrom / DrivesMotorAction (need the corresponding analysis products to be tied to epochs/classes), ExtendedFromEEG (superseded by ExtendedFromEEGGraph), CommandsRobotJoint (written by the cross-modal command pass as CommandsKinematicJoint).
@@ -2684,7 +2684,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
         }
 
         BCIModalityAction::CalibrateDecoder { training_data, paradigm, decoder_type } => {
-            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested). The unreachable body had a usable SCAFFOLD (class-label collection, chance-corrected kappa, a confusion
+            // SALVAGED 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14). The unreachable body had a usable SCAFFOLD (class-label collection, chance-corrected kappa, a confusion
             // matrix, DecoderCalibration assembly), kept here; its NUMBERS were invented (accuracy "simulated 70-85 % from high-gamma SNR", errors spread evenly over the
             // other classes, feature importances 0.35/0.25/0.20/0.15/0.05). They are replaced by a REAL decoder:
             //  * feature vector per trial = csp_features ‖ alpha_band_power ‖ beta_band_power ‖ high_gamma_power ‖ ersp_db (flattened) ‖ power_bands (sorted by band name);
@@ -3113,7 +3113,7 @@ fn main() {
             i += 1;
         }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: bci_pipeline --input '<json>'");

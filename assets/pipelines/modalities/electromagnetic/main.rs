@@ -1930,7 +1930,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): FREQUENCY ADJACENCY — nodes of the same kind sorted by their measured `freq_hz`; consecutive ones get `FrequencyAdjacentTo` (one edge per neighbouring pair, from the lower to the higher frequency). Derived only from the measured centre frequencies.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): FREQUENCY ADJACENCY — nodes of the same kind sorted by their measured `freq_hz`; consecutive ones get `FrequencyAdjacentTo` (one edge per neighbouring pair, from the lower to the higher frequency). Derived only from the measured centre frequencies.
     {
         let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
         for n in &nodes { if let Some(f) = n.freq_hz { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((f, n.node_id)); } }
@@ -1939,7 +1939,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         } }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): `SameEmitterAs` between every pair of detected-signal nodes whose `emitter_id` is the same (exact id from the analysis' emitter association; signals without an emitter id get none). One edge per pair, emitter id on the edge.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `SameEmitterAs` between every pair of detected-signal nodes whose `emitter_id` is the same (exact id from the analysis' emitter association; signals without an emitter id get none). One edge per pair, emitter id on the edge.
     {
         let mut by_em: HashMap<u64, Vec<u64>> = HashMap::new();
         for sig in &analysis.detected_signals { if let Some(em) = sig.emitter_id { if let Some(&(_, sn)) = signal_node_ids.iter().find(|(id, _)| *id == sig.signal_id) { by_em.entry(em).or_default().push(sn); } } }
@@ -3029,7 +3029,7 @@ fn main() {
             i += 1;
         }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: em_sensing --input '<json>'");

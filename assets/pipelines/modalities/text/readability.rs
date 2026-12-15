@@ -1,4 +1,4 @@
-//! NATIVE TEXT STATISTICS + READABILITY (written 2026-11-26; EDITED, not compiled, not tested).
+//! NATIVE TEXT STATISTICS + READABILITY (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14).
 //! Ported BEFORE removal from two sources so nothing is lost:
 //!   * general pipeline 20 TextAnalysis (`calculate_stats`, `calculate_readability`, `count_syllables`): counts, averages, Flesch reading ease,
 //!     Flesch–Kincaid grade, Gunning Fog, ARI;

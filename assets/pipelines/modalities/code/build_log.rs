@@ -1,4 +1,4 @@
-//! NATIVE BUILD-LOG PARSER (written 2026-11-26; EDITED, not compiled, not tested). Ported BEFORE removal from general pipeline 18 CodeAnalysis
+//! NATIVE BUILD-LOG PARSER (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14). Ported BEFORE removal from general pipeline 18 CodeAnalysis
 //! (`parse_build_output`): compiler output → structured errors / warnings, so a build log becomes context (it was used by BuildAndCheck /
 //! GetBuildErrors / OnFileSave). What is NOT ported, stated: BuildAndCheck ran any `sh -c` command in the project directory, unsandboxed and
 //! with no memory cap (the operator's build rule is `tools/build_guarded.sh` / security-mcp `build_guard`), and its ZSEI calls used a wire

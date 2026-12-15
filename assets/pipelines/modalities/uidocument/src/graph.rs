@@ -146,7 +146,7 @@ pub fn build(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: bool
     build_ext(dom, facts, mode, include_context, geometry_reason, false)
 }
 
-/// `svg_mode` (flavor svg, UNCOMPILED pending the build gate): SVG node kinds, the
+/// `svg_mode` (flavor svg, compiles since 2026-12-14 (built locally; was marked pending the build gate)): SVG node kinds, the
 /// geometry-bearing attributes, and exact geometry lifted from the `svg_geom` /
 /// `svg_geom_box` / `svg_geom_absent` flags into `attributes.geom` / `geom_box` /
 /// `geom_absent` (+ `geom_provenance`). A live feed's box (`DomNode.geom`) still wins.

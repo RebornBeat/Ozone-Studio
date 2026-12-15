@@ -213,7 +213,7 @@ fn analyze_html(input: &Value) -> Value {
 }
 
 /// Flavor svg: exact vector geometry (src/svg.rs). The source is `input.svg` (or `input.html`
-/// when a caller only has that field). UNCOMPILED pending the build gate.
+/// when a caller only has that field). compiles since 2026-12-14 (built locally; was marked pending the build gate).
 fn analyze_svg(input: &Value) -> Value {
     let src = match input.get("svg").and_then(|h| h.as_str()).or_else(|| input.get("html").and_then(|h| h.as_str())) {
         Some(s) => s,
@@ -352,7 +352,7 @@ fn analyze_live(input: &Value) -> Value {
 }
 
 /// Accepts every shape the host can send and returns the engine's own shape
-/// `{flavor, url?, html?, css?, batch?}`. UNCOMPILED pending the build gate.
+/// `{flavor, url?, html?, css?, batch?}`. compiles since 2026-12-14 (built locally; was marked pending the build gate).
 ///  1. engine shape (passed through unchanged);
 ///  2. the ingest route's shape `{"action":{"type":"Analyze","flavor","url",
 ///     "document_data":{"Html":s | "Batch":b | "FilePath":p}}}` (optionally

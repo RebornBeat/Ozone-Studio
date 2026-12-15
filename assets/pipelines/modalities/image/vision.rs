@@ -1,4 +1,4 @@
-//! NATIVE image measurement primitives (written 2026-11-25; EDITED, not compiled, not tested) — replaces OpenCV (cv2) in graph-mcp extractors/hue.py, extractors/lines.py
+//! NATIVE image measurement primitives (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14) — replaces OpenCV (cv2) in graph-mcp extractors/hue.py, extractors/lines.py
 //! and autotool `vfx`. Methods (stated, so results are reproducible): grey = 0.299 R + 0.587 G + 0.114 B (OpenCV's weights); Gaussian blur separable, sigma from the kernel
 //! size when not given (OpenCV's rule 0.3·((k−1)/2 − 1) + 0.8); Sobel 3×3; Canny with the L1 gradient |gx|+|gy| (OpenCV default), 4-direction non-maximum suppression and
 //! hysteresis; LINE SEGMENTS = a DETERMINISTIC Hough transform (OpenCV's probabilistic Hough is randomised, so results will not match it segment-for-segment): accumulator
@@ -75,7 +75,7 @@ pub fn grain(g: &[f32], w: usize, h: usize) -> f32 {
     if res.is_empty() { return 0.0; } let m = res.iter().sum::<f32>() / res.len() as f32; (res.iter().map(|x| (x - m).powi(2)).sum::<f32>() / res.len() as f32).sqrt()
 }
 
-/// F2 (EDITED 2026-11-25, uncompiled/untested): GRAPH FEEDBACK into the line finder. The collinear relationship (same direction within `angle_tol_deg`, perpendicular
+/// F2 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): GRAPH FEEDBACK into the line finder. The collinear relationship (same direction within `angle_tol_deg`, perpendicular
 /// offset within `dist_tol` px, end-to-start gap along the line ≤ `max_gap`) groups segments into chains; each chain's line is RE-FIT by total least squares through
 /// ALL edge pixels within 1 px of its member segments, and its extent = the extreme projections. Repeated until no chain changes (iterations returned). The original
 /// segments are NOT replaced: each refined line lists the indices of the segments it came from (`members`), so nothing is lost and the gate can compare both.

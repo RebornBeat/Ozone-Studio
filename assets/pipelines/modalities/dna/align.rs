@@ -1,4 +1,4 @@
-//! NATIVE PAIRWISE NUCLEOTIDE ALIGNMENT (written 2026-12-03; EDITED, not compiled, not tested): global (Needleman–Wunsch) and local (Smith–Waterman) with affine gaps
+//! NATIVE PAIRWISE NUCLEOTIDE ALIGNMENT (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14): global (Needleman–Wunsch) and local (Smith–Waterman) with affine gaps
 //! (Gotoh). Scoring: a match +`matched`, a mismatch −`mismatch`, a gap of length L costs `open` + L × `extend`. Memory grows with the product of the lengths; when the table
 //! cannot be allocated that is the error — no size is refused in advance.
 

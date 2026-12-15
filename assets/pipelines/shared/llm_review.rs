@@ -1,4 +1,4 @@
-//! MODEL-OUTPUT REVIEW CAPTURE (2026-11-27; EDITED, not compiled, not tested). Doctrine: garbled / multi-candidate model output is CAUGHT FOR
+//! MODEL-OUTPUT REVIEW CAPTURE (2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14). Doctrine: garbled / multi-candidate model output is CAUGHT FOR
 //! REVIEW, never dropped; no silent `{}` / `[]` on an empty or unreadable response. The modality crates extracted the JSON part of a model reply
 //! with `extract_json_array` / `extract_json_object`, which returned "[]" / "{}" when no bracket pair was found — and the callers then parsed with
 //! `unwrap_or_default()`, so an unreadable reply became an EMPTY result with no trace. This keeps the callers' shape (they still receive the

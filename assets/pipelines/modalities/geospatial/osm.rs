@@ -1,4 +1,4 @@
-//! NATIVE OSM XML READER (written 2026-11-27; EDITED, not compiled, not tested). OpenStreetMap XML (`<osm>`: `<node id lat lon>` with `<tag k v>`,
+//! NATIVE OSM XML READER (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14). OpenStreetMap XML (`<osm>`: `<node id lat lon>` with `<tag k v>`,
 //! `<way>` with `<nd ref>` + tags, `<relation>` with `<member type ref role>` + tags) → the GeoJSON FeatureCollection shape the engine maps.
 //!   * a TAGGED node → Point (untagged nodes are way vertices; they are counted, not features);
 //!   * a way → LineString, or Polygon when it is CLOSED (first ref = last ref, ≥ 4 refs) and AREA-tagged — the OSM area convention (RULE, stated):

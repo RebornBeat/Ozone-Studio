@@ -1,5 +1,5 @@
 //! Geometric engine of the geospatial modality (modality fork D, 2026-10-31).
-//! UNCOMPILED pending the EU build gate; rustfmt parse-checked only.
+//! compiles since 2026-12-14 (built locally; was marked pending the EU build gate); rustfmt parse-checked only.
 //!
 //! Purpose: spatial edges are computed FROM GEOMETRY (never guessed, never taken
 //! from a model). Everything here is pure: no I/O, no network, no new crates.

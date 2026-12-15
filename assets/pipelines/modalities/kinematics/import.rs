@@ -1,4 +1,4 @@
-//! Reading OTHER modalities' persisted graphs as JSON (written 2026-12-03; EDITED, not compiled, not tested). Only what those graphs state is taken:
+//! Reading OTHER modalities' persisted graphs as JSON (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14). Only what those graphs state is taken:
 //!   * CAD: only constraints whose type IS a kinematic coupling (gear, screw, rack-and-pinion mates) become joints. A mate / concentric / coincident constraint does not by
 //!     itself say which joint two parts form, so it is listed, not converted.
 //!   * 3D: an armature's bones become links (with their stated length) joined along the stated bone hierarchy; joint type, axis and limits are not stated by an armature.

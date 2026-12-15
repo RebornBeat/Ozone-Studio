@@ -11,7 +11,7 @@
 //!  * glTF stores matrices column-major; `mat_from_cols16` converts.
 //!  * Euler angles from `decompose` follow R = Rz * Ry * Rx (radians).
 //!
-//! UNCOMPILED pending the build gate (2026-10-31, modality fork B).
+//! compiles since 2026-12-14 (built locally; was marked pending the build gate, 2026-10-31, modality fork B).
 
 use serde_json::Value;
 use std::collections::HashMap;

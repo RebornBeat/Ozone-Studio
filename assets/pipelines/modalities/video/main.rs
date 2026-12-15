@@ -49,12 +49,12 @@ pub struct VideoModalityInput {
 pub enum VideoAction {
     /// K14: native per-span measurement (see the K14 block at the end of this file).
     Measure { frames: Vec<MeasureFrame>, items: Vec<MeasureSpan> },
-    /// 2026-11-25 (EDITED, uncompiled/untested): the same measurement over a whole VIDEO FILE — ffmpeg (the labelled external decoder; no native video codec stack exists) streams
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): the same measurement over a whole VIDEO FILE — ffmpeg (the labelled external decoder; no native video codec stack exists) streams
     /// EVERY frame as raw RGB scaled to `width`×`height` (default 160×90: an analysis resolution for luma histograms, stated); only per-frame histograms are kept (bounded memory).
     /// Replaces PySceneDetect's fixed threshold (27) with the clip's own data-derived threshold. Empty `items` = one span over the whole clip.
     MeasureFile { path: String, #[serde(default)] items: Vec<MeasureSpan>, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32>, /// F3: audio onsets (s) of the same file from the audio pipeline — cross-modal evidence for near-threshold frame pairs
         #[serde(default)] audio_onsets_s: Vec<f64> },
-    /// CINEMA (EDITED 2026-11-25, uncompiled/untested; port of craft-mcp studies/video.py + autotool `cinema`): shot cuts from the clip's own threshold (MeasureFile rule),
+    /// CINEMA (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14; port of craft-mcp studies/video.py + autotool `cinema`): shot cuts from the clip's own threshold (MeasureFile rule),
     /// PACING (shots, average shot length, CV), per-shot GRADE consistency (median luma, warm balance (R−B)/(R+B), across-shot spread), per-shot COMPOSITION (keyframe
     /// luminance-contrast centroid vs the rule-of-thirds points, 1/12-frame tolerance), AUDIO–VISUAL SYNC (spectral-flux onsets via an own radix-2 FFT on ffmpeg-decoded mono
     /// audio; cut→nearest-onset distance vs a DETERMINISTIC chance baseline = the same distance for an evenly spaced grid of times). ffmpeg stays the labelled decoder.
@@ -1748,7 +1748,7 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): time-derived relationships declared in `VideoEdgeType` but never written — `Follows` (stored inverse of every `Precedes`, so "what came before" is reachable inbound), `ContainedBy` (a node whose time range lies inside its parent kind's: Shot⊂Scene, Keyframe⊂Shot, ObjectAppearance⊂ObjectTrack, AudioSegment⊂AudioTrack) and `Overlaps` (two different nodes of the same kind whose ranges partially overlap: tracks, appearances, audio segments). All from measured start/end times. Cross-modal ones (DescribedBy, TranscribedAs, SynchronizedWith, SimilarTo) stay with the link passes (reserved_edge_types.json).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): time-derived relationships declared in `VideoEdgeType` but never written — `Follows` (stored inverse of every `Precedes`, so "what came before" is reachable inbound), `ContainedBy` (a node whose time range lies inside its parent kind's: Shot⊂Scene, Keyframe⊂Shot, ObjectAppearance⊂ObjectTrack, AudioSegment⊂AudioTrack) and `Overlaps` (two different nodes of the same kind whose ranges partially overlap: tracks, appearances, audio segments). All from measured start/end times. Cross-modal ones (DescribedBy, TranscribedAs, SynchronizedWith, SimilarTo) stay with the link passes (reserved_edge_types.json).
     {
         let timed: Vec<(u64, f32, f32, VideoNodeType)> = nodes.iter().filter_map(|n| n.time_range.as_ref().map(|t| (n.node_id, t.start, t.end, n.node_type.clone()))).collect();
         let push = |edges: &mut Vec<VideoGraphEdge>, a: u64, b: u64, t: VideoEdgeType| { let id = edges.len() as u64 + 1; edges.push(VideoGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
@@ -1761,7 +1761,7 @@ async fn create_graph(
         } }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): SHOT SEQUENCE — shots in time order (analysis.shots by start_frame): `TransitionsTo` from each shot to the next one when they
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): SHOT SEQUENCE — shots in time order (analysis.shots by start_frame): `TransitionsTo` from each shot to the next one when they
     // are frame-adjacent (next.start_frame ≤ this.end_frame + 1: a cut joins them); `ContinuesFrom` next → this when both belong to the SAME scene (the analysis's own scene_id),
     // i.e. the cut stays within one scene. Shots separated by a frame gap get neither (the gap is not a transition the analysis saw).
     {
@@ -2569,7 +2569,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+// ===== K14 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]
@@ -2623,7 +2623,7 @@ fn measure_video(frames: &[MeasureFrame], items: &[MeasureSpan]) -> Result<serde
     Ok(serde_json::json!({ "spans": out, "boundary_threshold": thr, "boundary_threshold_basis": why, "frames": fs.len(), "frame_pairs": d.len(), "shot_boundaries_s": bounds, "transitions": found }))
 }
 
-/// 2026-11-25 (EDITED, uncompiled/untested): MeasureFile core — histograms per decoded frame (ffmpeg rawvideo pipe), then the same boundary rule as `measure_video`.
+/// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): MeasureFile core — histograms per decoded frame (ffmpeg rawvideo pipe), then the same boundary rule as `measure_video`.
 fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -> Result<serde_json::Value, String> {
     use std::io::Read;
     let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "default=nw=1:nk=1", path]).output().map_err(|e| format!("ffprobe (the external decoder's prober) not runnable: {e}"))?;
@@ -2660,7 +2660,7 @@ fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -
 /// F3 switch (shared contract semantics, local copy): OZONE_FEEDBACK=off kills it; it is computed only when OZONE_FEEDBACK_VIDEO=on (off until its gate passes)
 pub fn feedback_enabled_video() -> bool { if std::env::var("OZONE_FEEDBACK").map(|v| v == "off").unwrap_or(false) { return false; } std::env::var("OZONE_FEEDBACK_VIDEO").map(|v| v == "on").unwrap_or(false) }
 
-/// Cinema core (EDITED 2026-11-25, uncompiled/untested) — see `VideoAction::Cinema`.
+/// Cinema core (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14) — see `VideoAction::Cinema`.
 fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String> {
     use std::io::Read;
     let m = measure_video_file(path, vec![], w, h)?;
@@ -2712,7 +2712,7 @@ fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String>
         let mut d: Vec<f64> = cuts.iter().map(|&t| near(t)).collect(); d.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let mut ch: Vec<f64> = (0..400).map(|i| near((i as f64 + 0.5) * dur / 400.0)).collect(); ch.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let (md, mc) = (d[(d.len() - 1) / 2], ch[(ch.len() - 1) / 2]);
-        // H-cinema2 (EDITED 2026-11-26, uncompiled/untested): the yes/no is no longer `md < 0.7 × mc` (a fixed factor dressed as a judgement). It is a distribution-free 95 % interval
+        // H-cinema2 (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): the yes/no is no longer `md < 0.7 × mc` (a fixed factor dressed as a judgement). It is a distribution-free 95 % interval
         // for the median cut-to-onset distance (order statistics of the sorted distances, exact binomial(n, ½) tails) compared against the chance median: closer than chance = the
         // interval's UPPER bound lies below the chance median; farther = its LOWER bound lies above; otherwise not decided. Too few transitions for a 95 % interval = null, said so.
         let nd = d.len(); let lncomb = |n: usize, k: usize| -> f64 { (1..=k).map(|i| ((n - k + i) as f64).ln() - (i as f64).ln()).sum() };

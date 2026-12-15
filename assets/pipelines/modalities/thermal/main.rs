@@ -2161,7 +2161,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER — for every node kind with >= 2 timestamped nodes, consecutive nodes (by timestamp) get `TemporallyPrecedes` ("earlier frame of the same region/kind"). Spatial ones (AdjacentColdRegion, IsothermEncloses, GradientBetween) need the region geometry / gradient products and stay in the triage.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TIME ORDER — for every node kind with >= 2 timestamped nodes, consecutive nodes (by timestamp) get `TemporallyPrecedes` ("earlier frame of the same region/kind"). Spatial ones (AdjacentColdRegion, IsothermEncloses, GradientBetween) need the region geometry / gradient products and stay in the triage.
     {
         let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
         for n in &nodes { if let Some(t) = n.timestamp { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((t, n.node_id)); } }
@@ -2813,7 +2813,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: thermal_sensing --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
@@ -2832,7 +2832,7 @@ fn main() {
     };
     // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
-    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (ComputeGridRegions) was written (c5af961) but the module was never declared, so the
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): real.rs WIRED — its native handler (ComputeGridRegions) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
     if let Some(out) = real::try_handle(&input_json) {
         // E10 §A 63: `"judge": true` runs the detail-zone JUDGEMENT SITE over ComputeTileZones' PartOf nominations

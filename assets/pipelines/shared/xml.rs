@@ -1,4 +1,4 @@
-//! SHARED NATIVE XML READER (2026-11-26; EDITED, not compiled, not tested) — moved out of kinematics/urdf.rs so URDF, GPX, KML (and later MJCF / OSIM / Simulink
+//! SHARED NATIVE XML READER (2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14) — moved out of kinematics/urdf.rs so URDF, GPX, KML (and later MJCF / OSIM / Simulink
 //! XML) use one reader. Strict element tree: comments, processing instructions, CDATA and declarations skipped; attributes in '…' or "…"; the five standard
 //! entities decoded; TEXT content kept per element (`text`, concatenated, trimmed) for formats that carry data in text (KML coordinates, GPX <ele>/<time>).
 use std::collections::BTreeMap;

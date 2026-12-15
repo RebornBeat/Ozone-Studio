@@ -1,4 +1,4 @@
-//! EXPORT of a STORED biology graph (written 2026-12-03; EDITED, not compiled, not tested): GraphML, Cytoscape JSON and a TSV edge list. Only what the graph holds is
+//! EXPORT of a STORED biology graph (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14): GraphML, Cytoscape JSON and a TSV edge list. Only what the graph holds is
 //! written (node id, type, text; edge ends, type, weight). Formats that need a model the graph does not hold (SBML, BioPAX, KGML, GMT, GeoJSON) are not produced here.
 
 pub struct XNode { pub id: u64, pub kind: String, pub label: String }

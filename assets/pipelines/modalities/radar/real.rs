@@ -24,7 +24,7 @@ fn gbox(frame: &str, x: f64, y: f64, w: f64, h: f64) -> Value {
 }
 
 // REAL range-Doppler processing + cell-averaging CFAR on explicit IQ (modality fork F, 2026-10-31).
-// Own radix-2 FFT (no dependencies). UNCOMPILED pending the EU build gate.
+// Own radix-2 FFT (no dependencies). compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 // ASSUMPTIONS (reported in every result): FMCW dechirped beat signal, complex IQ, positive beat
 // frequencies only, single receive channel (so no angle), range via c*f_beat/(2*slope).
 

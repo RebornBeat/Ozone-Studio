@@ -1,4 +1,4 @@
-//! SHARED SET-SIMILARITY NEIGHBOURS (written 2026-11-26; EDITED, not compiled, not tested). One implementation for every modality's SimilarTo NOMINATOR
+//! SHARED SET-SIMILARITY NEIGHBOURS (written 2026-11-26; EDITED; compiles and unit tests pass, 2026-12-14). One implementation for every modality's SimilarTo NOMINATOR
 //! (chemistry fingerprints, DNA k-mers, code identifier shingles …): exact Jaccard (= Tanimoto on sets) over ALL pairs, no sampling, no cap; for each item its `k`
 //! nearest others with ties at the k-th value all kept. Output rows are CANDIDATES for the relationship-judgement call site (tools/voicebox-presentation/
 //! judge_relationships.py), never edges — there is no similarity threshold anywhere. Items with an empty set are rejected with a reason.

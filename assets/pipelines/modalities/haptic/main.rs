@@ -415,6 +415,9 @@ pub struct HapticStatedLinks {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HapticAnalysisResult {
+    /// what a sensor file states, measured in the file's own units (tactile frames, force-resistor series, vibration)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<serde_json::Value>,
     pub analysis_id: u64,
     pub source_description: String,
     pub sensor_model: TactileSensorModel,
@@ -1715,16 +1718,30 @@ async fn persist_haptic_graph(graph: &mut HapticGraph) -> Result<(), String> {
 /// Without a time column, time is the row number over the caller's sample rate. Torques with no column are 0 samples of nothing measured and are reported as such by the analysis.
 fn force_torque_csv(text: &str, sample_rate_hz: f32) -> Result<Vec<(f64, [f32; 3], Option<[f32; 3]>)>, String> {
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
-    let split = |l: &str| -> Vec<String> { l.split(|c: char| c == ',' || c == ';' || c == '\t').map(|x| x.trim().trim_matches('"').to_ascii_lowercase()).collect() };
-    let header = split(lines.next().ok_or("the file is empty")?.1);
+    let split = |l: &str| -> Vec<String> {
+        let cells: Vec<&str> = if l.contains([',', ';', '\t']) { l.split([',', ';', '\t']).collect() } else { l.split_whitespace().collect() };
+        cells.into_iter().map(|x| x.trim().trim_matches('"').to_ascii_lowercase()).collect()
+    };
+    // a first row of numbers is data: the file then holds exactly fx fy fz tx ty tz, in that order
+    let mut lines = lines.peekable();
+    let first = split(lines.peek().ok_or("the file is empty")?.1);
+    let headerless = first.iter().all(|c| c.parse::<f64>().is_ok());
+    let header: Vec<String> = if headerless {
+        if first.len() != 6 { return Err(format!("without a header the file must hold the six columns fx fy fz tx ty tz; it holds {}", first.len())); }
+        ["fx", "fy", "fz", "tx", "ty", "tz"].map(String::from).to_vec()
+    } else {
+        lines.next();
+        first
+    };
     let col = |names: &[&str]| header.iter().position(|h| names.contains(&h.as_str()));
     let (Some(fx), Some(fy), Some(fz)) = (col(&["fx"]), col(&["fy"]), col(&["fz"])) else { return Err(format!("the header must name fx, fy and fz; it names: {}", header.join(", "))) };
     let torque = match (col(&["tx"]), col(&["ty"]), col(&["tz"])) { (Some(a), Some(b), Some(c)) => Some([a, b, c]), _ => None };
-    let time = col(&["t", "time", "time_sec"]);
+    let time = col(&["t", "time", "time_sec", "timestamp"]);
     if time.is_none() && !(sample_rate_hz > 0.0) { return Err("no time column and no sample rate: the samples cannot be placed in time".to_string()); }
     let mut out = Vec::new();
     for (row, (line, l)) in lines.enumerate() {
         let cells = split(l);
+        if cells.len() != header.len() { return Err(format!("line {}: {} cells, expected {}", line + 1, cells.len(), header.len())); }
         let at = |c: usize| cells.get(c).and_then(|x| x.parse::<f64>().ok()).filter(|x| x.is_finite()).ok_or_else(|| format!("line {}: column {} is not a number", line + 1, c + 1));
         let t = match time { Some(c) => at(c)?, None => row as f64 / sample_rate_hz as f64 };
         let f = [at(fx)? as f32, at(fy)? as f32, at(fz)? as f32];
@@ -1761,6 +1778,7 @@ fn force_torque_analysis(samples: Vec<(f64, [f32; 3], Option<[f32; 3]>)>, profil
         peak_force_n: ft_sequence.iter().fold(0.0f32, |a, s| a.max(s.total_force_n)),
         peak_torque_nm: ft_sequence.iter().fold(0.0f32, |a, s| a.max(s.total_torque_nm)),
         mean_normal_force_n: ft_sequence.iter().map(|s| s.force_z_n).sum::<f32>() / n,
+        mean_total_force_n: ft_sequence.iter().map(|s| s.total_force_n).sum::<f32>() / n,
         force_profiles: if profiles { vec![profile(1, ForceAxis::Normal, 2), profile(2, ForceAxis::ShearX, 0), profile(3, ForceAxis::ShearY, 1)] } else { Vec::new() },
         ft_sequence, processing_notes, ..Default::default()
     }
@@ -1768,6 +1786,13 @@ fn force_torque_analysis(samples: Vec<(f64, [f32; 3], Option<[f32; 3]>)>, profil
 
 #[cfg(test)]
 mod force_torque_tests {
+    #[test]
+    fn headerless_spaced_and_ragged_files() {
+        let got = super::force_torque_csv("1 2 2 0 0 1\n4 0 3 0 0 0\n", 10.0).unwrap();
+        assert_eq!((got.len(), got[1].0, got[0].1), (2, 0.1, [1.0, 2.0, 2.0]));
+        assert!(super::force_torque_csv("1,2,3\n", 10.0).is_err());
+        assert!(super::force_torque_csv("fx,fy,fz\n1,2,3,4\n", 10.0).is_err());
+    }
     use super::*;
     #[test]
     fn header_named_columns_give_samples_profiles_and_peaks() {
@@ -2193,7 +2218,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): `FeelsForce` contact phase → force profile whose measured time span OVERLAPS the phase's [start, end]; the overlap length (s) rides on the edge. Times come from `ContactPhase.start/end_time_sec` and `ForceProfile.timestamps_sec` (first..last); a profile with no timestamps gets no relation. Other haptic relations (CausesVibration, material identification, contact location, slip) need products the analysis does not tie to a phase by id — triage.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `FeelsForce` contact phase → force profile whose measured time span OVERLAPS the phase's [start, end]; the overlap length (s) rides on the edge. Times come from `ContactPhase.start/end_time_sec` and `ForceProfile.timestamps_sec` (first..last); a profile with no timestamps gets no relation. Other haptic relations (CausesVibration, material identification, contact location, slip) need products the analysis does not tie to a phase by id — triage.
     {
         let by_path = |suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
         for fp in &analysis.force_profiles {
@@ -2312,6 +2337,94 @@ fn results_as_analysis(mut out: HapticModalityOutput) -> HapticModalityOutput {
     out
 }
 
+/// The sources that state their own layout: tactile array, force-sensing resistor, piezo signal, inline data. `None` = another kind.
+fn measure_source(executor: &PipelineExecutor, data: &HapticDataSource) -> Option<Result<HapticAnalysisResult, String>> {
+    let result = |label: String, measured: serde_json::Value| HapticAnalysisResult { analysis_id: executor.generate_id(), source_description: label, measured: Some(measured), ..Default::default() };
+    match data {
+        HapticDataSource::TactileArrayFile { file_path, format, array_rows, array_cols, sample_rate_hz, .. } => Some((|| {
+            let cells = *array_rows as usize * *array_cols as usize;
+            if cells == 0 { return Err("a tactile array needs its rows and columns".to_string()); }
+            let values: Vec<f64> = match format {
+                TactileFileFormat::CSV => number_rows(file_path, cells)?.into_iter().flatten().collect(),
+                TactileFileFormat::Binary_F32 => f32_file(file_path)?,
+                other => return Err(format!("tactile format {other:?} is not read; nothing was analysed")),
+            };
+            if values.is_empty() || values.len() % cells != 0 { return Err(format!("{file_path}: {} values do not make whole {array_rows}×{array_cols} frames", values.len())); }
+            let frames: Vec<serde_json::Value> = values.chunks(cells).enumerate().map(|(k, f)| {
+                let total: f64 = f.iter().sum();
+                let (mut r, mut c) = (0.0, 0.0);
+                for (i, v) in f.iter().enumerate() { r += (i / *array_cols as usize) as f64 * v; c += (i % *array_cols as usize) as f64 * v; }
+                serde_json::json!({ "time_s": (*sample_rate_hz > 0.0).then(|| k as f64 / *sample_rate_hz as f64), "max": f.iter().cloned().fold(f64::NEG_INFINITY, f64::max), "mean": total / cells as f64,
+                    "active_taxels": f.iter().filter(|v| **v > 0.0).count(), "center_of_pressure_row_col": (total > 0.0).then(|| [r / total, c / total]), "values": f })
+            }).collect();
+            Ok(result(format!("tactile array {file_path}: {} frames of {array_rows}×{array_cols}", frames.len()), serde_json::json!({ "frames": frames, "unit": "as written (no taxel pitch or pressure unit is stated, so no force or area)" })))
+        })()),
+        HapticDataSource::FSRFile { file_path, sample_rate_hz, max_force_n, calibration_polynomial } => Some((|| {
+            if calibration_polynomial.is_empty() { return Err("a force-sensing resistor needs its calibration polynomial (c0, c1, …): no force is assumed".to_string()); }
+            let rows = number_rows(file_path, 0)?;
+            let force: Vec<Vec<f64>> = rows.iter().map(|r| r.iter().map(|&v| calibration_polynomial.iter().rev().fold(0.0, |acc, &c| acc * v + c as f64)).collect()).collect();
+            let all: Vec<f64> = force.iter().flatten().copied().collect();
+            let above = all.iter().filter(|f| *max_force_n > 0.0 && **f > *max_force_n as f64).count();
+            Ok(result(format!("force-sensing resistor {file_path}: {} rows", rows.len()), serde_json::json!({ "raw": rows, "force_n": force, "sample_rate_hz": sample_rate_hz,
+                "peak_force_n": all.iter().cloned().fold(f64::NEG_INFINITY, f64::max), "mean_force_n": all.iter().sum::<f64>() / all.len() as f64,
+                "above_rated_force": above, "polynomial": "force = c0 + c1·v + c2·v² …" })))
+        })()),
+        HapticDataSource::PiezoFile { file_path, format, sample_rate_hz, sensitivity_mv_per_ms2 } => Some((|| {
+            if !(*sensitivity_mv_per_ms2 > 0.0 && *sample_rate_hz > 0.0) { return Err("a piezo signal needs a positive sensitivity (mV per m/s²) and sample rate".to_string()); }
+            let volts: Vec<f64> = match format {
+                PiezoFileFormat::CSV => number_rows(file_path, 1)?.into_iter().flatten().collect(),
+                PiezoFileFormat::Binary_F32 => f32_file(file_path)?,
+                other => return Err(format!("piezo format {other:?} is not read (a WAV file states no volts per sample); nothing was analysed")),
+            };
+            if volts.is_empty() { return Err(format!("{file_path}: no sample")); }
+            let accel: Vec<f32> = volts.iter().map(|v| (v * 1000.0 / *sensitivity_mv_per_ms2 as f64) as f32).collect();
+            let n = accel.len() as f32;
+            let mean = accel.iter().sum::<f32>() / n;
+            let ac: Vec<f32> = accel.iter().map(|a| a - mean).collect();
+            let spectrum = executor.compute_fft_spectrum(&ac, *sample_rate_hz);
+            Ok(result(format!("piezo {file_path}: {} samples", accel.len()), serde_json::json!({ "acceleration_m_s2": accel, "mean_m_s2": mean,
+                "rms_ac_m_s2": (ac.iter().map(|a| a * a).sum::<f32>() / n).sqrt(), "peak_m_s2": accel.iter().fold(0.0f32, |m, a| m.max(a.abs())), "spectrum": spectrum,
+                "note": "samples taken as volts" })))
+        })()),
+        HapticDataSource::RawData { pressure_maps, force_torque, vibration, sample_rate_hz } => Some((|| {
+            if pressure_maps.is_empty() && force_torque.is_empty() && vibration.is_empty() { return Err("the inline data is empty".to_string()); }
+            let mut a = if force_torque.is_empty() { HapticAnalysisResult { analysis_id: executor.generate_id(), source_description: "inline haptic data".to_string(), ..Default::default() } } else { analyze_ft(executor, force_torque.clone(), "inline haptic data") };
+            a.pressure_maps = pressure_maps.clone();
+            a.peak_pressure_pa = pressure_maps.iter().map(|m| m.max_pressure).fold(0.0, f32::max);
+            if !vibration.is_empty() {
+                let spectrum = (*sample_rate_hz > 0.0).then(|| executor.compute_fft_spectrum(vibration, *sample_rate_hz));
+                a.measured = Some(serde_json::json!({ "vibration": { "samples": vibration, "rms": (vibration.iter().map(|v| v * v).sum::<f32>() / vibration.len() as f32).sqrt(), "spectrum": spectrum } }));
+            }
+            Ok(a)
+        })()),
+        _ => None,
+    }
+}
+
+/// Numeric rows of a delimited file (`width` = 0: any, but the same for every row). A first row of names is the header; a bad cell is an error.
+fn number_rows(path: &str, width: usize) -> Result<Vec<Vec<f64>>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut rows: Vec<Vec<f64>> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') { continue; }
+        let cells: Vec<&str> = line.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|c| !c.is_empty()).collect();
+        let row: Result<Vec<f64>, _> = cells.iter().map(|c| c.parse::<f64>()).collect();
+        match row {
+            Ok(r) if (width == 0 && rows.first().is_none_or(|f| f.len() == r.len())) || r.len() == width => rows.push(r),
+            Err(_) if rows.is_empty() && n == 0 => {}
+            _ => return Err(format!("{path}: line {} is not {} numbers", n + 1, if width == 0 { "a row of equally many".to_string() } else { width.to_string() })),
+        }
+    }
+    if rows.is_empty() { return Err(format!("{path}: no numeric row")); }
+    Ok(rows)
+}
+
+fn f32_file(path: &str) -> Result<Vec<f64>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if b.len() % 4 != 0 { return Err(format!("{path}: {} bytes is not a whole number of 32-bit floats", b.len())); }
+    Ok(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64).collect())
+}
+
 fn analyze_ft(executor: &PipelineExecutor, ft_sequence: Vec<FTSample>, label: &str) -> HapticAnalysisResult {
     let n = ft_sequence.len().max(1) as f64;
     let first = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::INFINITY, f64::min);
@@ -2331,41 +2444,6 @@ fn analyze_ft(executor: &PipelineExecutor, ft_sequence: Vec<FTSample>, label: &s
     }
 }
 
-/// Force / torque samples of a delimited file. A header naming fx fy fz tx ty tz (and optionally t / time) picks the columns; without one the
-/// file must hold exactly those six, in that order. Times come from the time column, else from the declared sample rate. A bad row is an error.
-fn read_ft_csv(path: &str, sample_rate_hz: f32) -> Result<Vec<FTSample>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let split = |l: &str| -> Vec<String> { if l.contains(',') || l.contains(';') { l.split([',', ';']).map(|c| c.trim().to_string()).collect() } else { l.split_whitespace().map(String::from).collect() } };
-    let mut rows = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()).peekable();
-    let mut columns = [0usize, 1, 2, 3, 4, 5];
-    let (mut time, mut width) = (None, 6);
-    if let Some((_, first)) = rows.peek() {
-        let cells = split(first);
-        if cells.iter().any(|c| c.parse::<f64>().is_err()) {
-            let header: Vec<String> = cells.iter().map(|c| c.to_ascii_lowercase()).collect();
-            for (slot, name) in columns.iter_mut().zip(["fx", "fy", "fz", "tx", "ty", "tz"]) {
-                *slot = header.iter().position(|h| h == name).ok_or_else(|| format!("{path}: the header has no '{name}' column"))?;
-            }
-            time = header.iter().position(|h| h == "t" || h == "time" || h == "timestamp");
-            width = header.len();
-            rows.next();
-        }
-    }
-    if time.is_none() && !(sample_rate_hz > 0.0) { return Err(format!("{path}: no time column and no positive sample_rate_hz")); }
-    let mut out: Vec<FTSample> = Vec::new();
-    for (n, line) in rows {
-        let cells = split(line);
-        let num = |i: usize| cells.get(i).and_then(|c| c.parse::<f64>().ok()).filter(|v| v.is_finite()).ok_or_else(|| format!("{path}: line {} has no number in column {}", n + 1, i + 1));
-        if cells.len() != width { return Err(format!("{path}: line {} has {} cells, expected {width}", n + 1, cells.len())); }
-        let v = [num(columns[0])?, num(columns[1])?, num(columns[2])?, num(columns[3])?, num(columns[4])?, num(columns[5])?].map(|x| x as f32);
-        let timestamp_sec = match time { Some(t) => num(t)?, None => out.len() as f64 / sample_rate_hz as f64 };
-        out.push(FTSample { sample_id: out.len() as u64 + 1, timestamp_sec, force_x_n: v[0], force_y_n: v[1], force_z_n: v[2], torque_x_nm: v[3], torque_y_nm: v[4], torque_z_nm: v[5],
-            total_force_n: (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(), total_torque_nm: (v[3] * v[3] + v[4] * v[4] + v[5] * v[5]).sqrt(), contact_point: None, wrench_in_world: false });
-    }
-    if out.is_empty() { return Err(format!("{path}: no samples")); }
-    Ok(out)
-}
-
 async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
@@ -2381,13 +2459,13 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
             }
         }
         HapticModalityAction::Analyze { data, extract_contact_events, extract_texture, extract_force_profiles, extract_vibration, classify_material } => {
-            if let HapticDataSource::ForceTorqueFile { file_path, format: FTFileFormat::CSV, sample_rate_hz, gravity_compensation, .. } = &data {
-                let samples = read_ft_csv(file_path, *sample_rate_hz)?;
-                let note = if *gravity_compensation { " (gravity compensation asked for: not done, the tool mass and orientation are not in the file)" } else { "" };
-                let analysis = analyze_ft(&executor, samples, &format!("FT CSV: {file_path}{note}"));
-                return Ok(HapticModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
-            }
             // 2026-12-03: a CSV force / torque log with a header naming its columns IS analysed (samples, peaks, per-axis force profiles). Every other source still fails below.
+            if let Some(result) = measure_source(&executor, &data) {
+                return Ok(match result {
+                    Ok(analysis) => HapticModalityOutput { success: true, analysis: Some(analysis), ..Default::default() },
+                    Err(e) => HapticModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             if let HapticDataSource::ForceTorqueFile { file_path, format: FTFileFormat::CSV, sample_rate_hz, gravity_compensation, .. } = &data {
                 let read = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}")).and_then(|text| force_torque_csv(&text, *sample_rate_hz).map_err(|e| format!("{file_path}: {e}")));
                 return Ok(match read {
@@ -2501,7 +2579,7 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
                         _             => RoughnessClass::VeryRough,
                     },
                     method: TextureClassificationMethod::KNN_Reference,
-                    // 2026-11-26 (EDITED, uncompiled): no invented scores — the previous match_score 0.8 and a flat 0.7 for every candidate were constants. The nearest-Ra
+                    // 2026-11-26 (EDITED; compiles 2026-12-14): no invented scores — the previous match_score 0.8 and a flat 0.7 for every candidate were constants. The nearest-Ra
                     // match has no score (NaN → null); EVERY reference is listed with its MEASURED |ΔRa| in µm, nearest first.
                     match_score: f32::NAN,
                     top_candidates: { let mut c: Vec<(String, f32)> = lib.iter().map(|t| (t.material_name.clone(), (t.roughness_ra_um - ra).abs())).collect(); c.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)); c },
@@ -2924,7 +3002,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: haptic_sensing --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
@@ -2943,7 +3021,7 @@ fn main() {
     };
     // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
-    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (ComputeContactFrame) was written (c5af961) but the module was never declared, so the
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): real.rs WIRED — its native handler (ComputeContactFrame) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
     if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
     // RAW-DATA DESIGN LADDER (2026-10-16): an `Analyze` call with no `data`

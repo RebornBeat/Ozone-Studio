@@ -1,4 +1,4 @@
-//! F1 — the GRAPH FEEDBACK CONTRACT every modality's feedback loop uses (written 2026-11-25; EDITED, not compiled). docs/GRAPH_FEEDBACK_LOOPS_AUDIT_ALL_MODALITIES_2026-11-25.md §2.
+//! F1 — the GRAPH FEEDBACK CONTRACT every modality's feedback loop uses (written 2026-11-25; EDITED; compiles 2026-12-14). docs/GRAPH_FEEDBACK_LOOPS_AUDIT_ALL_MODALITIES_2026-11-25.md §2.
 //! (1) ON/OFF: `OZONE_FEEDBACK=off` is the global kill switch; each loop is OFF by default and turned on per loop (`OZONE_FEEDBACK_<LOOP>=on`) only after its gate passed —
 //!     a loop never decides for itself that it helps. (2) EVIDENCE, NOT SELF-CONFIRMATION: `revised_by` must name relationships / graphs that are NOT derived from the same
 //!     measurement (another modality, time, file, the corpus prior, or a constraint); `Run::new` refuses an empty evidence list. (3) RE-MEASURE, DO NOT OVERWRITE: callers

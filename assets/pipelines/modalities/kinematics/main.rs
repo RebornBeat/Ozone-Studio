@@ -2073,7 +2073,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TREE STRUCTURE from the joints' own parent/child link ids. `LinkConnects` ("link connects two joints") each link → every joint attached to it; `ParentJoint` joint → the joint whose CHILD link is this joint's PARENT link (the joint above it in the chain) and the stored inverse `ChildJoint`. Exact id matches only; a joint whose parent link is nobody's child (the base) gets no ParentJoint. `DrivesJoint` (actuator → joint) and `TransmittedThrough` need actuator/transmission products the analysis does not carry (triage).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TREE STRUCTURE from the joints' own parent/child link ids. `LinkConnects` ("link connects two joints") each link → every joint attached to it; `ParentJoint` joint → the joint whose CHILD link is this joint's PARENT link (the joint above it in the chain) and the stored inverse `ChildJoint`. Exact id matches only; a joint whose parent link is nobody's child (the base) gets no ParentJoint. `DrivesJoint` (actuator → joint) and `TransmittedThrough` need actuator/transmission products the analysis does not carry (triage).
     {
         let mut by_child: HashMap<u64, u64> = HashMap::new();                         // child_link_id → joint node id
         for j in &analysis.joints { if let Some(&jn) = joint_id_to_nid.get(&j.joint_id) { by_child.insert(j.child_link_id, jn); } }
@@ -2090,7 +2090,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): GAIT + BODY-SEGMENT relations, product step included. The analysis carries `step_events` (cycle id, time, % of cycle) that were never graphed → one StepEventNode each, `StepEventOccursIn` event → its gait cycle, `GaitPhaseContainsEvent` phase → event when the phase is of the SAME cycle and limb and the event's % of cycle lies in [start %, end %]. Body segments: `SegmentProximal` / `SegmentDistal` between segments that share a joint (A's distal joint = B's proximal joint); chains: `KinematicallyLinked` joint N → joint N+1. Ids that match nothing are skipped.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): GAIT + BODY-SEGMENT relations, product step included. The analysis carries `step_events` (cycle id, time, % of cycle) that were never graphed → one StepEventNode each, `StepEventOccursIn` event → its gait cycle, `GaitPhaseContainsEvent` phase → event when the phase is of the SAME cycle and limb and the event's % of cycle lies in [start %, end %]. Body segments: `SegmentProximal` / `SegmentDistal` between segments that share a joint (A's distal joint = B's proximal joint); chains: `KinematicallyLinked` joint N → joint N+1. Ids that match nothing are skipped.
     {
         let by_path = |nodes: &Vec<KinematicsGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
         for ev in &analysis.step_events {
@@ -2362,7 +2362,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     };
                     (joints, vec![], vec![kin_chain], dof)
                 }
-                // 2026-11-26 (EDITED, uncompiled/untested): URDF is READ NATIVELY (urdf.rs) — every link and joint. Before this, every linked .urdf returned success
+                // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): URDF is READ NATIVELY (urdf.rs) — every link and joint. Before this, every linked .urdf returned success
                 // with NO joints and NO links (a fake empty success the R-FAB audit missed).
                 KinematicsDataSource::URDF { file_path } => {
                     let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
@@ -2389,7 +2389,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
                     (joints, links, vec![], dof)
                 }
-                // 2026-11-27 (EDITED, uncompiled/untested): BVH READ NATIVELY (bvh.rs) — every joint becomes a Link (segment) with its offset and end sites, and the
+                // 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): BVH READ NATIVELY (bvh.rs) — every joint becomes a Link (segment) with its offset and end sites, and the
                 // joint from its parent carries the BVH channels (a 3-rotation joint is spherical); the motion summary per channel and the FULL series stay on the link's
                 // `urdf_elements.bvh` (nothing dropped). Units are the file's.
                 KinematicsDataSource::BVH { file_path } => {
@@ -3338,7 +3338,7 @@ fn main() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; }
         else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: kinematics --input '<json>'");

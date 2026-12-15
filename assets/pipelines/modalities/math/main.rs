@@ -347,7 +347,7 @@ pub struct MathModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum MathAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE per-line expression study for the math graph (replaces sympy in graph-mcp mathdoc.py): each line parsed (equation `lhs = rhs` or expression), simplified with the rule log, identifiers, the full tree, exact LINEAR solutions per symbol, and for each `diffs` request the symbolic derivative plus which earlier equations it is equivalent to (symbolic / numeric-evidence / different / undecided).
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE per-line expression study for the math graph (replaces sympy in graph-mcp mathdoc.py): each line parsed (equation `lhs = rhs` or expression), simplified with the rule log, identifiers, the full tree, exact LINEAR solutions per symbol, and for each `diffs` request the symbolic derivative plus which earlier equations it is equivalent to (symbolic / numeric-evidence / different / undecided).
     ExprStudy { lines: Vec<String>, #[serde(default)] diffs: Vec<(String, String)> },
     /// Parse mathematical expression
     ParseExpression {
@@ -2147,7 +2147,7 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
 // 2026-10-31). Replaces the earlier "returns 0.0 / returns the input unchanged" stand-ins.
 // Grammar: + - * / ^ (right-assoc), unary minus, parentheses, function calls, constants pi/e.
 // Anything outside it (LaTeX, calculus, sets) is NOT parsed: callers get an honest error or a
-// low-confidence heuristic marker, never an invented value. UNCOMPILED pending the EU build gate.
+// low-confidence heuristic marker, never an invented value. compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 // ─────────────────────────────────────────────────────────────────────────────
 mod mexpr {
     #[derive(Debug, Clone, PartialEq)]
@@ -2417,7 +2417,7 @@ mod mexpr {
         }
     }
 
-    // ===== 2026-11-25 (EDITED, uncompiled/untested): CALCULUS + SOLVING + EQUIVALENCE, native (the sympy path in graph-mcp extractors/mathdoc.py is removed) =====
+    // ===== 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): CALCULUS + SOLVING + EQUIVALENCE, native (the sympy path in graph-mcp extractors/mathdoc.py is removed) =====
     fn b(o: char, x: Expr, y: Expr) -> Expr { Expr::Bin(o, Box::new(x), Box::new(y)) }
     pub fn has_var(e: &Expr, v: &str) -> bool { let mut ids = Vec::new(); identifiers(e, &mut ids); ids.iter().any(|x| x == v) }
     pub fn subst(e: &Expr, v: &str, w: &Expr) -> Expr { match e { Expr::Var(x) if x == v => w.clone(), Expr::Neg(a) => Expr::Neg(Box::new(subst(a, v, w))), Expr::Bin(o, x, y) => b(*o, subst(x, v, w), subst(y, v, w)), Expr::Call(f, a) => Expr::Call(f.clone(), a.iter().map(|z| subst(z, v, w)).collect()), _ => e.clone() } }
@@ -2447,7 +2447,7 @@ mod mexpr {
         let c = simplify(&subst(&f, v, &Expr::Num(0.0)), &mut lg);
         Some(simplify(&b('/', Expr::Neg(Box::new(c)), a), &mut lg))
     }
-    /// NONLINEAR (EDITED 2026-11-26, uncompiled/untested): lhs = rhs as a POLYNOMIAL in v with v the ONLY symbol. Structure check first (+ − × of polynomials, ^ by a
+    /// NONLINEAR (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): lhs = rhs as a POLYNOMIAL in v with v the ONLY symbol. Structure check first (+ − × of polynomials, ^ by a
     /// non-negative integer constant, ÷ by a v-free constant); coefficients exactly from Taylor at 0 (a_k = f⁽ᵏ⁾(0)/k! via the symbolic derivative); ALL complex roots by
     /// Durand–Kerner, each polished by Newton; a root is reported REAL when its imaginary part is below 1e-9·max(1,|z|), with its residual |p(x)| (measured, so the reader
     /// sees how well it satisfies the equation). Err names why not: other symbols, a non-polynomial form (sin, exp, v in an exponent, v in a denominator), degree 0.
@@ -3308,7 +3308,7 @@ async fn create_graph(
                     weight: 1.0,
                     properties: HashMap::new(),
                 });
-                // K17 (EDITED 2026-11-25, uncompiled/untested): a variable introduced WITH a quantifier (forall / exists) is BOUND by the step that introduces it
+                // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): a variable introduced WITH a quantifier (forall / exists) is BOUND by the step that introduces it
                 if var.quantifier.is_some() {
                     edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: step_node_id, to_node: var_node_id, edge_type: MathEdgeType::BindsVariable, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("quantifier".to_string(), serde_json::json!(format!("{:?}", var.quantifier))); p } });
                 }
@@ -3370,7 +3370,7 @@ async fn create_graph(
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): `UsesVariable` step → variable when the step's STATEMENT contains the variable's name as a whole identifier token (exact token match on the formal statement; the defining step is excluded — it already `Defines` it). Token = maximal run of letters / digits / `_` / `'`.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `UsesVariable` step → variable when the step's STATEMENT contains the variable's name as a whole identifier token (exact token match on the formal statement; the defining step is excluded — it already `Defines` it). Token = maximal run of letters / digits / `_` / `'`.
     {
         let vars: Vec<(u64, String, Option<usize>)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::Variable).map(|n| (n.node_id, n.label.clone(), n.step_number)).collect();
         let steps: Vec<(u64, usize, std::collections::HashSet<String>)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep).filter_map(|n| n.step_number.map(|k| (n.node_id, k, n.content.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')).filter(|t| !t.is_empty()).map(String::from).collect()))).collect();

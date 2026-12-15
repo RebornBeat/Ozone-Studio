@@ -1,4 +1,4 @@
-//! NATIVE JavaScript / TypeScript DATA FLOW (written 2026-12-02; EDITED, not compiled, not tested). The counterpart of `pysyn`'s `scan_flow` (spec §8 `DataFlowGraph`): a real
+//! NATIVE JavaScript / TypeScript DATA FLOW (written 2026-12-02; EDITED; compiles and unit tests pass, 2026-12-14). The counterpart of `pysyn`'s `scan_flow` (spec §8 `DataFlowGraph`): a real
 //! tokenizer (comments, `'` / `"` strings, template literals with their `${…}` expressions, regex literals told apart from division by the preceding token) and, per
 //! `function name(…)` declaration, name-level flows: parameters / earlier assigned locals → locals / `<return>`.
 //!   * statements: `let|const|var x = rhs` (each declarator), `x = rhs`, `x op= rhs` and `x++ / x--` (the target is a source too), `return rhs`;

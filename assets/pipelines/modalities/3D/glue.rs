@@ -3,7 +3,7 @@
 //!
 //! HONESTY RULE applied: values come from the file; unknown things are listed
 //! in `processing_notes` (and `MeshInfo.metrics_absent`), never defaulted to a
-//! plausible constant. UNCOMPILED pending the build gate (modality fork B).
+//! plausible constant. compiles since 2026-12-14 (built locally; was marked pending the build gate, modality fork B).
 
 use super::*;
 use crate::readers::{self, GScene, Mesh, M4, V3};

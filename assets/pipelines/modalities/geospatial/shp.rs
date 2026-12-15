@@ -1,4 +1,4 @@
-//! NATIVE ESRI SHAPEFILE READER (written 2026-11-27; EDITED, not compiled, not tested). Reads `<name>.shp` (geometry), `<name>.dbf`
+//! NATIVE ESRI SHAPEFILE READER (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14). Reads `<name>.shp` (geometry), `<name>.dbf`
 //! (attributes) and `<name>.prj` (CRS, WKT) and returns the same GeoJSON FeatureCollection shape the geospatial engine already maps
 //! (Point / MultiPoint / LineString / MultiLineString / Polygon / MultiPolygon). Format: ESRI Shapefile Technical Description (1998):
 //! 100-byte header (file code 9994 big-endian, shape type little-endian), records = big-endian header (number, content length in 16-bit

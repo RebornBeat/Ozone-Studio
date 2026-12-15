@@ -65,10 +65,10 @@ pub struct ChemistryModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ChemistryAction {
-    /// I1 (EDITED 2026-11-25, uncompiled/untested): COMPOUND IDENTITY for many notations at once — each item parsed natively, keyed by `molparse::identity_key`, and grouped
+    /// I1 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): COMPOUND IDENTITY for many notations at once — each item parsed natively, keyed by `molparse::identity_key`, and grouped
     /// only when `same_molecule` CONFIRMS isomorphism (an undecided pair is reported, never merged; an unparsable item is reported with the parser's error).
     IdentityKeys { items: Vec<(String, String)> },
-    /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every item (id, SMILES) its `k` nearest other items by Tanimoto on the native circular fingerprint
+    /// SimilarTo NOMINATOR (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): for every item (id, SMILES) its `k` nearest other items by Tanimoto on the native circular fingerprint
     /// (all pairs, no cap; ties at the k-th value all kept). These are CANDIDATES for the relationship-judgement call site, never edges (no similarity threshold).
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize },
     /// Analyze molecular structure
@@ -648,7 +648,7 @@ pub struct ReactionAnalysis {
     /// Reaction center atoms
     pub reaction_centers: Vec<usize>,
     /// Confidence score (1.0 only for the computed balance; 0.0 when nothing could be computed)
-    // H-conf (EDITED 2026-11-26, uncompiled): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
+    // H-conf (EDITED 2026-11-26, compiles 2026-12-14): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
     /// True when the element balance could actually be computed.
     #[serde(default)]
     pub balance_determined: bool,
@@ -801,7 +801,7 @@ pub struct PropertyPrediction {
     pub property: PropertyType,
     pub value: f64,
     pub unit: String,
-    // H-conf (EDITED 2026-11-26, uncompiled): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
+    // H-conf (EDITED 2026-11-26, compiles 2026-12-14): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
     pub method: String,
 }
 
@@ -851,7 +851,7 @@ pub struct ChemistryGraphNode {
     pub label: String,
     pub content: String,
     pub smiles: Option<String>,
-    // H-conf (EDITED 2026-11-26, uncompiled): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
+    // H-conf (EDITED 2026-11-26, compiles 2026-12-14): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -874,7 +874,7 @@ pub enum ChemistryNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
+    // H-conf2 (EDITED 2026-11-26, compiles 2026-12-14): legacy confidence removed (no self-reported scores)
     pub source: String,
 }
 
@@ -1795,7 +1795,7 @@ async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType]
     Ok(PropertyPredictions { molecule_id: analysis.molecule_id, predictions, unavailable })
 }
 
-/// NATIVE (EDITED 2026-11-26, uncompiled/untested): substructure search with a pattern in SMILES syntax (molparse::substructure_matches). SMARTS-only query syntax is refused
+/// NATIVE (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): substructure search with a pattern in SMILES syntax (molparse::substructure_matches). SMARTS-only query syntax is refused
 /// BY NAME (never approximated); a search that exhausts its budget is an error saying so (undecided), never a partial list presented as complete.
 async fn find_substructure(molecule: &MoleculeData, pattern: &str) -> Result<SubstructureResult, String> {
     let smarts_only: Vec<&str> = ["#", "~", "*", ";", ",", "!", "$(", "&"].into_iter().filter(|t| { let inside: String = pattern.split('[').skip(1).filter_map(|x| x.split(']').next()).collect::<Vec<_>>().join(" "); match *t { "~" | "*" | "$(" => pattern.contains(t), "#" => inside.contains('#'), _ => inside.contains(t) } }).collect();
@@ -1807,7 +1807,7 @@ async fn find_substructure(molecule: &MoleculeData, pattern: &str) -> Result<Sub
     Ok(SubstructureResult { pattern: pattern.to_string(), total_matches: matches.len(), matches: matches.into_iter().map(|a| SubstructureMatch { molecule_id: id.clone(), atom_indices: a }).collect() })
 }
 
-/// NATIVE (EDITED 2026-11-26, uncompiled/untested): similarity of two structures from the native circular fingerprint (molparse::circular_fingerprint, radius 2) as SET
+/// NATIVE (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): similarity of two structures from the native circular fingerprint (molparse::circular_fingerprint, radius 2) as SET
 /// measures: Tanimoto |A∩B|/|A∪B|, Dice 2|A∩B|/(|A|+|B|), cosine |A∩B|/√(|A||B|); ECFP4 = Tanimoto on these radius-2 identifiers. MACCS needs the 166 SMARTS keys → refused
 /// by name. Values compare within this engine only (not RDKit-identical — stated in `common_substructures[0]`).
 async fn compare_molecules(molecule1: &MoleculeData, molecule2: &MoleculeData, method: SimilarityMethod) -> Result<SimilarityResult, String> {
@@ -2077,7 +2077,7 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): PATHWAYS and part-whole. (1) each `analysis.pathways` entry becomes a Pathway node; its reaction strings are matched to Reaction nodes by label or reaction SMILES (exact); matched reactions are Contained by the pathway in order and consecutive ones get `PrecedesIn` (a→b) and the stored inverse `FollowsIn` (b→a). A reaction string with no node is listed in the pathway's `unmatched_reactions` property — no node is invented. (2) `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PATHWAYS and part-whole. (1) each `analysis.pathways` entry becomes a Pathway node; its reaction strings are matched to Reaction nodes by label or reaction SMILES (exact); matched reactions are Contained by the pathway in order and consecutive ones get `PrecedesIn` (a→b) and the stored inverse `FollowsIn` (b→a). A reaction string with no node is listed in the pathway's `unmatched_reactions` property — no node is invented. (2) `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound.
     for pw in &analysis.pathways {
         let pid = node_id_counter; node_id_counter += 1;
         let (mut matched, mut unmatched): (Vec<u64>, Vec<String>) = (Vec::new(), Vec::new());
@@ -2095,7 +2095,7 @@ async fn create_graph(
         for (child, parent) in parts { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: child, to_node: parent, edge_type: ChemistryEdgeType::PartOf, weight: 1.0, properties: HashMap::new() }); }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested; REVISED same day — operator: "is exact matching a rule? shouldn't this be smarter, on the graph"): REACTION PARTICIPANTS from each reaction's own SMILES ("reactants>agents>products", components split on '.').
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14; REVISED same day — operator: "is exact matching a rule? shouldn't this be smarter, on the graph"): REACTION PARTICIPANTS from each reaction's own SMILES ("reactants>agents>products", components split on '.').
     // A component is the SAME molecule as a Molecule node when their PARSED MOLECULAR GRAPHS are isomorphic (molparse::identity_key as the candidate index + molparse::same_molecule to confirm) — string spelling no longer matters ("CCO" = "OCC"). Stereo is not distinguished (constitution identity, stated).
     // Every component gets an outcome on the reaction node: matched (edge written) · `unresolved_components` (parsed, no Molecule in this graph has that constitution — a real compound this graph has not seen: kept for the compound hub / review, never guessed) · `undecided_components` (isomorphism search budget exhausted) · `unparsed_components` (the parser rejected it, with its error).
     // Edges: `Produces` reaction → product molecule, `ReactsWith` between matched reactants, `CatalyzedBy` reaction → agent molecule.
@@ -2109,7 +2109,7 @@ async fn create_graph(
             let comps = |p: &str| p.split('.').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
             let (re, ag, pr) = (comps(parts[0]), comps(parts[1]), comps(parts[2]));
             let (mut unresolved, mut undecided, mut unparsed): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
-            // F8 (EDITED 2026-11-25, uncompiled/untested): ATOM BALANCE — a conservation CONSTRAINT (independent of the matching): element counts of all reactants vs all products
+            // F8 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): ATOM BALANCE — a conservation CONSTRAINT (independent of the matching): element counts of all reactants vs all products
             // (agents excluded). Reaction SMILES carries no stoichiometric coefficients, so an imbalance can be a missing coefficient rather than a parse error — recorded as
             // evidence for review (`atom_balance`), never used to rewrite the reaction.
             let sum = |cs: &Vec<String>| -> Option<(std::collections::BTreeMap<String, i64>, bool)> { let mut m = std::collections::BTreeMap::new(); let mut hr = true; for c in cs { let p = molparse::parse_smiles(c).ok()?; let cp = molparse::composition(&p); hr &= cp.hydrogens_resolved; for (k, v) in cp.counts { *m.entry(k).or_insert(0i64) += v as i64; } } Some((m, hr)) };
@@ -2135,7 +2135,7 @@ async fn create_graph(
         }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): ISOMERS — Molecule nodes with the SAME molecular formula (the parser's own formula) whose molecular graphs are
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): ISOMERS — Molecule nodes with the SAME molecular formula (the parser's own formula) whose molecular graphs are
     // NOT the same constitution (same_molecule = Some(false)) get `IsomerOf` {kind: constitutional}; the same constitution with different tetrahedral or cis/trans stereo
     // (same_molecule_stereo = Some(false)) gets `IsomerOf` {kind: stereoisomer}. Undecided pairs (search budget) are listed on the nodes (`isomer_undecided`), never an edge.
     {

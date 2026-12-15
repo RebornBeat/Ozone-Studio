@@ -1,4 +1,4 @@
-//! NATIVE CRS INVERSE TRANSFORMS (written 2026-11-27; EDITED, not compiled, not tested) — projected coordinates → geographic lon / lat so the
+//! NATIVE CRS INVERSE TRANSFORMS (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — projected coordinates → geographic lon / lat so the
 //! engine's GEODESIC measures apply (the salvage gap "geospatial CRS transform"). Read from an ESRI / OGC WKT `PROJCS` (a shapefile `.prj`):
 //!   * Transverse Mercator (UTM and national TM grids) — Krüger n-series to 4th order (Karney 2011, "Transverse Mercator with an accuracy of a
 //!     few nanometers"; 4th order is sub-millimetre within UTM zones). Latitude of origin must be 0 (UTM and most grids); a non-zero origin is

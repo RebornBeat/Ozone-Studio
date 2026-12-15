@@ -1,4 +1,4 @@
-//! NATIVE exact Rust parsing for the code pipeline (written 2026-11-25; EDITED, not compiled, not tested) — `syn` 2 (full grammar) replaces tree-sitter-rust in graph-mcp
+//! NATIVE exact Rust parsing for the code pipeline (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14) — `syn` 2 (full grammar) replaces tree-sitter-rust in graph-mcp
 //! extractors/codegraph.py and the code pipeline's regex path for Rust. Output per function (free fns, impl methods, trait default methods, nested fns as their own
 //! entries): name, 1-based line, line count, cyclomatic complexity (1 + if / while / for / loop / each match arm beyond the first / `?` / && / ||, closures counted
 //! with their enclosing fn — stated), called names (function-call paths' last segment and method names; plus `name(` inside macro token trees, as the tree-sitter

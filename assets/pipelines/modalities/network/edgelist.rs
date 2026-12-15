@@ -1,4 +1,4 @@
-//! NATIVE GENERIC GRAPH READER (written 2026-11-27; EDITED, not compiled, not tested) — the native replacement for the graph tool's
+//! NATIVE GENERIC GRAPH READER (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — the native replacement for the graph tool's
 //! `net.py` (kept as net_legacy.py for comparison). Reads an edge list in any of: GML (`node [ id … label … ]`, `edge [ source … target …
 //! ]`, attributes in any order, quoted strings), JSON (`{"edges": [[a, b], …]}` or `[{"source", "target"}]`), or text lines `a b` / `a,b`
 //! (`#` comments; extra columns are kept as the edge's `extra` fields, never dropped).

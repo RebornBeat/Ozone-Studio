@@ -51,7 +51,7 @@ mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
-// H-dep (EDITED 2026-11-26, uncompiled/untested): the native MATLAB Level-5 reader this crate's flate2 dependency was declared for — the standard hyperspectral scenes (Indian Pines,
+// H-dep (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): the native MATLAB Level-5 reader this crate's flate2 dependency was declared for — the standard hyperspectral scenes (Indian Pines,
 // Salinas, Pavia, KSC, Botswana) ship as .mat cubes + ground-truth .mat label maps. Read by `ReadMatCube` below.
 #[path = "../../shared/matfile.rs"]
 mod matfile;
@@ -68,7 +68,7 @@ pub enum HyperspectralModalityAction {
     Measure { items: Vec<SpectrumItem> },
     /// H-dep (2026-11-26): a MATLAB .mat hyperspectral CUBE (rows × cols × bands, column-major) read natively; per-band statistics over EVERY pixel; with a ground-truth
     /// .mat label map (rows × cols), per-class pixel counts and mean spectra. `variable` picks the cube when the file holds several 3-D arrays.
-    /// 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK action for ENVI cubes — path-only (everything is read from the .hdr + data file), returns a real
+    /// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): WORKSPACE LINK action for ENVI cubes — path-only (everything is read from the .hdr + data file), returns a real
     /// HyperspectralAnalysisResult so the link flow's CreateGraph works; the full per-band / index / RX graph stays the ReadEnviCube handler (real.rs).
     AnalyzeEnvi { path: String, /** E10 §A 48: run the RX anomaly review site (host route sets it) */ #[serde(default)] judge: bool },
     ReadMatCube { path: String, #[serde(default)] variable: Option<String>, #[serde(default)] ground_truth_path: Option<String>, #[serde(default)] ground_truth_variable: Option<String> },
@@ -2242,7 +2242,7 @@ impl PipelineExecutor {
                 }
             }
 
-            // K17 (EDITED 2026-11-25, uncompiled/untested): `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound. `Precedes` / `SpatiallyAdjacentTo` are NOT derivable: the nodes carry no time or spatial geometry (chunk index only) — reserved in reserved_edge_types.json until the analysis records tile/scene extents.
+            // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound. `Precedes` / `SpatiallyAdjacentTo` are NOT derivable: the nodes carry no time or spatial geometry (chunk index only) — reserved in reserved_edge_types.json until the analysis records tile/scene extents.
             {
                 let parts: Vec<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, HyperspectralEdgeType::Contains)).map(|e| (e.to_node, e.from_node)).collect();
                 for (child, parent) in parts { edges.push(HyperspectralGraphEdge { edge_id, from_node: child, to_node: parent, edge_type: HyperspectralEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
@@ -3214,7 +3214,7 @@ async fn judge_rx_anomalies(out: String) -> String {
                 if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; }
                 else { i += 1; }
             }
-            // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+            // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
             if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
             if input_json.is_empty() {
                 eprintln!("Usage: hyperspectral_imaging --input '<json>'");
@@ -3236,7 +3236,7 @@ async fn judge_rx_anomalies(out: String) -> String {
     };
     // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
-    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (ReadEnviCube / ComputeCubeIndex) was written (c5af961) but the module was never declared, so the
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): real.rs WIRED — its native handler (ReadEnviCube / ComputeCubeIndex) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
     if let Some(out) = real::try_handle(&input_json) {
         // E10 §A 48: `"judge": true` runs the RX anomaly REVIEW site over the nominated anomaly regions
@@ -3295,7 +3295,7 @@ fn ozone_input_arg(raw: &str) -> String {
     }
 }
 
-// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+// ===== K14 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]
@@ -3304,7 +3304,7 @@ fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { retur
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SpectrumItem { pub id: String, pub wavelengths_nm: Vec<f32>, pub values: Vec<f32> }
 /// Spectrum descriptors per item: band count / range, mean, value-weighted centroid (nm), least-squares slope (per µm), peak wavelength, and CONTINUUM-REMOVED absorption (upper convex hull continuum; depth = 1 − value/hull): deepest depth and its wavelength. Wavelengths must be strictly increasing and match `values`, else `invalid` with the reason.
-/// H-dep (EDITED 2026-11-26, uncompiled/untested): native .mat cube reader (see `ReadMatCube`). Column-major: value(r, c, b) = re[r + rows·(c + cols·b)]. No pixel or band cap.
+/// H-dep (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): native .mat cube reader (see `ReadMatCube`). Column-major: value(r, c, b) = re[r + rows·(c + cols·b)]. No pixel or band cap.
 /// Choosing among several variables is never guessed: one 3-D numeric array is taken, several without `variable` is an error naming them. Label 0 is reported like any class
 /// (the benchmark scenes use it for "unlabelled", which is the dataset's convention — stated, not applied).
 fn read_mat_cube(path: &str, variable: Option<&str>, gt_path: Option<&str>, gt_var: Option<&str>) -> Result<serde_json::Value, String> {

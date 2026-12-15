@@ -108,7 +108,7 @@ pub fn is_metadata_only_bucket(_key: &str) -> bool {
     false
 }
 
-// 2026-11-26 (EDITED, uncompiled/untested): extensions NO host pipeline reads but a graph-mcp extractor DOES (tools/graph-mcp/extractors/*.py; MODS in server.mjs).
+// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): extensions NO host pipeline reads but a graph-mcp extractor DOES (tools/graph-mcp/extractors/*.py; MODS in server.mjs).
 // The workspace link can record these through the graph tool (`graph_build {modality, path}`) instead of rejecting them. Only UNAMBIGUOUS extensions are listed:
 // .npy (signal vs grid), .json, .csv, .txt (many extractors) are not — those need the modality named explicitly. The host hook (graph_on_link: when the table
 // rejects but this returns Some → call graph_build through the MCP registry) is the open EDIT recorded in WORKSPACE_EXTENSION_MATRIX.

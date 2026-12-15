@@ -1,4 +1,4 @@
-//! C2b — NATIVE OpenCASCADE `.brp` (BRep text) READER (written 2026-11-25; EDITED, not compiled, not tested). The shape files inside an .FCStd zip.
+//! C2b — NATIVE OpenCASCADE `.brp` (BRep text) READER (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). The shape files inside an .FCStd zip.
 //! Sections in order: Locations, Curve2ds, Curves, Polygon3D, PolygonOnTriangulations, Surfaces, Triangulations, TShapes. Read here:
 //!  * SURFACES — every entry parsed by type with the full recursive grammar (1 plane, 2 cylinder, 3 cone, 4 sphere, 5 torus, 6 linear extrusion + basis curve,
 //!    7 revolution + basis curve, 8 Bézier, 9 B-spline, 10 rectangular-trimmed + basis surface, 11 offset + basis surface); the cylinder/sphere radius and torus radii kept.
@@ -105,7 +105,7 @@ pub fn read(text: &str) -> Brep {
     out
 }
 
-/// C6/C7 (EDITED 2026-11-26, uncompiled/untested): closed shells of the stored tessellation with their enclosed volume and centroid. Err = the reason none is computed.
+/// C6/C7 (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): closed shells of the stored tessellation with their enclosed volume and centroid. Err = the reason none is computed.
 pub fn shells(b: &Brep) -> Result<Vec<Shell>, String> {
     use std::collections::HashMap;
     if b.locations > 0 { return Err(format!("{} Locations in the file — triangulation nodes may be in local frames, which this reader does not apply yet (C8); volume not computed", b.locations)); }

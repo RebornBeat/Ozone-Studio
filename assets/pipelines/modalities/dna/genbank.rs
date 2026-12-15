@@ -1,4 +1,4 @@
-//! NATIVE GenBank flat-file reader + genetic-code translation (written 2026-11-25; EDITED, not compiled, not tested) — replaces Biopython (SeqIO, Seq.translate,
+//! NATIVE GenBank flat-file reader + genetic-code translation (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14) — replaces Biopython (SeqIO, Seq.translate,
 //! gc_fraction) in dna-mcp. Reads LOCUS (length, topology), ACCESSION/VERSION, SOURCE/ORGANISM, every FEATURES entry (key, location string with complement/join/order
 //! and </> partial markers parsed into 1-based inclusive spans + strand, every /qualifier="value" including multi-line values), and the ORIGIN sequence (a CON record
 //! without ORIGIN has no sequence — reported, and a companion FASTA can supply it, exactly as the old worker did). Translation uses the NCBI genetic-code tables by

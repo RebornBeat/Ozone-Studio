@@ -1,4 +1,4 @@
-//! NATIVE geodesy + GeoJSON validity (written 2026-11-25; EDITED, not compiled, not tested) — replaces pyproj Geod and shapely in graph-mcp `autotool_geo`.
+//! NATIVE geodesy + GeoJSON validity (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14) — replaces pyproj Geod and shapely in graph-mcp `autotool_geo`.
 //! AREA: WGS84 polygon area on the AUTHALIC sphere (equal-area latitude β, radius R_q — the sphere with the ellipsoid's exact total area), spherical-excess sum
 //! (Chamberlain & Duquette form). Edges are great circles in (β, λ), so a polygon differs from pyproj's ellipsoidal-geodesic edges by a small amount for very long
 //! edges (stated in every result). LENGTH: Vincenty's inverse formula on WGS84 (mm-level); a segment where it does not converge (near-antipodal) is measured on the
@@ -64,7 +64,7 @@ pub fn centroid(polys: &[Vec<Vec<[f64; 2]>>]) -> Option<[f64; 2]> {
     if at.abs() > 0.0 { Some([ax / at, ay / at]) } else { None }
 }
 
-/// F7 (EDITED 2026-11-25, uncompiled/untested): EXACT relation of two polygon shells (exterior rings; holes are not used yet — stated by the caller): "within" (every vertex of
+/// F7 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): EXACT relation of two polygon shells (exterior rings; holes are not used yet — stated by the caller): "within" (every vertex of
 /// A inside or on B and no proper edge crossing), "encloses" (the reverse), "overlaps" (a proper edge crossing, or vertices of each inside the other), "borders" (no
 /// interior contact but a vertex of one lies on an edge of the other within 1e-9°), "disjoint" otherwise.
 pub fn exact_relation(a: &[[f64; 2]], b: &[[f64; 2]]) -> &'static str {

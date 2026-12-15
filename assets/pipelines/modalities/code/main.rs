@@ -1720,11 +1720,11 @@ pub struct CodeModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CodeModalityAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE exact Rust parse of one file (syn): functions (line, lines, cyclomatic complexity, calls, owner, is_test), types, uses.
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE exact Rust parse of one file (syn): functions (line, lines, cyclomatic complexity, calls, owner, is_test), types, uses.
     ParseRust { path: String },
-    /// 2026-12-01 (EDITED, uncompiled/untested): NATIVE tokenizer-based Python parse of one file (`pysyn`): functions (line, end line, async, decorators, owner path, params, return, calls, complexity, docstring), classes, imports (level / module / names). Counterpart of ParseRust; the parity target is tools/code-graph-mcp (see CODE_CALL_GRAPH_REDUNDANCY_LEDGER).
+    /// 2026-12-01 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE tokenizer-based Python parse of one file (`pysyn`): functions (line, end line, async, decorators, owner path, params, return, calls, complexity, docstring), classes, imports (level / module / names). Counterpart of ParseRust; the parity target is tools/code-graph-mcp (see CODE_CALL_GRAPH_REDUNDANCY_LEDGER).
     ParsePython { path: String },
-    /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, source text) its `k` nearest others by Jaccard of TOKEN 3-SHINGLES. Tokens = identifiers /
+    /// SimilarTo NOMINATOR (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): for every (id, source text) its `k` nearest others by Jaccard of TOKEN 3-SHINGLES. Tokens = identifiers /
     /// keywords, numbers, and single punctuation; line comments (`//`, `#` to end of line) and block comments are dropped, and every string literal becomes one STR token, so
     /// renamed text in strings does not count. Language-agnostic; all pairs. Candidates only.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize },
@@ -4701,7 +4701,7 @@ async fn build_graph_nodes_edges(
         node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — `variables` and `type_definitions` are in the analysis but were never graphed: one Variable node and one Type node each (Contains from the file). Then, by EXACT names only: `TypeOf` variable → the Type node whose name equals the variable's declared `var_type` (no fuzzy matching; an undeclared or external type gets no edge), and `Exports` file → every graphed symbol (function / class / type / variable) whose name equals an `exports` entry. DependsOn / References / Tests need cross-file or test-discovery products (the cross-file sidecar) — triage.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PRODUCT STEP — `variables` and `type_definitions` are in the analysis but were never graphed: one Variable node and one Type node each (Contains from the file). Then, by EXACT names only: `TypeOf` variable → the Type node whose name equals the variable's declared `var_type` (no fuzzy matching; an undeclared or external type gets no edge), and `Exports` file → every graphed symbol (function / class / type / variable) whose name equals an `exports` entry. DependsOn / References / Tests need cross-file or test-discovery products (the cross-file sidecar) — triage.
     let mut type_name_to_id: HashMap<String, u64> = HashMap::new(); let mut var_name_to_id: HashMap<String, u64> = HashMap::new();
     for t in &analysis.type_definitions {
         nodes.push(CodeGraphNode { node_id, node_type: CodeNodeType::Type, name: t.name.clone(), position: None, properties: { let mut p = HashMap::new(); p.insert("kind".to_string(), serde_json::json!(format!("{:?}", t.kind))); p.insert("line".to_string(), serde_json::json!(t.line)); p.insert("fields".to_string(), serde_json::json!(t.fields.len())); p } });
@@ -5360,7 +5360,7 @@ fn write_file_atomic(path: &str, contents: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Token stream for the SimilarTo shingles (2026-11-26, uncompiled/untested): identifiers / keywords, numbers, single punctuation; `//`, `#` line comments and `/* */` block
+/// Token stream for the SimilarTo shingles (2026-11-26, compiles, unit tests pass 2026-12-14): identifiers / keywords, numbers, single punctuation; `//`, `#` line comments and `/* */` block
 /// comments dropped; string and char literals ('…' only when it closes within 3 chars, so Rust lifetimes stay identifiers) become one "STR" token.
 fn code_tokens(src: &str) -> Vec<String> {
     let c: Vec<char> = src.chars().collect(); let mut out = Vec::new(); let mut i = 0usize;

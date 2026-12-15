@@ -67,7 +67,7 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
-// Real readers + geometric relations (modality fork B, 2026-10-31; UNCOMPILED pending the build gate)
+// Real readers + geometric relations (modality fork B, 2026-10-31; compiles since 2026-12-14 (built locally; was marked pending the build gate))
 #[path = "../kinematics/bvh.rs"]
 mod bvh;   // the kinematics modality's BVH reader, shared
 mod glue;
@@ -82,7 +82,7 @@ mod spatial;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ThreeDModalityAction {
-    /// 2026-11-25 (EDITED, uncompiled/untested): the NATIVE readers' geometry as arrays (every mesh of the file; glTF meshes placed by their first instancing node's world
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): the NATIVE readers' geometry as arrays (every mesh of the file; glTF meshes placed by their first instancing node's world
     /// matrix, as StudyMesh does) — replaces trimesh loading in graph-mcp extractors/mesh.py. No face cap.
     ReadMesh { file_path: String },
     // ── ANALYSIS ──
@@ -2435,7 +2435,7 @@ async fn create_graph(
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — modifiers, shape keys and textures are in the analysis but were never graphed. Modifier nodes + `HasModifier` object → modifier (ObjectInfo.modifier_ids); ShapeKey nodes + `ShapeKeyAffects` shape key → the object's mesh data node (ObjectInfo.data_id → mesh node; the object itself when its data is not a graphed mesh); Texture nodes (Contains from the root). `TextureUses` means a SHADER NODE uses a texture and needs shader-node → texture ids (not carried) — reserved; it is not faked from material.texture_ids.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PRODUCT STEP — modifiers, shape keys and textures are in the analysis but were never graphed. Modifier nodes + `HasModifier` object → modifier (ObjectInfo.modifier_ids); ShapeKey nodes + `ShapeKeyAffects` shape key → the object's mesh data node (ObjectInfo.data_id → mesh node; the object itself when its data is not a graphed mesh); Texture nodes (Contains from the root). `TextureUses` means a SHADER NODE uses a texture and needs shader-node → texture ids (not carried) — reserved; it is not faked from material.texture_ids.
     {
         let mut mod_nid: HashMap<u64, u64> = HashMap::new(); let mut sk_nid: HashMap<u64, u64> = HashMap::new();
         macro_rules! tnode { ($ty:expr, $content:expr, $path:expr, $kw:expr) => {{ let id = node_id; nodes.push(ThreeDGraphNode { node_id: id, node_type: $ty, content: $content, materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
@@ -4071,7 +4071,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: 3d_engine --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the

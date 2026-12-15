@@ -1,4 +1,4 @@
-//! NATIVE KiCad PCB READER (written 2026-11-27; EDITED, not compiled, not tested) — the native replacement for the s-expression reading in
+//! NATIVE KiCad PCB READER (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — the native replacement for the s-expression reading in
 //! `tools/ee-mcp/pcb_study.py` used by the graph tool's `pcb.py` (kept as pcb_legacy.py). Reads a `.kicad_pcb` (KiCad 5 – 9).
 //! Fixes over the legacy (which lost or invented data):
 //!   * KiCad 5 boards use `(module …)`, not `(footprint …)`: the legacy found ZERO components on them; both are read;

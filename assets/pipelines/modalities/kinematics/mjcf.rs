@@ -1,4 +1,4 @@
-//! NATIVE MJCF (MuJoCo XML) READER (written 2026-12-03; EDITED, not compiled, not tested), on the shared XML reader: bodies, their joints and motor gears as the file states them.
+//! NATIVE MJCF (MuJoCo XML) READER (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14), on the shared XML reader: bodies, their joints and motor gears as the file states them.
 //! The format's own defaults are applied: joint type `hinge`, axis (0 0 1), angles in DEGREES unless `<compiler angle="radian">`, a joint
 //! limited when it states a range (unless `limited="false"`, or `autolimits="false"` without `limited="true"`). `<default>` classes are
 //! inherited as MuJoCo does (element `class`, else the nearest body `childclass`, else the main class) and `<include>` files are expanded

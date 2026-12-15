@@ -1,4 +1,4 @@
-//! Y1 — OWN VOCODER for the statistical-parametric renderer (written 2026-11-25; EDITED, not yet compiled or tested). From scratch: no third-party vocoder, code or weights.
+//! Y1 — OWN VOCODER for the statistical-parametric renderer (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). From scratch: no third-party vocoder, code or weights.
 //! ANALYSIS (5 ms frames, 16 kHz): F0 from `acoustics::f0_track` (10 ms hop, interpolated onto the 5 ms grid across voiced neighbours), spectral ENVELOPE = cepstrally smoothed log-magnitude (harmonics removed by liftering), sampled on a MEL grid
 //! (`NMEL` points, 0–8 kHz) and compressed by a DCT-II to `NCEP` mel-cepstral coefficients (invertible: IDCT → log-mel points → interpolation back onto the linear FFT grid), plus `NBAND` band APERIODICITY values (1 − normalised autocorrelation at the pitch lag of each band-passed
 //! frame; 1 for unvoiced frames).

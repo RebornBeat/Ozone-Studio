@@ -1,4 +1,4 @@
-//! NATIVE SDF (Gazebo) and OpenSim `.osim` READERS (written 2026-12-03; EDITED, not compiled, not tested), on the shared XML reader. Both return the same links / joints
+//! NATIVE SDF (Gazebo) and OpenSim `.osim` READERS (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14), on the shared XML reader. Both return the same links / joints
 //! shape as the MJCF reader (`mjcf::Model`), with the joint kinds spelled as there: hinge | slide | ball | free | fixed | the file's own word otherwise. Only what the file states
 //! is taken; what is not read (nested models, muscles, includes) is listed in `notes`. Units are metres and radians as both formats define.
 use crate::mjcf::{MJoint, Model};

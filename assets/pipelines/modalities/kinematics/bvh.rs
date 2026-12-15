@@ -1,4 +1,4 @@
-//! NATIVE BVH READER (written 2026-11-27; EDITED, not compiled, not tested) — BioVision Hierarchy motion capture. HIERARCHY: `ROOT` /
+//! NATIVE BVH READER (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — BioVision Hierarchy motion capture. HIERARCHY: `ROOT` /
 //! `JOINT <name> { OFFSET x y z  CHANNELS n <names…>  … }` and `End Site { OFFSET … }` (kept as end sites of their joint); MOTION:
 //! `Frames: N`, `Frame Time: t`, then N lines of values in channel order. Every joint, offset, channel and frame is read. Per channel the
 //! motion is summarised (min / max / mean / range over all frames) and the FULL series is returned (`series`, channel-major) — nothing is

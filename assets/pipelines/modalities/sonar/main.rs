@@ -1742,7 +1742,7 @@ async fn create_graph(
         edge_id += 2; node_id += 1;
     }
 
-    // F10 (EDITED 2026-11-25, uncompiled/untested): TRACKING FEEDBACK (evidence only). For every track (targets sharing a track_id, ordered by detection time) the next
+    // F10 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TRACKING FEEDBACK (evidence only). For every track (targets sharing a track_id, ordered by detection time) the next
     // range is PREDICTED from the last detection with its measured radial velocity (constant-velocity, positive = receding). An UNTRACKED detection whose time falls in
     // (last_t, last_t + 2 × the track's median Δt] and whose range is within the track's own gate (3 × the median |prediction residual| along the track, data-derived; tracks
     // with < 3 detections have no gate and nominate nothing) is listed on the target node as `candidate_track` — for review, never re-assigned automatically.
@@ -1766,7 +1766,7 @@ async fn create_graph(
         for n in nodes.iter_mut() { if let Some(path) = n.materialized_path.as_deref() { if let Some(id) = path.rsplit("/Target/").nth(0).filter(|_| path.contains("/Target/")).and_then(|x| x.parse::<u64>().ok()) { if let Some(c) = cands.get(&id) { n.properties.insert("candidate_track".to_string(), serde_json::json!(c)); } } } }
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER of the sonar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse (none: Sonar declares no inverse type) (inbound reachability). PartOf is carried by Contains.
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): TIME ORDER of the sonar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse (none: Sonar declares no inverse type) (inbound reachability). PartOf is carried by Contains.
     {
         let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
         for n in &nodes { if let Some(t) = n.timestamp { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((t, n.node_id)); } }
@@ -2344,7 +2344,7 @@ fn main() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; }
         else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: sonar_sensing --input '<json>'");

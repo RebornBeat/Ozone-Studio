@@ -1,4 +1,4 @@
-//! NATIVE DEM reader (ESRI ASCII grid) and 3×3 terrain derivatives (written 2026-12-03; EDITED, not compiled, not tested).
+//! NATIVE DEM reader (ESRI ASCII grid) and 3×3 terrain derivatives (written 2026-12-03; EDITED; compiles and unit tests pass, 2026-12-14).
 //! Rows are stored north → south, as the file states them. Every derivative uses the eight neighbours of a cell; a cell on the edge, or with a NODATA cell in its window,
 //! has NO value (never filled). Definitions: slope / aspect / hillshade = Horn's 3×3 gradient; TRI = mean absolute difference to the 8 neighbours; TPI = cell − mean of the
 //! 8 neighbours; roughness = max − min of the window. The horizontal unit must be the vertical unit (a projected grid in metres); a geographic grid is refused by the caller.

@@ -1,4 +1,4 @@
-//! NATIVE MULTICHANNEL WINDOW ANALYSIS (written 2026-11-27; EDITED, not compiled, not tested) — a faithful PORT of the graph tool's signal
+//! NATIVE MULTICHANNEL WINDOW ANALYSIS (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — a faithful PORT of the graph tool's signal
 //! extractor (`tools/graph-mcp/extractors/sigseries.py`, kept as sigseries_legacy.py for comparison) so the measurement is native and the
 //! extractor only maps. Works on any multichannel time series (EEG, IMU, haptic …): it needs only channels + a STATED sample rate.
 //! Per channel: mean, standard deviation, `flat` (sd < 1e-9), `saturated_share` (share of samples with |x| >= 0.999 × max|x|; 1.0 when flat).

@@ -26,7 +26,7 @@
 //!    (LabelFor / Controls / Owns / Describes) by backend DOM id; ids that do not
 //!    resolve to a node in this tree produce no edge.
 //!
-//! UNCOMPILED pending the build gate.
+//! compiles since 2026-12-14 (built locally; was marked pending the build gate).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -25,7 +25,7 @@
 //!    page behind it is not in the dump and is analyzed with the html flavors.
 //!  * Nothing here executes or fetches anything.
 //!
-//! UNCOMPILED pending the build gate.
+//! compiles since 2026-12-14 (built locally; was marked pending the build gate).
 
 use std::collections::{BTreeMap, HashMap};
 

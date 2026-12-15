@@ -1,4 +1,4 @@
-//! NATIVE REGULATORY-NETWORK READER (written 2026-11-27; EDITED, not compiled, not tested) — the native replacement for the edge reading
+//! NATIVE REGULATORY-NETWORK READER (written 2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — the native replacement for the edge reading
 //! and feed-forward-loop enumeration of `tools/craft-mcp/studies/grn.py` used by the graph tool's `grn_graph.py` (kept as
 //! grn_graph_legacy.py). Input: a directed edge list, one `source target [value]` per line (whitespace / comma / semicolon; `#` comments).
 //! Fixes over the legacy (which lost or invented data):

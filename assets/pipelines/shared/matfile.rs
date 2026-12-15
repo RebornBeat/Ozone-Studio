@@ -1,4 +1,4 @@
-//! NATIVE MATLAB LEVEL-5 MAT-FILE READER (written 2026-11-25; EDITED, not compiled, not tested). Replaces scipy.io.loadmat in the EEG (EEGLAB .set, KaraOne
+//! NATIVE MATLAB LEVEL-5 MAT-FILE READER (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). Replaces scipy.io.loadmat in the EEG (EEGLAB .set, KaraOne
 //! epoch_inds / features) and hyperspectral (MATLAB cubes) paths. Format (MathWorks "MAT-File Format", Level 5): 128-byte header (text, version 0x0100, endian
 //! indicator "IM"/"MI"), then data elements = 8-byte tag (type, byte count) or the 4-byte SMALL element form, padded to 8 bytes; miCOMPRESSED (15) elements are zlib
 //! streams that decompress to ordinary elements (flate2). Supported classes: double/single/int8–64/uint8–64 numeric (real; imaginary part kept separately), char, logical

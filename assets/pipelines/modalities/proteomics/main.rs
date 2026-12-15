@@ -90,11 +90,11 @@ pub enum ProteomicsModalityAction {
         #[serde(default)]
         judge: bool,
     },
-    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE FASTA sequence properties — every record of the file (no cap): length, molecular weight (average masses),
+    /// 2026-11-25 (EDITED, compiles, unit tests pass 2026-12-14): NATIVE FASTA sequence properties — every record of the file (no cap): length, molecular weight (average masses),
     /// isoelectric point (charge bisection, Bjellqvist-type pK set as used by EMBOSS/Biopython), GRAVY (Kyte–Doolittle), aromaticity, and Biopython's composition
     /// proxy for helix/turn/sheet fractions (labelled as a composition proxy, NOT a structure prediction). `not_native_yet` lists the instability index (DIWV table).
     SequenceProperties { file_path: String },
-    /// 2026-11-26 (EDITED, uncompiled/untested): native structure study of a PDB / mmCIF file (structure.rs): every model (conformers as chains m<model>:<chain>),
+    /// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): native structure study of a PDB / mmCIF file (structure.rs): every model (conformers as chains m<model>:<chain>),
     /// every residue with its CA position and B, chain geometry (radius of gyration, centroid, bounding box), EVERY CA–CA contact (< 8 Å, |i−j| >= 3), declared
     /// helix/sheet ranges and fractions, sequence mass and pI. No caps. The graph-mcp `protein_structure` extractor turns this into the full topology graph.
     AnalyzeStructureFile { path: String },
@@ -2362,7 +2362,7 @@ async fn create_graph(
         edge_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): annotations the analysis carries but the builder never graphed, each as a node plus its relation, all by exact protein ids: StructuralMotifNode (`HasMotif`), SecondaryStructureNode (`HasSecondaryStructure`), DisulfideBondNode (`DisulfideBridged` protein → bond, and bond → partner protein for an intermolecular bond), CleavageSiteNode for each signal peptide (`HasSignalPeptide`, `CleavedAt`; residue = cleavage site), LigandNode per distinct ligand (`BindsLigand` protein → ligand with the interaction type on the edge), and between proteins `OrthologTo` (a → b, identity + type on the edge) and `ParalogTo` (every pair in a cluster, gene family on the edge). Ids that match no protein are skipped (never invented).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): annotations the analysis carries but the builder never graphed, each as a node plus its relation, all by exact protein ids: StructuralMotifNode (`HasMotif`), SecondaryStructureNode (`HasSecondaryStructure`), DisulfideBondNode (`DisulfideBridged` protein → bond, and bond → partner protein for an intermolecular bond), CleavageSiteNode for each signal peptide (`HasSignalPeptide`, `CleavedAt`; residue = cleavage site), LigandNode per distinct ligand (`BindsLigand` protein → ligand with the interaction type on the edge), and between proteins `OrthologTo` (a → b, identity + type on the edge) and `ParalogTo` (every pair in a cluster, gene family on the edge). Ids that match no protein are skipped (never invented).
     {
         macro_rules! pnode { ($ty:expr, $content:expr, $path:expr, $kw:expr, $res:expr) => {{ let id = node_id; nodes.push(ProteomicsGraphNode { node_id: id, node_type: $ty, content: $content, residue_position: $res, materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
         macro_rules! plink { ($a:expr, $b:expr, $t:expr, $props:expr) => {{ edges.push(ProteomicsGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: $props, ..Default::default() }); edge_id += 1; }}; }
@@ -2591,7 +2591,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
             }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — the host links a file with `Analyze` then `CreateGraph(analysis)`. Files the native engine
+            // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): WORKSPACE LINK PATH — the host links a file with `Analyze` then `CreateGraph(analysis)`. Files the native engine
             // can read now return a REAL ProteomicsAnalysisResult (so linking them builds a graph instead of failing): PDB / mmCIF / AlphaFold coordinates → one Protein +
             // one ProteinStructure per chain (every model's conformers included) + every declared secondary-structure range; FASTA → one Protein per record. Values
             // the file does not state stay absent (NaN / empty / Unknown), never invented. The full residue / contact topology is the protein_structure graph (graph-mcp).
@@ -3152,7 +3152,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
         }
 
         ProteomicsModalityAction::AlignSequences { sequences, method } => {
-            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the arm's input check and output assembly are kept; the length-ratio "identity", +5 "similarity", 95 %
+            // SALVAGED 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): the arm's input check and output assembly are kept; the length-ratio "identity", +5 "similarity", 95 %
             // coverage, 1e-50 e-value and 500 bit score were invented and are gone. Every PAIR (all i < j, not only neighbours) is aligned by the native global aligner
             // (structure::align_global, Needleman–Wunsch +2/−1/−2, any length). The requested MSA tool is NOT what ran — `method` says so; similarity (needs a
             // substitution matrix), e-value and bit score (need search statistics) are absent (NaN → null), never invented.
@@ -3448,7 +3448,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: proteomics --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the

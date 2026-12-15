@@ -24,7 +24,7 @@ fn gbox(frame: &str, x: f64, y: f64, w: f64, h: f64) -> Value {
 }
 
 // REAL orientation estimation from accel+gyro (Madgwick IMU, 6-DOF) + mounting frame
-// (modality fork F, 2026-10-31). UNCOMPILED pending the EU build gate.
+// (modality fork F, 2026-10-31). compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 // HONEST LIMITS: yaw is NOT observable without a magnetometer fusion (not done here: a
 // supplied `mag` is ignored and reported); position by double integration is labelled
 // "dead-reckoned, drift unbounded".

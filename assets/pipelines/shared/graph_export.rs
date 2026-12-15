@@ -1,4 +1,4 @@
-//! EXPORT of a STORED modality graph as a PLAIN VIEW (2026-12-05; EDITED, not compiled, not tested): GraphML, Cytoscape JSON and a TSV edge list — the three writers
+//! EXPORT of a STORED modality graph as a PLAIN VIEW (2026-12-05; EDITED; compiles and unit tests pass, 2026-12-14): GraphML, Cytoscape JSON and a TSV edge list — the three writers
 //! of biology/export.rs, shared by the pipelines whose `ExportProduct` refused every format. Only what the graph holds is written (node id, type, text; edge ends,
 //! type, weight); every node and every edge is written. A DOMAIN format (NWB, LAS, GeoTIFF, SigMF, NetCDF …) needs recordings, samples or geometry the stored graph
 //! does not hold, so it is not produced here — those stay refused by name in the pipeline that was asked.

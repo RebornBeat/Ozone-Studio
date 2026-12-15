@@ -1,4 +1,4 @@
-//! V5 — OWN flat-start monotone-Viterbi ALIGNER (written 2026-11-24; EDITED, not yet compiled or tested). Research insight (docs/ALL_MODALITIES_GAP_ANALYSIS_AND_TRAINING_PLAN_2026-11-24.md §1.1): VITS/Piper
+//! V5 — OWN flat-start monotone-Viterbi ALIGNER (written 2026-11-24; EDITED; compiles and unit tests pass, 2026-12-14). Research insight (docs/ALL_MODALITIES_GAP_ANALYSIS_AND_TRAINING_PLAN_2026-11-24.md §1.1): VITS/Piper
 //! learns the text↔speech alignment during training with Monotonic Alignment Search — a dynamic program over per-token likelihoods restricted to monotonic, non-skipping paths, needing no external
 //! aligner. This is the same idea built from scratch for our own use, in the classic HMM form (flat start + EM):
 //!   features  — 13 mel-cepstra per 10 ms frame at 16 kHz (25 ms Hann, 40 mel filters 0–8 kHz, log, DCT-II), per-utterance cepstral mean normalisation;
@@ -11,7 +11,7 @@
 use super::acoustics::{fft, resample};
 
 pub const DIM: usize = 13;
-/// X1 (EDITED 2026-11-25, uncompiled/untested): the feature hop is configurable (10 ms default; 5 ms gives phone durations/transition timing finer than the 10 ms quantisation that made medians land on multiples of 10).
+/// X1 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): the feature hop is configurable (10 ms default; 5 ms gives phone durations/transition timing finer than the 10 ms quantisation that made medians land on multiples of 10).
 /// Process-wide because one `Align` call uses one hop for every utterance; `set_hop_ms` is called once at the start of the action.
 static HOP_X10: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 pub fn set_hop_ms(ms: f64) { HOP_X10.store((ms * 10.0).round().clamp(10.0, 200.0) as u32, std::sync::atomic::Ordering::Relaxed); }
@@ -209,7 +209,7 @@ pub fn train(utts: &[Utt], iterations: usize) -> (Model, Vec<Option<Alignment>>,
     (model, last, curve)
 }
 
-/// Y9 (EDITED 2026-11-25, uncompiled/untested): STREAMING training — the corpus never sits in memory. Features of each utterance live in a file (f32, `DIM` per frame, CMN already applied by `mfcc_frames`); every EM iteration reads utterances one at a time through `load`
+/// Y9 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): STREAMING training — the corpus never sits in memory. Features of each utterance live in a file (f32, `DIM` per frame, CMN already applied by `mfcc_frames`); every EM iteration reads utterances one at a time through `load`
 /// and accumulates sufficient statistics, so 100+ hours fit in a few hundred MB (this machine has ~4 GB available; train-clean-100 at 10 ms is 36 M frames). Same algorithm as `train` (flat start from streamed global statistics, uniform-split iteration 0, Viterbi E step with tied
 /// sub-states, ML M step with the variance floor), same likelihood curve. No utterance is dropped for memory.
 pub struct UttMeta { pub id: String, pub phones: Vec<String>, pub n_frames: usize }
@@ -257,7 +257,7 @@ pub fn train_streaming(metas: &[UttMeta], load: &dyn Fn(usize) -> Option<Vec<[f6
     (model, last, curve)
 }
 
-/// Y4 (EDITED 2026-11-25, uncompiled/untested): short-time energy in dB per feature frame (25 ms window, hop = the aligner hop) at 16 kHz — the signal boundary refinement looks at.
+/// Y4 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): short-time energy in dB per feature frame (25 ms window, hop = the aligner hop) at 16 kHz — the signal boundary refinement looks at.
 pub fn energy_db(x: &[f32], sr: u32) -> Vec<f64> {
     let x16 = if sr == 16000 { x.to_vec() } else { resample(x, sr, 16000) };
     let (win, hop) = (400usize, ((hop_ms() * 16.0).round() as usize).max(16));
@@ -345,6 +345,6 @@ mod tests {
     }
 }
 
-/// A2 support (EDITED 2026-11-25, uncompiled/untested): the recogniser reuses THIS aligner's acoustic scoring and state topology (one model, aligner and recogniser).
+/// A2 support (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): the recogniser reuses THIS aligner's acoustic scoring and state topology (one model, aligner and recogniser).
 pub fn phone_ll(f: &[f64; DIM], m: &PhoneModel) -> f64 { ll(f, m) }
 pub fn states_of(p: &str) -> usize { n_states(p) }

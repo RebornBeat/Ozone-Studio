@@ -1,4 +1,4 @@
-//! NATIVE protein sequence properties (written 2026-11-25; EDITED, not compiled, not tested) — a port of the Biopython ProtParam METHODS so the Biopython path can be
+//! NATIVE protein sequence properties (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14) — a port of the Biopython ProtParam METHODS so the Biopython path can be
 //! removed without dropping anything. Constants are the published tables those methods use (IUPAC average amino-acid masses; Kyte & Doolittle 1982 hydropathy; the
 //! Bjellqvist-type pK set with terminal corrections used by EMBOSS / Biopython IsoelectricPoint). Non-standard letters are counted in `unknown` and left out of every sum
 //! (never replaced). The helix/turn/sheet fractions reproduce Biopython's COMPOSITION PROXY (V I Y F W L / N P G S / E M A L) and are labelled as such by the caller.

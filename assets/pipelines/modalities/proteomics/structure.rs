@@ -139,7 +139,7 @@ pub fn parse_pdb(text: &str, fallback_id: &str) -> Result<ParsedStructure, Strin
     let mut last: Option<(String, i32, char, String)> = None;
     let mut seqres_three: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut got_atoms = false;
-    // 2026-11-26 (EDITED, uncompiled/untested): EVERY MODEL is read (the "only the first MODEL" stop is removed). Model 1 keeps the plain chain ids; chains of model
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): EVERY MODEL is read (the "only the first MODEL" stop is removed). Model 1 keeps the plain chain ids; chains of model
     // n > 1 are keyed "m<n>:<chain>", so an NMR ensemble keeps all its conformers as separate chains (geometry per conformer, nothing dropped). Alternate locations
     // other than blank/A are not mixed into a residue's geometry; they are COUNTED and noted (never silently dropped).
     let (mut model, mut models_seen, mut altloc_skipped) = (1usize, 0usize, 0usize);
@@ -489,7 +489,7 @@ pub fn parse_mmcif(text: &str, fallback_id: &str) -> Result<ParsedStructure, Str
 /// CA–CA contact definition (the standard 8 Å cutoff, sequence separation >= 3) — a stated definition, not a cap.
 pub const CONTACT_CUTOFF: f64 = 8.0;
 pub const MIN_SEQ_SEP: usize = 3;
-// 2026-11-26 (EDITED, uncompiled/untested): MAX_CONTACTS (5000), MAX_CA_LIST (5000) and MAX_CA_FOR_CONTACTS (8000, "contact map skipped") are REMOVED — every CA
+// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): MAX_CONTACTS (5000), MAX_CA_LIST (5000) and MAX_CA_FOR_CONTACTS (8000, "contact map skipped") are REMOVED — every CA
 // and every contact is kept (no caps); the contact search is a spatial CELL GRID (cell = cutoff), so it is linear in the number of atoms and never needs skipping.
 
 #[derive(Debug, Clone, Default)]
@@ -722,7 +722,7 @@ pub fn align_global(a: &str, b: &str) -> Result<Aligned, String> {
     if n == 0 || m == 0 {
         return Err("empty sequence".to_string());
     }
-    // 2026-11-26 (EDITED, uncompiled/untested): the "longer than 3000 residues are not aligned" REFUSAL is removed (never refuse for size). Above 50 M matrix cells the
+    // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): the "longer than 3000 residues are not aligned" REFUSAL is removed (never refuse for size). Above 50 M matrix cells the
     // same scoring runs in LINEAR memory (Hirschberg divide-and-conquer) — an optimal alignment with the same score; where several alignments tie, the counted
     // identities can differ from the full-matrix traceback's choice (both optimal; stated).
     if (n + 1).saturating_mul(m + 1) > 50_000_000 {

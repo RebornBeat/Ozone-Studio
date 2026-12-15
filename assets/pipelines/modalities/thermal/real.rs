@@ -25,7 +25,7 @@ fn gbox(frame: &str, x: f64, y: f64, w: f64, h: f64) -> Value {
 
 // REAL, deterministic thermal-grid analysis (modality fork F, 2026-10-31).
 // Input arrives as an explicit temperature grid; nothing is guessed or invented.
-// UNCOMPILED pending the EU build gate.
+// compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 
 use std::collections::{HashMap, VecDeque};
 
@@ -249,7 +249,7 @@ fn compute_grid_regions(v: &Value) -> String {
     .to_string()
 }
 
-/// TILE VALUE ZONES (2026-11-27; EDITED, not compiled, not tested) — a faithful PORT of the graph tool's grid extractor (`grid.py`, kept as
+/// TILE VALUE ZONES (2026-11-27; EDITED; compiles and unit tests pass, 2026-12-14) — a faithful PORT of the graph tool's grid extractor (`grid.py`, kept as
 /// grid_legacy.py) for any 2-D numeric field (thermal / depth / hyperspectral band mean …): a `tiles` x `tiles` grid (the legacy's 32, capped
 /// by the field size; a RESOLUTION choice, stated), tile value = mean of its cells, class = tercile of the tile means (numpy 'linear' quantile;
 /// low / mid / high RELATIVE to this field), same-class 4-connected tiles = zones. EVERY zone is returned — including single-tile zones, which

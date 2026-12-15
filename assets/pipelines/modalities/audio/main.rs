@@ -108,10 +108,10 @@ pub enum AudioAction {
         bands: Option<Vec<String>>,
     },
 
-    /// V5 (EDITED 2026-11-24, uncompiled): our OWN flat-start monotone-Viterbi / MAS-style phone ALIGNER (shared/align.rs). Trains per-phone Gaussians over the items by EM and returns every item's phone
+    /// V5 (EDITED 2026-11-24, compiles 2026-12-14): our OWN flat-start monotone-Viterbi / MAS-style phone ALIGNER (shared/align.rs). Trains per-phone Gaussians over the items by EM and returns every item's phone
     /// boundaries, the per-iteration log-likelihood curve (must rise) and per-phone duration statistics. `reference_start_ms` (optional, per item) = exact phone starts (e.g. the Voice Box's own
     /// `return_segments`) → the boundary error is reported: the aligner's accuracy test before it is used on human audio. `out_model` (under ~/ozone-data) writes the fitted model JSON.
-    /// A3 (EDITED 2026-11-25, uncompiled/untested): NATIVE SPEECH RECOGNITION (what Whisper does, built from the graph): each item's audio → words with start/end ms and their
+    /// A3 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): NATIVE SPEECH RECOGNITION (what Whisper does, built from the graph): each item's audio → words with start/end ms and their
     /// phone spans. `model` = the own aligner's model JSON (Align `out_model`), `lexicon` = JSON {word: [[phones], …]} exported from the Lexicon (alternates kept),
     /// `lm` = the graph bigram LM JSON (tools/voicebox-presentation/build_graph_lm.py). Search settings (beam, lm_weight, word_penalty) are returned with each result.
     Recognize {
@@ -148,7 +148,7 @@ pub enum AudioAction {
         out_items: Option<String>,
     },
 
-    /// W1 (EDITED 2026-11-24, uncompiled/untested): MEASURE labelled time spans natively (shared/acoustics, any decodable format, no Python). Per span: duration, level relative to the whole recording (dB),
+    /// W1 (EDITED 2026-11-24, compiles, unit tests pass 2026-12-14): MEASURE labelled time spans natively (shared/acoustics, any decodable format, no Python). Per span: duration, level relative to the whole recording (dB),
     /// F0 / harmonic ratio / spectral tilt of the span's central half, and F1–F3 (LPC, 25 ms frames over the central half, median of frames with >=3 resonances; absent when none). Used by the acoustic fit
     /// (per phone token from aligned human speech on the graph) and reusable for any modality with time spans (animal calls, music sections). Everything measured is returned; nothing is guessed or smoothed.
     Measure {
@@ -1465,7 +1465,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
 // REAL SIGNAL PROCESSING (honesty rule D16: compute from the input or report
 // ABSENT with a reason). WAV decode, FFT, K-weighted loudness, activity
 // segmentation, onset/tempo/key estimation, spectrogram grid. No model, no
-// network, no external DSP crate. UNCOMPILED pending the EU build gate.
+// network, no external DSP crate. compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 // ============================================================================
 
 const SPEC_ROWS: usize = 48;
@@ -1613,7 +1613,7 @@ pub fn parse_wav(b: &[u8]) -> Result<Pcm, String> {
 }
 
 /// WAV first (keeps every channel for stereo analysis); anything else (FLAC, MP3, Ogg/Vorbis, AAC/M4A, ALAC, AIFF, CAF, MKV, Opus via ffmpeg fallback …) through the shared decoder (mono mix, own rate).
-/// X4 (EDITED 2026-11-25, uncompiled/untested): spectral moments of a window from its Welch spectrum above 100 Hz — centroid, spread (std), skew, flatness (geometric/arithmetic mean) and total level (dB). `None` for a window under 32 samples.
+/// X4 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): spectral moments of a window from its Welch spectrum above 100 Hz — centroid, spread (std), skew, flatness (geometric/arithmetic mean) and total level (dB). `None` for a window under 32 samples.
 fn spectral_moments(x: &[f32], sr: u32) -> Option<Value> {
     let (f, p) = acoustics::welch(x, sr)?;
     let (mut s0, mut s1, mut n, mut sl) = (0f64, 0f64, 0usize, 0f64);
@@ -1962,7 +1962,7 @@ fn integrated_lufs(pcm: &Pcm) -> Option<f64> {
     Some(loud(rel_gated.iter().sum::<f64>() / rel_gated.len() as f64))
 }
 
-/// LOUDNESS RANGE (EDITED 2026-11-26, uncompiled/untested) per EBU Tech 3342: short-term loudness (3 s K-weighted blocks, 0.1 s step), absolute gate -70 LUFS, relative
+/// LOUDNESS RANGE (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14) per EBU Tech 3342: short-term loudness (3 s K-weighted blocks, 0.1 s step), absolute gate -70 LUFS, relative
 /// gate -20 LU below the power-mean loudness of the absolute-gated blocks; LRA = 95th − 10th percentile of the remaining short-term loudness values (sorted values,
 /// linear interpolation between ranks — stated; libebur128 uses a 0.1 LU histogram, so values can differ by up to its bin width). None when shorter than one 3 s block
 /// or every block is gated out. Channel weights 1.0, as for the integrated value.
@@ -3048,7 +3048,7 @@ async fn create_graph(
         }
     }
 
-    // J2 (EDITED 2026-11-25, uncompiled/untested): the ORDER / CONTAINMENT relationships that follow from the nodes' own time ranges — declared in `AudioEdgeType` but never written before (audit 2026-11-25): `Follows` (the inverse of `Precedes`, stored so
+    // J2 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): the ORDER / CONTAINMENT relationships that follow from the nodes' own time ranges — declared in `AudioEdgeType` but never written before (audit 2026-11-25): `Follows` (the inverse of `Precedes`, stored so
     // "what came before me" is reachable inbound), `Overlaps` (partial temporal overlap, e.g. simultaneous speakers), `ContainedBy` (a segment fully inside another), `BelongsToSection` (a segment inside a music section). All derived from measured start/end times, no judgment.
     // `TranscribedTo` / `SynchronizedWith` / `DescribedBy` / `SimilarTo` / `RelatesTo` need another modality or a similarity judgment: they are written by the cross-modal passes (speech_links, eeg pairing, graph_crosslink), listed in reserved_edge_types.json.
     {
@@ -3069,7 +3069,7 @@ async fn create_graph(
         for s_ in &segs { for c in &secs { if s_.1 >= c.1 && s_.2 <= c.2 { push(&mut edges, s_.0, c.0, AudioEdgeType::BelongsToSection); } } }
     }
 
-    // F5 (EDITED 2026-11-25, uncompiled/untested): SPEAKER-CONSISTENCY EVIDENCE (no re-segmentation). The SpokenBy grouping is checked against each segment's measured
+    // F5 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): SPEAKER-CONSISTENCY EVIDENCE (no re-segmentation). The SpokenBy grouping is checked against each segment's measured
     // ENERGY: a segment whose energy lies outside [p10 − 1.5·IQR, p90 + 1.5·IQR] of the OTHER segments of the same speaker (≥ 5 of them) is flagged
     // `diarization_review` on its node — a possible mis-attributed speaker or a non-speech segment. The segment's own value is excluded from its speaker's reference
     // (no self-confirmation). The corpus-wide per-speaker baseline (other recordings of the same speaker via the lineage) is the stronger reference — next.

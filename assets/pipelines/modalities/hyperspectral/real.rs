@@ -25,7 +25,7 @@ fn gbox(frame: &str, x: f64, y: f64, w: f64, h: f64) -> Value {
 
 // REAL ENVI hyperspectral-cube reader + statistics (modality fork F, 2026-10-31).
 // Reads an ENVI .hdr (+ BSQ/BIL/BIP binary) from disk; nothing is guessed.
-// UNCOMPILED pending the EU build gate.
+// compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 
 use std::collections::HashMap;
 

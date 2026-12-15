@@ -350,7 +350,7 @@ pub fn run(
     run_with_svg(dom, packs, sheets, computed, None, stats, materialize_all_style_rules)
 }
 
-/// Same as `run`, with the SVG geometry model for flavor svg (UNCOMPILED pending the build gate).
+/// Same as `run`, with the SVG geometry model for flavor svg (compiles since 2026-12-14 (built locally; was marked pending the build gate)).
 pub fn run_with_svg(
     dom: &Dom,
     packs: &[Pack],

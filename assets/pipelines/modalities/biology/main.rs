@@ -126,7 +126,7 @@ pub enum BiologyModalityAction {
         network_analysis: bool,
     },
     QueryGraph { graph_id: u64, query: BiologyGraphQuery },
-    /// 2026-11-27 (EDITED, uncompiled/untested): read a directed regulatory edge list natively (grn.rs: autoregulation kept, sign words /
+    /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): read a directed regulatory edge list natively (grn.rs: autoregulation kept, sign words /
     /// values kept, unknown signs null, every record kept, feed-forward loops). Read-only: no graph is stored by this action.
     /// E10 §A 53 / 59 (2026-12-01): `judge` runs the GRN JUDGEMENT SITES (free-text sign labels; regulatory hubs). Default false: rule output.
     ReadRegulatoryNetwork { path: String, #[serde(default)] judge: bool },
@@ -3064,7 +3064,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         edge_id += 1; node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP + exact-name relations. DrugNode per distinct drug named on a drug target (DrugBank id, else the name) and `DrugTargetedBy` target → drug (interaction type on the edge); `AssociatedWith` disease → drug-target node whose gene symbol is listed in the disease's `drug_targets`; `InhabitedBy` habitat → each detected species named in its `keystone_species` (scientific name, exact). Names that match nothing are skipped (never invented).
+    // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PRODUCT STEP + exact-name relations. DrugNode per distinct drug named on a drug target (DrugBank id, else the name) and `DrugTargetedBy` target → drug (interaction type on the edge); `AssociatedWith` disease → drug-target node whose gene symbol is listed in the disease's `drug_targets`; `InhabitedBy` habitat → each detected species named in its `keystone_species` (scientific name, exact). Names that match nothing are skipped (never invented).
     {
         let by_path = |nodes: &Vec<BiologyGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
         let mut drug_nid: HashMap<String, u64> = HashMap::new(); let mut gene_target: HashMap<String, u64> = HashMap::new();
@@ -3816,7 +3816,7 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
-    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: biology --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the

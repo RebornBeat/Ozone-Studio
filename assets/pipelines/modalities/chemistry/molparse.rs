@@ -166,7 +166,7 @@ pub struct ParsedMol {
     pub chirality: Vec<Option<bool>>,
     /// I2: per atom, its neighbours in SMILES order (atom index, or -1 for the bracket atom's implicit H) — the frame '@'/'@@' refers to
     pub nbr_order: Vec<Vec<i64>>,
-    /// I2b (EDITED 2026-11-26, uncompiled/untested): per bond (same index as `bonds`), the SMILES directional mark as written from `a` to `b`: Some(1) = '/', Some(-1) = '\\', None = no mark
+    /// I2b (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): per bond (same index as `bonds`), the SMILES directional mark as written from `a` to `b`: Some(1) = '/', Some(-1) = '\\', None = no mark
     pub bond_dir: Vec<Option<i8>>,
     /// E10 §A 45 (2026-12-01): distance-inferred pairs within ±0.15 Å of the rule's cutoff (r_i + r_j + 0.45 Å): (a, b, distance, cutoff).
     /// The rule decided them (bond below the cutoff); they are the BORDERLINE cases the judgement site asks about ("is this a bond?").
@@ -1359,7 +1359,7 @@ mod tests {
     }
 }
 
-// ===== MOLECULAR IDENTITY ON THE GRAPH (EDITED 2026-11-25, uncompiled/untested) =====
+// ===== MOLECULAR IDENTITY ON THE GRAPH (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14) =====
 // Two notations name the SAME molecule when their parsed molecular graphs are isomorphic — not when their strings are equal ("CCO", "OCC", "C(O)C" are one
 // molecule). Identity here is CONSTITUTION: heavy atoms (element, charge, isotope, aromaticity, total attached H) and bonds (order / aromatic); explicit H atoms are
 // folded into their neighbour's H count so "[H]OC" = "OC". Stereo (@, /, \) is NOT distinguished (stated; a stereo layer is a later addition).
@@ -1441,7 +1441,7 @@ fn stereo_consistent(a: &ParsedMol, b: &ParsedMol, ga: &HeavyGraph, gb: &HeavyGr
         let mut seen = vec![false; perm.len()]; let mut swaps = 0; for i in 0..perm.len() { if seen[i] { continue; } let mut j = i; let mut len = 0; while !seen[j] { seen[j] = true; j = perm[j]; len += 1; } swaps += len - 1; }
         if (ca.unwrap() == cb.unwrap()) != (swaps % 2 == 0) { return false; }
     }
-    // I2b (EDITED 2026-11-26, uncompiled/untested): every specified double bond must map onto a specified double bond with the same cis/trans relation. B's relation is
+    // I2b (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): every specified double bond must map onto a specified double bond with the same cis/trans relation. B's relation is
     // re-expressed for the mapped substituents: choosing the OTHER substituent on one end flips cis ↔ trans (an sp2 end has at most two). One side specified, the other not = different.
     let to_b = |o: usize| -> Option<usize> { pos_a.get(&o).map(|&h| gb.keep[m[h]]) };
     let (da, db) = (double_bond_configs(a), double_bond_configs(b));
@@ -1467,7 +1467,7 @@ pub fn double_bond_configs(mol: &ParsedMol) -> Vec<(usize, usize, usize, usize, 
 /// I2: identity INCLUDING tetrahedral stereo (Some(true) same stereoisomer, Some(false) different constitution OR different stereo, None undecided)
 pub fn same_molecule_stereo(a: &ParsedMol, b: &ParsedMol) -> Option<bool> { same_molecule_inner(a, b, true) }
 
-/// NATIVE FINGERPRINT (EDITED 2026-11-26, uncompiled/untested): circular atom-environment identifiers in the ECFP manner. Iteration 0 = the heavy-atom invariant
+/// NATIVE FINGERPRINT (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): circular atom-environment identifiers in the ECFP manner. Iteration 0 = the heavy-atom invariant
 /// (element, charge, isotope, aromaticity, total H, heavy degree); iteration r = hash(previous identifier, sorted (bond type, neighbour identifier) pairs). Every identifier
 /// of iterations 0..=radius is kept, as an UNFOLDED set of distinct u64 values (no bit folding, so no folding collisions; radius 2 = ECFP4-like). It is not bit-identical to
 /// RDKit's Morgan (other invariants and hash), so values compare WITHIN this engine only — stated in every result.
@@ -1481,7 +1481,7 @@ pub fn circular_fingerprint(m: &ParsedMol, radius: usize) -> std::collections::B
     out
 }
 
-/// NATIVE SUBSTRUCTURE SEARCH (EDITED 2026-11-26, uncompiled/untested): every embedding of a PATTERN parsed from SMILES syntax into a target, over heavy atoms. An atom
+/// NATIVE SUBSTRUCTURE SEARCH (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): every embedding of a PATTERN parsed from SMILES syntax into a target, over heavy atoms. An atom
 /// matches on element, aromaticity and (when the pattern atom is a bracket atom with a charge) charge; a pattern bond matches a target bond of the same order (aromatic ↔
 /// aromatic). Hydrogens are not matched. Embeddings are reported once per distinct target atom SET (automorphisms of the pattern collapse). Ok(None) = the search budget
 /// ran out (undecided, never a partial answer presented as complete). Full SMARTS (queries like [#6], ~, *, a/A, logical , ; !, recursive $()) is NOT native — the caller refuses it by name.
@@ -1512,7 +1512,7 @@ pub fn substructure_matches(pat: &ParsedMol, tgt: &ParsedMol, budget: u64) -> Op
     if go(0, &order, &gp, &gt, &adj_t, &atom_ok, &mut map, &mut used, &mut budget, &mut found) { Some(found.into_iter().collect()) } else { None }
 }
 
-// ===== NATIVE PERCEPTION ported from the removed RDKit path (EDITED 2026-11-25, uncompiled/untested) =====
+// ===== NATIVE PERCEPTION ported from the removed RDKit path (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14) =====
 // Operator: remove the non-native parse, drop nothing. RDKit (chemistry-mcp `chem_analyze`) gave hybridization, ring count, aromatic-ring count and canonical SMILES;
 // the native analysis lacked them. Ported here as stated rules / exact algorithms:
 /// Hybridization from the PERCEIVED bonds (orders known): H → "S"; a triple bond or two double bonds on the atom → "SP"; any double / aromatic bond or an aromatic atom → "SP2";

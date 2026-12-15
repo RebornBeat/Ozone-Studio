@@ -25,7 +25,7 @@ fn gbox(frame: &str, x: f64, y: f64, w: f64, h: f64) -> Value {
 
 // REAL pressure-grid contact analysis + sensor-to-world transform (modality fork F, 2026-10-31).
 // Everything is computed from supplied arrays; absent inputs give ABSENT outputs with a reason.
-// UNCOMPILED pending the EU build gate.
+// compiles since 2026-12-14 (built locally; was marked pending the EU build gate).
 
 pub fn try_handle(input_json: &str) -> Option<String> {
     let v: Value = serde_json::from_str(input_json).ok()?;

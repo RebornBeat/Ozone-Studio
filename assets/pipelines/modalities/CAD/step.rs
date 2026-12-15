@@ -1,4 +1,4 @@
-//! C1 — NATIVE STEP (ISO 10303-21, AP203/AP214/AP242) READER → B-REP (written 2026-11-25; EDITED, not compiled, not tested). Replaces FreeCAD for READING and GRAPHING
+//! C1 — NATIVE STEP (ISO 10303-21, AP203/AP214/AP242) READER → B-REP (written 2026-11-25; EDITED; compiles and unit tests pass, 2026-12-14). Replaces FreeCAD for READING and GRAPHING
 //! STEP files (FreeCAD stays only for Tier 3 regeneration). A Part-21 file IS a graph: every DATA instance is `#id = ENTITY(args…)` whose args reference other
 //! instances by `#id`. This module (1) parses EVERY instance (simple and complex `( A(..) B(..) )` instances; strings, enumerations `.X.`, numbers, references, lists,
 //! `$` and `*`), (2) walks the topology MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS / SHELL_BASED_SURFACE_MODEL → CLOSED_SHELL / OPEN_SHELL → ADVANCED_FACE → FACE(_OUTER)_BOUND →
@@ -202,7 +202,7 @@ pub fn brep(text: &str) -> Brep {
         for (outer, ids, _) in &f.loops { match newell(ids) { Some(x) => a += if *outer { x } else { -x }, None => ok = false } }
         if ok { f.area_mm2 = Some(a.abs()); }
     }
-    // C5 (EDITED 2026-11-25, uncompiled/untested): EXACT ANALYTIC areas for two common curved/circular cases (no tessellation needed):
+    // C5 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): EXACT ANALYTIC areas for two common curved/circular cases (no tessellation needed):
     //  (a) PLANE face whose every loop is ONE full CIRCLE (start vertex = end vertex): π r² outer − π r² per hole (discs, washers);
     //  (b) CYLINDRICAL_SURFACE face bounded by exactly TWO full CIRCLE edges (+ optional LINE seam edges): 2 π r · h, h = |(c₂ − c₁) · axis| (a full cylinder band).
     // Partial arcs, cones, spheres, tori and B-splines stay absent (C5 tessellation). Full-circle edge lengths 2πr are recorded on the edge.
@@ -257,7 +257,7 @@ pub fn brep(text: &str) -> Brep {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PMI: datums and geometric tolerances (AP242 / AP214), 2026-12-03 — EDITED, not compiled, not tested.
+// PMI: datums and geometric tolerances (AP242 / AP214), 2026-12-03 — EDITED; compiles and unit tests pass, 2026-12-14.
 // Only what the file states: a datum's faces are those its shape aspects identify (GEOMETRIC_ITEM_SPECIFIC_USAGE / ITEM_IDENTIFIED_REPRESENTATION_USAGE, followed through
 // SHAPE_ASPECT_RELATIONSHIP); a tolerance's faces and datum letters are those it references. A tolerance whose magnitude or length unit cannot be read is LISTED, not given a value.
 // ─────────────────────────────────────────────────────────────────────────────
