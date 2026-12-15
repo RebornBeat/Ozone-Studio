@@ -1889,6 +1889,28 @@ async fn create_graph(
     });
     node_id_counter += 1;
 
+    // QUALITY (2026-12-15): the measured pixel statistics as a node of their own, ONLY when they were computed (the analysis then carries `pixel_metrics`); the estimators that do not
+    // exist (noise level, blur amount, overall score, issues) are NAMED as not computed, never written as 0.0. Brightness, contrast, saturation and sharpness (edge density) are the
+    // definitions in analysis.metadata["definitions"].
+    if analysis.metadata.contains_key("pixel_metrics") {
+        let q = &analysis.quality;
+        let qid = node_id_counter;
+        nodes.push(ImageGraphNode {
+            node_id: qid, node_type: ImageNodeType::Quality, label: "Quality".to_string(),
+            content: format!("Measured: brightness {:.3}, contrast {:.3}, saturation {:.3}, sharpness (edge density) {:.4}; noise level, blur amount, overall score and issues are not computed", q.brightness, q.contrast, q.saturation, q.sharpness),
+            bounding_box: None,
+            properties: {
+                let mut props = HashMap::new();
+                for (k, v) in [("brightness", q.brightness), ("contrast", q.contrast), ("saturation", q.saturation), ("sharpness", q.sharpness)] { props.insert(k.to_string(), Value::from(v as f64)); }
+                props.insert("not_computed".to_string(), Value::from(vec!["noise_level", "blur_amount", "overall_score", "issues"]));
+                props
+            },
+            annotations: vec![],
+        });
+        edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: image_node_id, to_node: qid, edge_type: ImageEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        node_id_counter += 1;
+    }
+
     // Create object nodes
     for obj in &analysis.objects {
         let obj_node_id = node_id_counter;
