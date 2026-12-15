@@ -1646,7 +1646,8 @@ mod periodogram_tests {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64, run_judge: bool) -> EMModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals"]);
+    supplied_records::typed(&[("unclassified_signals", "UnclassifiedSignalNode"), ("multipath_components", "MultipathComponentNode")]);
+    let supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals", "multipath_components"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<EMGraphNode> = Vec::new();

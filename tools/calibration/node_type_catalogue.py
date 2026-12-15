@@ -10,7 +10,9 @@ for f in sorted(glob.glob(M + "*/main.rs")):
     et = r.group(1)
     vs = [x for x in re.findall(r'^\s*(?:#\[[^\]]*\]\s*)?([A-Z]\w*)', r.group(2), re.M) if x != "SuppliedRecord"]
     src = s + "".join(open(p).read() for p in glob.glob(M + m + "/*.rs") if not p.endswith("main.rs"))
-    un = [v for v in vs if not re.search(rf'\b{et}::{v}\b', src) and not re.search(rf'\bNodeType::{v}\b', src)]
+    # built = used as `Type::Variant`, OR declared as the type of an analysis list in supplied_records::typed(&[("field", "Variant")]) (the shared drawing step builds it)
+    typed = lambda v: re.search(rf'typed\(&\[[^\]]*\"{v}\"', src)
+    un = [v for v in vs if not re.search(rf'\b{et}::{v}\b', src) and not re.search(rf'\bNodeType::{v}\b', src) and not typed(v)]
     D += len(vs); T += len(un); rows.append((m, len(vs), un))
 out = ["| modality | declared | never built | the types |", "|---|---|---|---|"] + [f"| {m} | {n} | {len(u)} | {' '.join(u)} |" for m, n, u in rows] + ["", f"Total: {D} declared, {T} never built."]
 print("\n".join(out))

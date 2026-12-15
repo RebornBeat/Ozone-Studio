@@ -1618,6 +1618,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: GeoAnalysisResult, 
 
 async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, run_judge: bool) -> GeoModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    supplied_records::typed(&[("boundaries", "BoundaryNode"), ("raster_layers", "RasterLayerNode")]);
     let supplied = supplied_records::records(&analysis, &["acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();

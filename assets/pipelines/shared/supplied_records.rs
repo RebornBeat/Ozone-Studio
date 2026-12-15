@@ -5,6 +5,22 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+/// field name -> the crate's own node type for that list (set by `typed` before drawing). A field not named here stays a `SuppliedRecord`. Process-wide on purpose: a pipeline
+/// is a one-shot process, and an async task can change threads between declaring and drawing (a thread-local would then silently be empty).
+static KINDS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Declare which of a crate's analysis lists have a node type of their own (2026-12-15: 14 modalities declared a node type for a list they never built a node for). `draw`
+/// then makes each item of such a list a node of THAT type (same whole-item content, same link from the root) instead of an untyped `SuppliedRecord`. Call once per graph build,
+/// before `draw`; the names are the last segment of the list's path (`epochs`, not `session.0.epochs`) and the type is the exact variant name in the crate's node-type enum.
+pub fn typed(fields_to_types: &[(&str, &str)]) {
+    if let Ok(mut k) = KINDS.lock() { *k = fields_to_types.iter().map(|(f, t)| (f.to_string(), t.to_string())).collect(); }
+}
+
+fn kind_of(field: &str) -> Option<String> {
+    let last = field.rsplit('.').next().unwrap_or(field);
+    KINDS.lock().ok().and_then(|k| k.iter().find(|(f, _)| f == last).map(|(_, t)| t.clone()))
+}
+
 /// (path, item) for every non-empty item of the named fields, wherever in the analysis they sit (a molecule's `rings` is nested in `molecules`): each element of a list, or the
 /// one value of an optional field. The path says where it was (`molecules.0.rings`).
 pub fn records<A: Serialize>(analysis: &A, fields: &[&str]) -> Vec<(String, Value)> {
@@ -71,13 +87,13 @@ where
 }
 
 /// A node of this graph's own node type, made from an existing node's shape: the record is its content, nothing of the template's own description is carried over.
-fn node_like(template: &Value, node_id: u64, field: &str, index: usize, text: &str) -> Value {
+fn node_like(template: &Value, node_id: u64, field: &str, index: usize, text: &str, kind: &str) -> Value {
     let mut node = template.clone();
     if let Some(map) = node.as_object_mut() {
         for (key, value) in map.iter_mut() {
             match key.as_str() {
                 "node_id" | "id" => *value = json!(node_id),
-                "node_type" => *value = json!("SuppliedRecord"),
+                "node_type" => *value = json!(kind),
                 "content" | "label" | "name" => *value = json!(text),
                 "materialized_path" => {
                     if let Some(path) = value.as_str() { *value = json!(format!("{path}/supplied/{field}/{index}")); }
@@ -134,8 +150,9 @@ where
     let mut drawn = 0;
     for (field, item) in records {
         let index = seen.entry(field.as_str()).or_insert(0);
-        let text = format!("{field}: {item}");
-        let node: N = serde_json::from_value(node_like(&template, next_node, field, *index, &text)).map_err(|e| format!("{field}: the record node could not be made: {e}"))?;
+        let kind = kind_of(field);
+        let text = match &kind { Some(k) => format!("{k}: {item}"), None => format!("{field}: {item}") };
+        let node: N = serde_json::from_value(node_like(&template, next_node, field, *index, &text, kind.as_deref().unwrap_or("SuppliedRecord"))).map_err(|e| format!("{field}: the record node could not be made: {e}"))?;
         let edge: E = serde_json::from_value(edge_like(&edge_template, next_edge, root_id, next_node)).map_err(|e| format!("{field}: the record edge could not be made: {e}"))?;
         nodes.push(node);
         edges.push(edge);
@@ -171,6 +188,18 @@ mod tests {
         assert!(nodes[2].content.starts_with("unread: ") && nodes[2].content.contains('6'));
         assert_eq!((edges[1].from_node, edges[1].to_node, edges[1].edge_type.as_str()), (10, 12, "Contains"));
         assert_eq!(draw(&mut nodes, &mut edges, None, &[]), Ok(0));
+    }
+
+    #[test]
+    fn a_declared_list_becomes_nodes_of_its_own_type() {
+        typed(&[("epochs", "Epoch")]);
+        let found = records(&serde_json::json!({ "session": [{ "epochs": [{"start": 0.0}, {"start": 1.0}] }], "other": [{"x": 1}] }), &["epochs", "other"]);
+        let mut nodes = vec![N { node_id: 1, node_type: "Root".into(), content: "root".into(), keywords: vec![] }];
+        let mut edges: Vec<E> = Vec::new();
+        assert_eq!(draw(&mut nodes, &mut edges, Some(1), &found), Ok(3));
+        let mut kinds: Vec<&str> = nodes.iter().map(|n| n.node_type.as_str()).collect(); kinds.sort();
+        assert_eq!(kinds, vec!["Epoch", "Epoch", "Root", "SuppliedRecord"]);
+        typed(&[]);
     }
 
     #[test]

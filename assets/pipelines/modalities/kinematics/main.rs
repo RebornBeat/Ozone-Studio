@@ -1757,7 +1757,8 @@ fn chains_from_tree(joints: &[Joint], mut id: impl FnMut() -> u64) -> Vec<Kinema
 
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["center_of_mass_trajectory", "joint_moments", "reachable_poses"]);
+    supplied_records::typed(&[("joint_moments", "JointMomentNode"), ("mechanism_joints", "MechanismJointNode")]);
+    let supplied = supplied_records::records(&analysis, &["center_of_mass_trajectory", "joint_moments", "reachable_poses", "mechanism_joints"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<KinematicsGraphNode> = Vec::new();

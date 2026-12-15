@@ -2312,7 +2312,8 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<EEGGraph, String> {
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
-    let supplied = supplied_records::records(&analysis, &["recording_id"]);
+    supplied_records::typed(&[("epochs", "Epoch"), ("connectivity", "Connectivity")]);
+    let supplied = supplied_records::records(&analysis, &["recording_id", "epochs", "connectivity"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 

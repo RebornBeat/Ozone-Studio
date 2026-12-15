@@ -1717,6 +1717,7 @@ impl PipelineExecutor {
             run_judge: bool,
         ) -> HyperspectralModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    supplied_records::typed(&[("chemical_maps", "ChemicalMapNode")]);
     let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();

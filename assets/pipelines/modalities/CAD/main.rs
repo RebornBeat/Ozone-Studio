@@ -1553,7 +1553,8 @@ async fn persist_cad_graph(graph: &mut CADGraph) -> Result<(), String> {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, project_id: u64, run_judge: bool) -> CADModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["author", "cad_system", "creation_date", "drawing_annotations"]);
+    supplied_records::typed(&[("sketch_constraints", "SketchConstraintNode"), ("drawing_annotations", "DrawingAnnotationNode")]);
+    let supplied = supplied_records::records(&analysis, &["author", "cad_system", "creation_date", "drawing_annotations", "sketch_constraints"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<CADGraphNode> = Vec::new();

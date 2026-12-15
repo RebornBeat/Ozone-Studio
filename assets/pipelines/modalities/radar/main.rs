@@ -1545,6 +1545,7 @@ async fn create_graph(
     run_judge: bool,
 ) -> RadarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    supplied_records::typed(&[("polarimetric_decompositions", "PolarimetricDecompositionNode")]);
     let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
