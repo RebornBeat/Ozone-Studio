@@ -148,16 +148,42 @@ function tryLaunchBackend() {
     if (mainWindow) {
       mainWindow.webContents.send("backend-launch-status", {
         success: false,
-        error: "Backend not found. Start manually: ./ozone-studio",
+        error: "Backend not found. Start manually: ./ozone-studio (a packaged app carries its own host in its resources; a missing one means a damaged install)",
         path: backendPath,
       });
     }
     return false;
   }
 
+  // PACKAGED (2026-12-15): the host runs from the app's own resources (host binary, pipelines/, assets/, tools/ sit beside it: electron-builder extraResources),
+  // and its config and data live in the user's data folder under ABSOLUTE paths. A relative data_dir would resolve against wherever the app happened to be
+  // started from, which is how a second data store appeared. First run: config.example.toml is copied with data_dir pointing at <userData>/zsei_data (0600).
+  let hostArgs = [];
+  let hostCwd;
+  let extraEnv = {};
+  if (isProduction) {
+    const home = app.getPath("userData");
+    const dataDir = path.join(home, "zsei_data");
+    const cfg = path.join(home, "config.toml");
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      if (!fs.existsSync(cfg)) {
+        const example = path.join(process.resourcesPath, "config.example.toml");
+        const text = fs.readFileSync(example, "utf8").replace(/^data_dir\s*=.*$/m, "data_dir = " + JSON.stringify(dataDir));
+        fs.writeFileSync(cfg, text, { mode: 0o600 });
+      }
+    } catch (e) {
+      console.error("Could not prepare the data folder / config:", e.message);
+    }
+    hostArgs = ["serve", "--config", cfg, "--data-dir", dataDir];
+    hostCwd = home;
+    extraEnv = { OZONE_TOOLS_DIR: path.join(process.resourcesPath, "tools"), OZONE_ZSEI_DATA_DIR: dataDir };
+  }
+
   try {
-    backendProcess = spawn(backendPath, [], {
+    backendProcess = spawn(backendPath, hostArgs, {
       detached: false,
+      cwd: hostCwd,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         // O1 (2026-12-01): glibc arena fragmentation grew the host to 4.7 GB in 8 min; 2 arenas held it near 1.6-2.0 GB (register O1, experiment B).
@@ -174,6 +200,7 @@ function tryLaunchBackend() {
               "release",
               "config.toml",
             ),
+        ...extraEnv,
       },
     });
 

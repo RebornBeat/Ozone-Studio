@@ -1,4 +1,6 @@
 [general]
+# PRODUCTION: write an ABSOLUTE path here (e.g. /var/lib/ozone-studio/zsei_data). A relative path is resolved against the folder the host is STARTED FROM,
+# so starting it from two different folders makes two data stores. (The desktop app and `release-check` write the absolute path for you.)
 data_dir = "zsei_data"
 log_level = "info"
 setup_complete = true
@@ -46,15 +48,20 @@ p2p_port = 9090
 max_peers = 50
 enable_mdns = true
 batch_sync_interval_secs = 60
-# MARKETPLACE (notify and gate — NOTHING syncs, downloads or applies automatically; both default to false):
+# MARKETPLACE (notify and gate: NOTHING syncs, downloads or applies automatically):
 #   marketplace_publish       = true  -> announce this instance's own methodologies / jurisdiction rule sets / pipelines as MANIFESTS
-#                                        (name, hash, keywords — no content) on its marketplace listing, with ONE push per batch of creations.
+#                                        (name, hash, keywords - no content) on its marketplace listing, with ONE push per batch of creations.
 #                                        Blueprints, user data and tool-result nodes are never published.
 #   marketplace_accept_offers = true  -> list what connected peers have published as OFFERS (with a local have / same_name / conflict / new
 #                                        label and an advisory recommendation); an item is downloaded only after YOU decide `download`.
-# `auto_broadcast_sync = true` is the DEPRECATED alias that turns on both.
-marketplace_publish = false
-marketplace_accept_offers = false
+# Both default to true in the code (operator 2026-11-11); set false to opt out. `auto_broadcast_sync = true` is the DEPRECATED alias for both.
+marketplace_publish = true
+marketplace_accept_offers = true
+# BOOTSTRAP PEERS: the initial hosts every new install dials once at start, so a fresh install joins the network and sees what others publish.
+# libp2p multiaddrs WITH the peer id, e.g. "/ip4/<ADDRESS>/tcp/9090/p2p/<PEER ID>". Dialling only connects: a peer is paired / approved by YOU
+# (/network/approve-peer) and every offer stays notify-and-gate. Empty = local discovery (mDNS) only.
+# TODO(release): the project's initial hosts go here before publishing (addresses are the operator's to supply).
+bootstrap_peers = []
 
 [grpc]
 address = "127.0.0.1"

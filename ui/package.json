@@ -21,6 +21,7 @@
     "electron": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "electron:build": "vite build && electron-builder",
+    "electron:build:linux": "vite build && electron-builder --linux AppImage deb --publish never",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:harness": "vite build --config vite.harness.config.ts",
     "test:viewers": "node --experimental-strip-types tests/viewers/mesh.test.ts"
@@ -63,6 +64,18 @@
       "dist/**/*",
       "electron/**/*"
     ],
+    "extraResources": [
+      { "from": "../dist/stage/ozone-studio", "to": "ozone-studio" },
+      { "from": "../dist/stage/pipelines", "to": "pipelines" },
+      { "from": "../dist/stage/assets", "to": "assets" },
+      { "from": "../dist/stage/tools", "to": "tools" },
+      { "from": "../dist/stage/config.example.toml", "to": "config.example.toml" },
+      { "from": "../dist/stage/VERSION", "to": "VERSION" }
+    ],
+    "publish": [
+      { "provider": "github", "owner": "RebornBeat", "repo": "Ozone-Studio", "releaseType": "release" }
+    ],
+    "artifactName": "OzoneStudio-${version}-${os}-${arch}.${ext}",
     "mac": {
       "target": [
         "dmg",
