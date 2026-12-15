@@ -63,6 +63,90 @@ pub const ELEMENTS: &[ElementInfo] = &[
     ElementInfo { symbol: "Pt", z: 78, mass: 195.084, mono: 194.9647917, radius: 1.36 },
     ElementInfo { symbol: "Au", z: 79, mass: 196.967, mono: 196.9665687, radius: 1.36 },
     ElementInfo { symbol: "Hg", z: 80, mass: 200.592, mono: 201.970643, radius: 1.32 },
+    // 2026-12-14: the rest of the periodic table (atomic weight, most-common-isotope mass, covalent radius: RDKit's periodic table data, BSD)
+    ElementInfo { symbol: "Sc", z: 21, mass: 44.9560, mono: 44.95591190, radius: 1.70 },
+    ElementInfo { symbol: "Ti", z: 22, mass: 47.8670, mono: 47.94794630, radius: 1.60 },
+    ElementInfo { symbol: "V", z: 23, mass: 50.9440, mono: 50.94395950, radius: 1.52 },
+    ElementInfo { symbol: "Cr", z: 24, mass: 51.9960, mono: 51.94050750, radius: 1.39 },
+    ElementInfo { symbol: "Ga", z: 31, mass: 69.7230, mono: 68.92557360, radius: 1.22 },
+    ElementInfo { symbol: "Ge", z: 32, mass: 72.6100, mono: 73.92117780, radius: 1.20 },
+    ElementInfo { symbol: "Kr", z: 36, mass: 83.8000, mono: 83.91150700, radius: 1.16 },
+    ElementInfo { symbol: "Rb", z: 37, mass: 85.4680, mono: 84.91178974, radius: 2.20 },
+    ElementInfo { symbol: "Sr", z: 38, mass: 87.6200, mono: 87.90561210, radius: 1.95 },
+    ElementInfo { symbol: "Y", z: 39, mass: 88.9060, mono: 88.90584830, radius: 1.90 },
+    ElementInfo { symbol: "Zr", z: 40, mass: 91.2240, mono: 89.90470440, radius: 1.75 },
+    ElementInfo { symbol: "Nb", z: 41, mass: 92.9060, mono: 92.90637810, radius: 1.64 },
+    ElementInfo { symbol: "Mo", z: 42, mass: 95.9400, mono: 97.90540820, radius: 1.54 },
+    ElementInfo { symbol: "Tc", z: 43, mass: 98.0000, mono: 96.90636500, radius: 1.47 },
+    ElementInfo { symbol: "Ru", z: 44, mass: 101.0700, mono: 101.90434930, radius: 1.46 },
+    ElementInfo { symbol: "Rh", z: 45, mass: 102.9060, mono: 102.90550400, radius: 1.42 },
+    ElementInfo { symbol: "Pd", z: 46, mass: 106.4200, mono: 105.90348600, radius: 1.39 },
+    ElementInfo { symbol: "Cd", z: 48, mass: 112.4120, mono: 113.90335850, radius: 1.44 },
+    ElementInfo { symbol: "In", z: 49, mass: 114.8180, mono: 114.90387800, radius: 1.42 },
+    ElementInfo { symbol: "Sb", z: 51, mass: 121.7600, mono: 120.90381570, radius: 1.39 },
+    ElementInfo { symbol: "Te", z: 52, mass: 127.6000, mono: 129.90622440, radius: 1.38 },
+    ElementInfo { symbol: "Xe", z: 54, mass: 131.2900, mono: 131.90415350, radius: 1.40 },
+    ElementInfo { symbol: "Cs", z: 55, mass: 132.9050, mono: 132.90545190, radius: 2.44 },
+    ElementInfo { symbol: "Ba", z: 56, mass: 137.3280, mono: 137.90524720, radius: 2.15 },
+    ElementInfo { symbol: "La", z: 57, mass: 138.9060, mono: 138.90635330, radius: 2.07 },
+    ElementInfo { symbol: "Ce", z: 58, mass: 140.1160, mono: 139.90543870, radius: 2.04 },
+    ElementInfo { symbol: "Pr", z: 59, mass: 140.9080, mono: 140.90765280, radius: 2.03 },
+    ElementInfo { symbol: "Nd", z: 60, mass: 144.2400, mono: 141.90772330, radius: 2.01 },
+    ElementInfo { symbol: "Pm", z: 61, mass: 145.0000, mono: 144.91274900, radius: 1.99 },
+    ElementInfo { symbol: "Sm", z: 62, mass: 150.3600, mono: 151.91973240, radius: 1.98 },
+    ElementInfo { symbol: "Eu", z: 63, mass: 151.9640, mono: 152.92123030, radius: 1.98 },
+    ElementInfo { symbol: "Gd", z: 64, mass: 157.2500, mono: 157.92410390, radius: 1.96 },
+    ElementInfo { symbol: "Tb", z: 65, mass: 158.9250, mono: 158.92534680, radius: 1.94 },
+    ElementInfo { symbol: "Dy", z: 66, mass: 162.5000, mono: 163.92917480, radius: 1.92 },
+    ElementInfo { symbol: "Ho", z: 67, mass: 164.9300, mono: 164.93032210, radius: 1.92 },
+    ElementInfo { symbol: "Er", z: 68, mass: 167.2600, mono: 165.93029310, radius: 1.89 },
+    ElementInfo { symbol: "Tm", z: 69, mass: 168.9340, mono: 168.93421330, radius: 1.90 },
+    ElementInfo { symbol: "Yb", z: 70, mass: 173.0400, mono: 173.93886210, radius: 1.87 },
+    ElementInfo { symbol: "Lu", z: 71, mass: 174.9670, mono: 174.94077180, radius: 1.87 },
+    ElementInfo { symbol: "Hf", z: 72, mass: 178.4900, mono: 179.94655000, radius: 1.75 },
+    ElementInfo { symbol: "Ta", z: 73, mass: 180.9480, mono: 180.94799580, radius: 1.70 },
+    ElementInfo { symbol: "W", z: 74, mass: 183.8400, mono: 183.95093120, radius: 1.62 },
+    ElementInfo { symbol: "Re", z: 75, mass: 186.2070, mono: 186.95575310, radius: 1.51 },
+    ElementInfo { symbol: "Os", z: 76, mass: 190.2300, mono: 191.96148070, radius: 1.44 },
+    ElementInfo { symbol: "Ir", z: 77, mass: 192.2170, mono: 192.96292640, radius: 1.41 },
+    ElementInfo { symbol: "Tl", z: 81, mass: 204.3830, mono: 204.97442750, radius: 1.45 },
+    ElementInfo { symbol: "Pb", z: 82, mass: 207.2000, mono: 207.97665210, radius: 1.46 },
+    ElementInfo { symbol: "Bi", z: 83, mass: 208.9800, mono: 208.98039870, radius: 1.48 },
+    ElementInfo { symbol: "Po", z: 84, mass: 209.0000, mono: 208.98243040, radius: 1.40 },
+    ElementInfo { symbol: "At", z: 85, mass: 210.0000, mono: 209.98714800, radius: 1.50 },
+    ElementInfo { symbol: "Rn", z: 86, mass: 222.0000, mono: 222.01757060, radius: 1.50 },
+    ElementInfo { symbol: "Fr", z: 87, mass: 223.0000, mono: 223.01973590, radius: 2.60 },
+    ElementInfo { symbol: "Ra", z: 88, mass: 226.0000, mono: 226.02540260, radius: 2.20 },
+    ElementInfo { symbol: "Ac", z: 89, mass: 227.0000, mono: 227.02775210, radius: 2.15 },
+    ElementInfo { symbol: "Th", z: 90, mass: 232.0380, mono: 232.03805530, radius: 2.06 },
+    ElementInfo { symbol: "Pa", z: 91, mass: 231.0360, mono: 231.03588400, radius: 2.00 },
+    ElementInfo { symbol: "U", z: 92, mass: 238.0290, mono: 238.05078820, radius: 1.96 },
+    ElementInfo { symbol: "Np", z: 93, mass: 237.0000, mono: 236.04657000, radius: 1.90 },
+    ElementInfo { symbol: "Pu", z: 94, mass: 244.0000, mono: 238.04955990, radius: 1.87 },
+    ElementInfo { symbol: "Am", z: 95, mass: 243.0000, mono: 241.05682910, radius: 1.80 },
+    ElementInfo { symbol: "Cm", z: 96, mass: 247.0000, mono: 243.06138910, radius: 1.69 },
+    ElementInfo { symbol: "Bk", z: 97, mass: 247.0000, mono: 247.07030700, radius: 1.90 },
+    ElementInfo { symbol: "Cf", z: 98, mass: 251.0000, mono: 249.07485350, radius: 1.90 },
+    ElementInfo { symbol: "Es", z: 99, mass: 252.0000, mono: 252.08298000, radius: 1.90 },
+    ElementInfo { symbol: "Fm", z: 100, mass: 257.0000, mono: 257.09510500, radius: 1.90 },
+    ElementInfo { symbol: "Md", z: 101, mass: 258.0000, mono: 258.09843100, radius: 1.90 },
+    ElementInfo { symbol: "No", z: 102, mass: 259.0000, mono: 259.10103000, radius: 1.90 },
+    ElementInfo { symbol: "Lr", z: 103, mass: 262.0000, mono: 262.10963000, radius: 1.90 },
+    ElementInfo { symbol: "Rf", z: 104, mass: 267.0000, mono: 267.12153000, radius: 1.90 },
+    ElementInfo { symbol: "Db", z: 105, mass: 268.0000, mono: 268.12545000, radius: 1.90 },
+    ElementInfo { symbol: "Sg", z: 106, mass: 269.0000, mono: 271.13347000, radius: 1.90 },
+    ElementInfo { symbol: "Bh", z: 107, mass: 270.0000, mono: 270.13362000, radius: 1.90 },
+    ElementInfo { symbol: "Hs", z: 108, mass: 269.0000, mono: 269.13406000, radius: 1.90 },
+    ElementInfo { symbol: "Mt", z: 109, mass: 278.0000, mono: 278.15481000, radius: 1.90 },
+    ElementInfo { symbol: "Ds", z: 110, mass: 281.0000, mono: 281.16206000, radius: 1.90 },
+    ElementInfo { symbol: "Rg", z: 111, mass: 281.0000, mono: 281.16537000, radius: 1.90 },
+    ElementInfo { symbol: "Cn", z: 112, mass: 285.0000, mono: 285.17411000, radius: 1.90 },
+    ElementInfo { symbol: "Nh", z: 113, mass: 284.0000, mono: 284.17873000, radius: 1.36 },
+    ElementInfo { symbol: "Fl", z: 114, mass: 289.0000, mono: 289.19042000, radius: 1.43 },
+    ElementInfo { symbol: "Mc", z: 115, mass: 288.0000, mono: 288.19274000, radius: 1.62 },
+    ElementInfo { symbol: "Lv", z: 116, mass: 293.0000, mono: 293.20449000, radius: 1.75 },
+    ElementInfo { symbol: "Ts", z: 117, mass: 292.0000, mono: 292.20746000, radius: 1.65 },
+    ElementInfo { symbol: "Og", z: 118, mass: 294.0000, mono: 294.21392000, radius: 1.57 },
 ];
 
 /// "CL" / "cl" / "Cl" -> "Cl".
@@ -394,6 +478,12 @@ pub fn perceive_aromaticity(mol: &mut ParsedMol) {
         let a = &mol.atoms[atom];
         let bonds: Vec<&PBond> = mol.bonds.iter().filter(|b| b.a == atom || b.b == atom).collect();
         let other = |b: &PBond| if b.a == atom { b.b } else { b.a };
+        // a sulfur / selenium / phosphorus / arsenic past its lowest valence (sulfoxide, sulfone, phosphazene P) does not take part in an aromatic ring
+        // (RDKit's and Ertl's rule; checked on the NCI structures with published TPSA, where a ring with S=O was wrongly aromatic)
+        if let Some(lowest) = match a.element.as_str() { "S" | "Se" => Some(2.0), "P" | "As" => Some(3.0), _ => None } {
+            let order_sum: f32 = bonds.iter().map(|b| if b.aromatic { 1.5 } else { b.order }).sum::<f32>() + a.implicit_h.unwrap_or(0) as f32;
+            if order_sum > lowest + 0.1 { return None; }
+        }
         if bonds.iter().any(|b| b.order == 2.0 && system.contains(&other(b))) { return Some(1); }
         if let Some(b) = bonds.iter().find(|b| b.order == 2.0) { return matches!(mol.atoms[other(b)].element.as_str(), "O" | "S" | "N").then_some(0); }
         if a.aromatic { return Some(1); }
@@ -435,8 +525,8 @@ pub fn parse_xyz(text: &str) -> Result<ParsedMol, String> {
         return Err("empty XYZ".to_string());
     }
     let n: usize = lines[0].trim().parse().map_err(|_| "first XYZ line must be the atom count".to_string())?;
-    if n == 0 || n > 20000 {
-        return Err("XYZ atom count out of range (1..20000)".to_string());
+    if n == 0 {
+        return Err("XYZ states no atom".to_string());
     }
     if lines.len() < 2 + n {
         return Err("XYZ is truncated: fewer atom lines than the count line states".to_string());
@@ -1544,6 +1634,72 @@ pub fn hybridization(m: &ParsedMol, i: usize) -> Option<&'static str> {
     let h = a.implicit_h.unwrap_or(0) as usize;
     if bs.len() + h <= 4 { Some("SP3") } else { None }
 }
+
+// ----------------------------------------------------------------------------
+// Topological polar surface area (Ertl, Rohde, Selzer 2000; N and O only, as the NCI reference values and RDKit's default are)
+// ----------------------------------------------------------------------------
+
+/// Ertl's polar-fragment contributions (Å²), keyed by element, aromatic, charge, total hydrogens, the sorted bond orders to heavy atoms (S single, D double, T triple,
+/// A aromatic) and whether the atom lies in a 3-membered ring. These 29 environments are the ones the 5,000 NCI structures with published TPSA values contain; each maps
+/// to one value (checked: no environment has two). An environment outside the table has NO value here: the molecule's TPSA is then absent and the atom is named.
+const TPSA_TABLE: &[(&str, bool, i32, u32, &str, bool, f64)] = &[
+    ("O", false, 0, 0, "D", false, 17.07),
+    ("O", false, 0, 1, "S", false, 20.23),
+    ("O", false, 0, 0, "SS", false, 9.23),
+    ("N", false, 0, 1, "SS", false, 12.03),
+    ("N", true, 0, 0, "AA", false, 12.89),
+    ("N", false, 0, 2, "S", false, 26.02),
+    ("N", false, 0, 0, "SSS", false, 3.24),
+    ("O", false, -1, 0, "S", false, 23.06),
+    ("N", false, 1, 0, "DSS", false, 3.01),
+    ("N", false, 0, 0, "DS", false, 12.36),
+    ("N", false, 0, 0, "T", false, 23.79),
+    ("N", true, 1, 0, "AAS", false, 3.88),
+    ("N", true, 0, 0, "AAS", false, 4.93),
+    ("N", true, 0, 1, "AA", false, 15.79),
+    ("N", false, 0, 1, "D", false, 23.85),
+    ("O", true, 0, 0, "AA", false, 13.14),
+    ("O", false, 1, 0, "DS", false, 11.3),
+    ("N", false, 1, 0, "SSSS", false, 0.0),
+    ("O", false, 0, 0, "SS", true, 12.53),
+    ("O", true, 1, 0, "AA", false, 11.3),
+    ("N", false, 0, 0, "SSS", true, 3.01),
+    ("O", false, 1, 1, "SS", false, 12.8),
+    ("N", true, 0, 0, "AAA", false, 4.41),
+    ("N", false, 1, 1, "DS", false, 13.97),
+    ("N", false, 1, 3, "S", false, 27.64),
+    ("N", false, 1, 0, "DD", false, 14.1),
+    ("N", false, -1, 0, "D", false, 22.3),
+    ("O", true, 1, 0, "AAS", false, 2.7),
+    ("N", true, 1, 0, "AAD", false, 5.9),
+];
+
+/// TPSA of a molecule, or why it cannot be stated: hydrogens or bond orders not perceived, or a polar atom whose environment the table does not hold.
+pub fn tpsa(mol: &ParsedMol) -> Result<f64, String> {
+    if mol.bonds.iter().any(|b| b.order == 0.0 && !b.aromatic) { return Err("bond orders were not perceived".into()); }
+    let n = mol.atoms.len();
+    let rings = sssr(n, &mol.bonds);
+    let mut total = 0.0;
+    for (i, a) in mol.atoms.iter().enumerate() {
+        if a.element != "N" && a.element != "O" { continue; }
+        let Some(implicit) = a.implicit_h else { return Err("hydrogens were not resolved".into()) };
+        let (mut hydrogens, mut kinds) = (implicit as u32, Vec::new());
+        for b in mol.bonds.iter().filter(|b| b.a == i || b.b == i) {
+            let other = if b.a == i { b.b } else { b.a };
+            if mol.atoms[other].element == "H" { hydrogens += 1; continue; }
+            kinds.push(if b.aromatic { 'A' } else if b.order == 1.0 { 'S' } else if b.order == 2.0 { 'D' } else if b.order == 3.0 { 'T' } else { '?' });
+        }
+        // the sorted order of RDKit's bond-type names: AROMATIC < DOUBLE < SINGLE < TRIPLE
+        let mut by_name: Vec<char> = kinds;
+        by_name.sort_by_key(|c| match c { 'A' => 0, 'D' => 1, 'S' => 2, 'T' => 3, _ => 4 });
+        let key: String = by_name.into_iter().collect();
+        let ring3 = rings.iter().any(|r| r.len() == 3 && r.contains(&i));
+        let hit = TPSA_TABLE.iter().find(|r| r.0 == a.element && r.1 == a.aromatic && r.2 == a.charge && r.3 == hydrogens && r.4 == key && r.5 == ring3);
+        match hit { Some(r) => total += r.6, None => return Err(format!("{} atom {} (aromatic {}, charge {}, {} H, bonds {}, 3-ring {}) is not an environment of the contribution table", a.element, i + 1, a.aromatic, a.charge, hydrogens, key, ring3)) }
+    }
+    Ok(total)
+}
+
 /// SMALLEST SET OF SMALLEST RINGS (a minimum cycle basis, Horton): candidate cycles = shortest path v→x + edge (x,y) + shortest path y→v for every vertex v and edge;
 /// sorted by length, kept when independent over GF(2) (edge-incidence vectors), until the cyclomatic number E − V + C is reached. Returns rings as atom-index lists in ring order.
 pub fn sssr(n: usize, bonds: &[PBond]) -> Vec<Vec<usize>> {

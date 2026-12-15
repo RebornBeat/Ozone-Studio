@@ -1437,13 +1437,16 @@ fn analysis_from_parsed(
             }
             0
         };
-        notes.push("log_p, pKa, solubility, melting/boiling point, TPSA, molar refractivity and complexity are model/experimental quantities and are not computed by this pipeline".to_string());
+        // TPSA is a sum of tabulated polar-fragment contributions (Ertl 2000): computed where every polar atom's environment is in the table, otherwise absent with the reason
+        let tpsa = match molparse::tpsa(mol) { Ok(v) => Some(v), Err(why) => { notes.push(format!("tpsa not computed: {why}")); None } };
+        notes.push("log_p (needs the Wildman-Crippen atom typing: a SMARTS engine that is not native yet), pKa, solubility, melting / boiling point, molar refractivity and complexity are not computed by this pipeline".to_string());
         MolecularProperties {
             h_bond_donors: hbd,
             h_bond_acceptors: hba,
             rotatable_bonds: rot,
             heavy_atom_count: heavy_atoms,
             total_charge,
+            tpsa,
             ..MolecularProperties::default()
         }
     } else {
