@@ -6,9 +6,9 @@ RULE: a node exists because a stated or computed value implies it. A time series
 | audio | Event | BUILT 2026-12-15: audio_events is a typed list (one Event node per detected event) |
 | depth | PointCloudNode | BUILT 2026-12-15: each point cluster is a sub-cloud node (typed list point_clusters) |
 | proteomics | OrthologNode | BUILT 2026-12-15: each ortholog relation is a node (typed list orthologs), beside the edge |
-| depth | NormalVectorField | construction needs the nested DepthStatedLinks.cluster_normals: explicit code, NOT yet written |
-| IMU | BodySegmentNode | nested in ArticulatedBodyModel.segments: explicit code, NOT yet written |
-| biology | SignalingEventNode | nested in StatedCorrelation.cell_signaling_events: explicit code, NOT yet written |
+| depth | NormalVectorField | DUPLICATE of NormalFieldNode, which already carries every stated cluster normal (depth/main.rs: stated_links.cluster_normals): never built, ledgered |
+| IMU | BodySegmentNode | the body model (segments, joints) exists only as the FuseMultiIMU action input and is not in any graph: no data reaches a graph to build from; to build when the IMU graph holds the body model |
+| biology | SignalingEventNode | BUILT 2026-12-15 (edited, to test): one node per signalling event (also an event with no ligand or receptor, which was dropped before), linked to its ligand and receptor gene nodes |
 | audio | Note | notes are nested in MelodyAnalysis.notes (a melody can hold hundreds): decide per melody whether a note is a node or an attribute of the melody node; NOT yet decided |
 | BCI | CSPComponentNode | DUPLICATE of CspFilterNode (built for every CSP component 2026-12-15): never built, ledgered |
 | BCI | ErrorPotentialNode | superseded by ERPComponentNode + the ErrorRelated edge from the tied epoch: never built, ledgered; an ERN / Pe component is named in the component's own name |

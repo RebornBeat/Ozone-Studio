@@ -3230,10 +3230,17 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         }
         let mut communicates: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
         for ev in &analysis.cell_signaling_events {
+            // 2026-12-15: every signalling event is a NODE of its own (before, only the ligand -> receptor and sender -> receiver edges were kept, and an event with no ligand or receptor vanished)
+            let en = new_node(&mut nodes, &mut node_id, BiologyNodeType::SignalingEventNode,
+                format!("Signalling event {}: {} -> {} (sender {:?}, receiver {:?}, downstream effect {}, evidence {:?}{})", ev.event_id, if ev.ligand.is_empty() { "ligand not stated" } else { ev.ligand.as_str() }, if ev.receptor.is_empty() { "receptor not stated" } else { ev.receptor.as_str() }, ev.cell_type_sender, ev.cell_type_receiver, if ev.downstream_effect.is_empty() { "not stated" } else { ev.downstream_effect.as_str() }, ev.evidence_strength, ev.pathway_id.as_ref().map(|p| format!(", pathway {p}")).unwrap_or_default()),
+                ev.ligand.to_lowercase(), format!("Signalling/{}", ev.event_id));
+            link(&mut edges, &mut edge_id, root_id, en, BiologyEdgeType::Contains, "signalling event of the analysis");
             if ev.ligand.is_empty() || ev.receptor.is_empty() { continue; }
             let l = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, &ev.ligand);
             let r = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, &ev.receptor);
             link(&mut edges, &mut edge_id, l, r, BiologyEdgeType::LigandReceptorOf, "signalling event's ligand and receptor");
+            link(&mut edges, &mut edge_id, en, l, BiologyEdgeType::AssociatedWith, "the event's ligand");
+            link(&mut edges, &mut edge_id, en, r, BiologyEdgeType::AssociatedWith, "the event's receptor");
             let sender = ev.cell_type_sender.as_ref().and_then(|n| cell_by_name.get(n)).copied();
             let receiver = ev.cell_type_receiver.as_ref().and_then(|n| cell_by_name.get(n)).copied();
             if let (Some(a), Some(b)) = (sender, receiver) { if communicates.insert((a, b)) { link(&mut edges, &mut edge_id, a, b, BiologyEdgeType::CommunicatesWith, "signalling event's sender and receiver cell types"); } }
