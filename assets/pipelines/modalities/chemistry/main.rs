@@ -2210,7 +2210,10 @@ async fn create_graph(
             label: reaction.reaction_name.clone().unwrap_or_else(|| format!("{:?}", reaction.reaction_type)),
             content: reaction.reaction_smiles.clone(),
             smiles: Some(reaction.reaction_smiles.clone()),
-            properties: HashMap::new(),
+            // 2026-12-15: the node used to carry NOTHING but the SMILES (properties was empty): reaction_id, the type, is_balanced, balanced_equation, atom_mapping, the mechanism and every other stated
+            // field of ReactionAnalysis (the reaction_balance judge's own input) were in the analysis and never in the graph. The whole stated structure is the node's properties, so a field added later
+            // cannot be missed either; the name and SMILES stay as label and content.
+            properties: match serde_json::to_value(reaction) { Ok(Value::Object(m)) => m.into_iter().filter(|(k, _)| k != "reaction_smiles" && k != "reaction_name").collect(), _ => HashMap::new() },
             annotations: vec![],
         });
         node_id_counter += 1;

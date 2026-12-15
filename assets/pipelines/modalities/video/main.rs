@@ -1541,6 +1541,37 @@ async fn create_graph(
     });
     node_id_counter += 1;
 
+    // AUDIO (2026-12-15): the analysis carried a whole AudioAnalysis (codec, sample rate, channels, loudness, speech / music / silence segments) and the graph kept only a boolean `has_audio_analysis`
+    // elsewhere. The audio track is a node of its own with everything stated about it, and every speech / music / silence segment is an AudioSegment node on it (its time span as stated).
+    // A file that states it has NO audio track gets the fact on the video node and no invented track.
+    if let Some(au) = &analysis.audio_analysis {
+        if let Some(root) = nodes.iter_mut().find(|n| n.node_id == video_node_id) { root.properties.insert("has_audio".to_string(), Value::from(au.has_audio)); }
+        if au.has_audio {
+            let track_id = node_id_counter; node_id_counter += 1;
+            nodes.push(VideoGraphNode {
+                node_id: track_id, node_type: VideoNodeType::AudioTrack, label: "Audio track".to_string(),
+                content: format!("Audio: codec {:?}, {:?} Hz, {:?} channel(s), loudness {:?} LUFS; {} speech, {} music, {} silence segment(s)", au.codec, au.sample_rate, au.channels, au.loudness_lufs, au.speech_segments.len(), au.music_segments.len(), au.silence_segments.len()),
+                time_range: Some(TimeRange { start: 0.0, end: analysis.duration_seconds }), frame_range: None,
+                properties: match serde_json::to_value(au) { Ok(Value::Object(m)) => m.into_iter().filter(|(k, _)| !k.ends_with("_segments")).collect(), _ => HashMap::new() },
+                annotations: vec![],
+            });
+            edges.push(VideoGraphEdge { edge_id: edges.len() as u64 + 1, from_node: video_node_id, to_node: track_id, edge_type: VideoEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            for (kind, segs) in [("speech", &au.speech_segments), ("music", &au.music_segments), ("silence", &au.silence_segments)] {
+                for sg in segs {
+                    let seg_id = node_id_counter; node_id_counter += 1;
+                    nodes.push(VideoGraphNode {
+                        node_id: seg_id, node_type: VideoNodeType::AudioSegment, label: format!("{kind} segment"),
+                        content: format!("{kind} {:.2}-{:.2} s ({})", sg.start_time, sg.end_time, sg.segment_type),
+                        time_range: Some(TimeRange { start: sg.start_time, end: sg.end_time }), frame_range: None,
+                        properties: HashMap::from([("kind".to_string(), Value::from(kind)), ("segment_type".to_string(), Value::from(sg.segment_type.clone()))]),
+                        annotations: vec![],
+                    });
+                    edges.push(VideoGraphEdge { edge_id: edges.len() as u64 + 1, from_node: track_id, to_node: seg_id, edge_type: VideoEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+                }
+            }
+        }
+    }
+
     // Create scene nodes
     let mut scene_node_map: HashMap<String, u64> = HashMap::new();
     for scene in &analysis.scenes {

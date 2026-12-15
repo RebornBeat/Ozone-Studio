@@ -2999,6 +2999,17 @@ async fn create_graph(
 
     // Create music section nodes if available
     if let Some(music) = &analysis.music_analysis {
+        // 2026-12-15: the whole-recording music facts (tempo, key, mode, time signature and the two MEASURED statistics behind tempo and key) were in the analysis and never in the graph (only the
+        // sections were): they are properties of the audio root node. tempo_autocorr_ratio is the onset-autocorrelation ratio and key_profile_r the Pearson r of the chroma with the key profile:
+        // measured statistics under their own names, not confidences.
+        if let Some(root) = nodes.iter_mut().find(|n| n.node_id == audio_node_id) {
+            root.properties.insert("tempo_bpm".to_string(), serde_json::json!(music.tempo_bpm));
+            root.properties.insert("tempo_autocorr_ratio".to_string(), serde_json::json!(music.tempo_autocorr_ratio));
+            root.properties.insert("key".to_string(), serde_json::json!(music.key));
+            root.properties.insert("key_profile_r".to_string(), serde_json::json!(music.key_profile_r));
+            root.properties.insert("mode".to_string(), serde_json::json!(music.mode));
+            root.properties.insert("time_signature".to_string(), serde_json::json!(music.time_signature));
+        }
         for section in &music.sections {
             let section_node_id = node_id_counter;
             nodes.push(AudioGraphNode {

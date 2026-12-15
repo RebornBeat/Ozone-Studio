@@ -15,7 +15,21 @@ for f in sorted(glob.glob(M + "*/main.rs")):
     # also built: under a short alias (`use ... NodeType as T` then `T::Fraction`) or named by a string a builder turns into the node (draw_regions(.., "RegionNode"))
     alias = set(re.findall(r'\b' + re.escape(et) + r' as (\w+)', src))
     named = lambda v: re.search(rf'"{v}"', src) or any(re.search(rf'\b{a}::{v}\b', src) for a in alias)
-    un = [v for v in vs if not re.search(rf'\b{et}::{v}\b', src) and not re.search(rf'\bNodeType::{v}\b', src) and not typed(v) and not named(v)]
-    D += len(vs); T += len(un); rows.append((m, len(vs), un))
-out = ["| modality | declared | never built | the types |", "|---|---|---|---|"] + [f"| {m} | {n} | {len(u)} | {' '.join(u)} |" for m, n, u in rows] + ["", f"Total: {D} declared, {T} never built."]
+    # CONSTRUCTION-AWARE (2026-12-15): a mention only counts as a construction site when it is not a PATTERN: not before a `=>` on its line (a match arm), not after `==` / `!=`, not inside `matches!(`.
+    # The first version counted any `Type::Variant` mention, so a type that was only MATCHED ON (math's Axiom / Theorem / Definition) was reported built. `mentioned_only` lists those.
+    def constructs(v):
+        names = [et] + list(alias) + ["NodeType"]
+        for line in src.split("\n"):
+            for nm in names:
+                for mm in re.finditer(rf"\b{re.escape(nm)}::{v}\b", line):
+                    pre, post = line[:mm.start()], line[mm.end():]
+                    if "matches!(" in pre or re.search(r"(==|!=)\s*$", pre.rstrip() + " ") or re.search(r"(==|!=)\s*\S*$", pre): continue
+                    if "=>" in post and "=>" not in pre: continue          # an arm pattern (before the arrow)
+                    if re.match(r"\s*\|", post) and "=>" in line: continue  # an or-pattern of an arm
+                    return True
+        return False
+    mentioned_only = [v for v in vs if re.search(rf'\b{et}::{v}\b', src) and not constructs(v) and not typed(v) and not named(v)]
+    un = [v for v in vs if not constructs(v) and not typed(v) and not named(v)]
+    D += len(vs); T += len(un); rows.append((m, len(vs), un, mentioned_only))
+out = ["| modality | declared | never built | the types | only matched on, never constructed (was counted built) |", "|---|---|---|---|---|"] + [f"| {m} | {n} | {len(u)} | {' '.join(u)} | {' '.join(mo)} |" for m, n, u, mo in rows] + ["", f"Total: {D} declared, {T} never built."]
 print("\n".join(out))
