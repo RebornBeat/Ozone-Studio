@@ -5966,6 +5966,9 @@ pub(crate) fn graph_event_frame(evt: &crate::graph_events::GraphEvent) -> String
         "source": evt.source,
         "scope_keywords": evt.scope_keywords,
         "timestamp": evt.timestamp,
+        // E2 (2026-12-15): the run and span that wrote it, null for an untraced write (the Rust fields already existed)
+        "trace_id": evt.trace_id,
+        "span_id": evt.span_id,
     });
     serde_json::to_string(&wire).unwrap_or_default()
 }
@@ -6028,6 +6031,8 @@ async fn handle_websocket(mut socket: WebSocket, state: Arc<AppState>) {
                             "summary": evt.summary,
                             "duration_ms": evt.duration_ms,
                             "timestamp": evt.timestamp,
+                            // E2 (2026-12-15): the walk this stage belongs to (null when untraced)
+                            "trace_id": evt.trace_id,
                         });
                         if tx
                             .send(serde_json::to_string(&wire).unwrap_or_default())
@@ -6086,6 +6091,27 @@ async fn handle_websocket(mut socket: WebSocket, state: Arc<AppState>) {
                         let _ = tx
                             .send(format!("{{\"action\":\"node_event\",\"lagged\":{n}}}"))
                             .await;
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    // WALK SIGNALS (2026-12-15, EDITED, not compiled): span_out / run_state / amt_growth frames, forwarded exactly as emitted.
+    {
+        let tx = tx.clone();
+        let mut sig_rx = crate::orchestration_events::SignalHub::global().subscribe();
+        tokio::spawn(async move {
+            loop {
+                match sig_rx.recv().await {
+                    Ok(v) => {
+                        if tx.send(serde_json::to_string(&*v).unwrap_or_default()).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        let _ = tx.send(format!("{{\"action\":\"walk_signal\",\"lagged\":{n}}}")).await;
                     }
                     Err(_) => break,
                 }

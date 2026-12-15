@@ -423,7 +423,7 @@ mod tests {
             .iter()
             .any(|k| k == &marker));
         assert!(parsed["timestamp"].as_u64().is_some(), "timestamp present");
-        // Exactly the documented fields — no fabricated extras a client
+        // Exactly the documented fields (trace_id/span_id added 2026-12-15, E2, null when untraced) — no fabricated extras a client
         // would have to ignore. (serde_json objects compare as sorted maps,
         // so sort the actual keys before comparing.)
         let mut keys: Vec<&str> = parsed
@@ -443,7 +443,9 @@ mod tests {
                 "parent_id",
                 "scope_keywords",
                 "source",
-                "timestamp"
+                "span_id",
+                "timestamp",
+                "trace_id"
             ]
         );
     }

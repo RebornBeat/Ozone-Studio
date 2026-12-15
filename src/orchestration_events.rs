@@ -256,6 +256,43 @@ pub fn emit_node_event(
     let _ = NodeEventHub::global().tx.send(std::sync::Arc::new(evt));
 }
 
+// WALK SIGNALS (2026-12-15, EDITED, not compiled) — one more sibling hub for the discrete walk facts the UI animates from: `span_out` (E1),
+// `run_state` (E3), `amt_growth` (E5). Each frame is a JSON object whose `action` names it; `trace_id` and `timestamp` are added here from the
+// real current trace and clock. Fire-and-forget: no subscriber is the common case and is never an error; nothing here blocks the walk.
+static SIGNAL_HUB: OnceLock<SignalHub> = OnceLock::new();
+
+#[derive(Clone)]
+pub struct SignalHub {
+    tx: broadcast::Sender<std::sync::Arc<serde_json::Value>>,
+}
+
+impl SignalHub {
+    pub fn global() -> &'static SignalHub {
+        SIGNAL_HUB.get_or_init(|| {
+            let (tx, _rx) = broadcast::channel(256);
+            SignalHub { tx }
+        })
+    }
+    pub fn subscribe(&self) -> broadcast::Receiver<std::sync::Arc<serde_json::Value>> {
+        self.tx.subscribe()
+    }
+}
+
+/// Publish one walk signal. `payload` must be a JSON object; `action`, `timestamp` and (when inside a traced walk) `trace_id` are set here.
+pub fn emit_signal(action: &str, mut payload: serde_json::Value) {
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("action".to_string(), serde_json::json!(action));
+        obj.insert(
+            "timestamp".to_string(),
+            serde_json::json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
+        );
+        if !obj.contains_key("trace_id") {
+            obj.insert("trace_id".to_string(), serde_json::json!(crate::trace::current_trace().map(|t| t.trace_id)));
+        }
+    }
+    let _ = SignalHub::global().tx.send(std::sync::Arc::new(payload));
+}
+
 /// Called from `record_stage`/`record_stage_timed` — the two real,
 /// already-existing choke points every stage passes through.
 pub fn emit(

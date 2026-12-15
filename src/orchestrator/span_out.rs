@@ -621,6 +621,25 @@ impl super::PromptOrchestrator {
             frontier_left = r.frontier_left,
             "span-out for step: context spanned out along captured relationships"
         );
+        // E1 (2026-12-15, EDITED, not compiled): the same real result as one wire frame (items WITHOUT their text), so the Fan-out Lens plays the
+        // true order/scores instead of polling. Fire-and-forget.
+        crate::orchestration_events::emit_signal(
+            "span_out",
+            serde_json::json!({
+                "task_id": state.task_id,
+                "step_index": step.step_index,
+                "trigger": "step",
+                "project_id": state.request.project_id,
+                "workspace_id": state.request.workspace_id,
+                "budget": budget,
+                "tokens": r.tokens,
+                "fetched": r.fetched,
+                "budget_filled": r.budget_filled,
+                "fetch_cap_hit": r.fetch_cap_hit,
+                "frontier_left": r.frontier_left,
+                "items": r.items,
+            }),
+        );
         r
     }
 

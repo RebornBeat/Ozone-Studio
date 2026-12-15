@@ -1623,6 +1623,8 @@ Ok(task_id)
             }
         };
         if ok {
+            // E3 (2026-12-15): parked awaiting a gate; the resolver (meta vs a person) is read from the awaiting item, not guessed here
+            crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": *task_id, "state": "awaiting", "await_id": await_id}));
             let _ = self.save_to_disk().await;
             if let Some(t) = self.tasks.read().await.get(task_id) {
                 emit_task_ripple("updated", *task_id, t.workspace_id, t.project_id);
@@ -1660,6 +1662,8 @@ Ok(task_id)
             if let Some(t) = self.tasks.read().await.get(&task_id) {
                 emit_task_ripple("updated", task_id, t.workspace_id, t.project_id);
             }
+            // E3 (2026-12-15): paused for a step failure, with the real error
+            crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": task_id, "state": "paused", "step_index": step_index, "reason_kind": "step_error", "error": error}));
         }
         ok
     }
@@ -1706,6 +1710,7 @@ Ok(task_id)
                     running.push(task_id);
                 }
             }
+            crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": task_id, "state": "resumed", "reason_kind": "step_error_resumed"}));
             let _ = self.save_to_disk().await;
             if let Some(t) = self.tasks.read().await.get(&task_id) {
                 emit_task_ripple("updated", task_id, t.workspace_id, t.project_id);
@@ -1729,6 +1734,7 @@ Ok(task_id)
             }
         };
         if ok {
+            crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": *task_id, "state": "resumed", "reason_kind": "awaiting_resolved"}));
             let _ = self.save_to_disk().await;
             if let Some(t) = self.tasks.read().await.get(task_id) {
                 emit_task_ripple("updated", *task_id, t.workspace_id, t.project_id);

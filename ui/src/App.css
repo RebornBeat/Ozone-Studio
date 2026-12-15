@@ -7687,3 +7687,60 @@ button.gnw-ind-chip:hover, .gnw-ind-chip.on { background: rgba(79,195,247,.1); b
 .gnw-fullspace .gnw-detail { padding: 14px 20px; }
 .gnw-fullspace .gnw-subs { padding: 8px 20px; }
 .gnw-back { display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; }
+
+/* WALK ANIMATIONS (2026-12-15, EDITED, not compiled) — components/WalkAnimations.tsx. The global prefers-reduced-motion layer above already
+   shortens every keyframe; .walk-static additionally shows the final state at once. Colours follow the design's fixed semantics:
+   paused = amber ring, awaiting = blue ripple, error = red, cross/flow as in GraphWorld3D. */
+.walk-panel { margin: 6px 0; font-size: 12px; border: 1px solid var(--border, #2a3140); border-radius: 6px; padding: 4px 8px; }
+.walk-panel summary { cursor: pointer; }
+.walk-panel h4 { margin: 8px 0 3px; font-size: 11px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
+.walk-tag { opacity: .6; font-size: 11px; margin: 0 6px; }
+.walk-nofeed { opacity: .6; font-style: italic; padding: 2px 0; }
+.walk-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 3px 0; }
+.walk-btn { font-size: 11px; }
+.walk-gauge { position: relative; height: 16px; background: rgba(255,255,255,.06); border-radius: 8px; overflow: hidden; margin: 4px 0; }
+.walk-gauge-fill { position: absolute; inset: 0 auto 0 0; background: rgba(95,179,255,.45); }
+.walk-gauge span { position: relative; padding: 0 8px; line-height: 16px; font-size: 11px; }
+.walk-chip { padding: 0 6px; border-radius: 8px; background: rgba(255,255,255,.08); }
+.walk-entry { background: rgba(255,214,120,.25); }
+.walk-tray { list-style: none; margin: 4px 0; padding: 0; max-height: 220px; overflow: auto; }
+.walk-item { display: grid; grid-template-columns: 22px minmax(80px, 1.4fr) minmax(60px, .8fr) minmax(80px, 2fr) auto; gap: 6px; padding: 2px 4px; border-left: 2px solid rgba(255,255,255,.15); animation: walk-reveal .4s ease-out backwards; }
+.walk-item:focus { outline: 1px solid #5fb3ff; }
+.walk-seed { border-left-color: #ffd678; }
+.walk-seq { grid-column: 2 / -1; opacity: .65; font-size: 11px; }
+.walk-hop { opacity: .6; text-align: right; }
+.walk-via, .walk-type, .walk-score { opacity: .7; font-size: 11px; }
+.walk-frontier { color: #ffb95f; }
+@keyframes walk-reveal { from { opacity: 0; transform: translateX(-6px); } }
+.walk-static, .walk-static .walk-item, .walk-static .walk-forge-node { animation: none !important; }
+.walk-chain { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 3px 0; }
+.walk-step { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 2px solid rgba(255,255,255,.25); font-size: 11px; }
+.walk-step.st-queued { opacity: .45; }
+.walk-step.st-running { border-color: #5fb3ff; animation: walk-breathe 2s ease-in-out infinite; }
+.walk-step.st-completed { background: rgba(143,227,143,.35); border-color: #8fe38f; }
+.walk-step.st-failed, .walk-step.st-cancelled { border-color: #ff6b6b; background: rgba(255,107,107,.25); }
+.walk-step.paused { animation: none; border-color: #ffb95f; box-shadow: 0 0 0 3px rgba(255,185,95,.45); }
+.walk-step.awaiting { animation: walk-ripple 3.3s ease-out infinite; }
+.walk-link { width: 14px; height: 2px; background: rgba(255,255,255,.25); }
+.walk-link.done { background: #8fe38f; }
+.walk-link.ahead { background: none; border-top: 2px dashed rgba(255,255,255,.25); height: 0; }
+.walk-pause-note { color: #ffb95f; font-size: 11px; }
+.walk-await-note { color: #5fb3ff; font-size: 11px; }
+@keyframes walk-breathe { 50% { box-shadow: 0 0 0 4px rgba(95,179,255,.3); } }
+@keyframes walk-ripple { from { box-shadow: 0 0 0 0 rgba(95,179,255,.6); } to { box-shadow: 0 0 0 10px rgba(95,179,255,0); } }
+.walk-forge-phases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.walk-phase { padding: 3px 6px; border-radius: 6px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; font-size: 11px; }
+.walk-phase.off { opacity: .45; }
+.walk-phase.on { border-left: 2px solid #5fb3ff; }
+.walk-forge-fail { color: #ff6b6b; margin-top: 4px; }
+.walk-forge-chain { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.walk-forge-node { width: 22px; height: 22px; border-radius: 50%; background: #5fb3ff; color: #08121f; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
+.walk-forge-node.hollow { background: none; border: 2px dashed #ffb95f; color: #ffb95f; }
+.walk-forge-lock .walk-forge-node { animation: walk-pop .5s ease-out backwards; }
+@keyframes walk-pop { from { transform: scale(0); opacity: 0; } 70% { transform: scale(1.25); } }
+.walk-forge-ready { margin-left: 6px; }
+.walk-amt-card { margin: 3px 0; }
+.walk-amt-card ul { margin: 2px 0 0 14px; padding: 0; }
+.walk-amt-new { animation: walk-violet 1.6s ease-out; }
+@keyframes walk-violet { from { background: rgba(176,128,255,.45); } }
+@media (prefers-reduced-motion: reduce) { .walk-item, .walk-forge-node, .walk-amt-new, .walk-step { animation: none !important; } }

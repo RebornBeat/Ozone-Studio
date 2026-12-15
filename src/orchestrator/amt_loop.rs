@@ -445,6 +445,19 @@ async fn review_amt_candidates_once(
         {
             Ok(true) => {
                 tracing::info!(container_id, "AMT re-expansion: branch deepened");
+                // E5 (2026-12-15, EDITED, not compiled): one growth frame per deepened branch. Only what is really known rides it: the AMT container,
+                // the route and the candidate's own source text; no node ids (the loop deepens by container, not by a node it names), so none are sent.
+                crate::orchestration_events::emit_signal(
+                    "amt_growth",
+                    serde_json::json!({
+                        "amt_container_id": container_id,
+                        "change": "deepened",
+                        "source": "reexpansion_candidate",
+                        "route": route_label,
+                        "trigger_detail": candidate_detail,
+                        "task_id": expand_task_id,
+                    }),
+                );
                 candidate["handled"] = serde_json::json!(true);
                 any_change = true;
                 if let Some(tid) = &expand_task_id {

@@ -19,6 +19,7 @@
 import React from 'react';
 import OrchestrationStatusPanel from './OrchestrationStatusPanel';
 import DiscoveryEffects from './DiscoveryEffects';
+import WalkAnimations from './WalkAnimations';
 import McpActivityIndicator from './McpActivityIndicator';
 import ChatNotificationStream from '../views/coordination/ChatNotifications';
 
@@ -37,6 +38,7 @@ export function OrchestrationPanels({ isRunning, scope }: OrchestrationPanelsPro
     <>
       <OrchestrationStatusPanel isRunning={isRunning} scope={scope ? { projectId: scope.projectId ?? null, workspaceId: scope.workspaceId } : undefined} />
       <DiscoveryEffects isRunning={isRunning} />
+      <WalkAnimations />
       <McpActivityIndicator isRunning={isRunning} />
     </>
   );
