@@ -15,6 +15,11 @@ area, per, cen, bad_ref, bad_ours = [], [], [], [], []
 for f, o in zip(F, ours["features"]):
     g = shape(f["geometry"])
     a, l = geod.geometry_area_perimeter(g)
+    # DEFINITION (2026-12-15): the perimeter of a region is its total BOUNDARY length, the exterior ring AND every interior ring (shapely .length, PostGIS ST_Perimeter, GIS Shape_Length).
+    # pyproj's geometry_area_perimeter returns the EXTERIOR ring only for a polygon with holes (South Africa / Lesotho: 5,885.7 km vs 6,539.3 km), so it is not the reference for this definition;
+    # the reference is the geodesic length of every ring.
+    polys = list(getattr(g, "geoms", [g]))
+    l = sum(geod.line_length(*r.xy) for q in polys for r in [q.exterior] + list(q.interiors))
     area.append((abs(o["geodesic_area_km2"] - abs(a) / 1e6) / (abs(a) / 1e6), o["name"]))
     per.append((abs(o["perimeter_km"] - l / 1e3) / (l / 1e3), o["name"]))
     cen.append((max(abs(o["centroid"][0] - g.centroid.x), abs(o["centroid"][1] - g.centroid.y)), o["name"]))
