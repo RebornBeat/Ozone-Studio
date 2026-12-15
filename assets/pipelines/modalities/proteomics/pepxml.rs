@@ -94,8 +94,9 @@ mod tests {
         let i = &m.items[0];
         assert_eq!((i.charge, i.rank), (Some(3), Some(1)));
         assert!(i.scores.contains(&("hyperscore".to_string(), 329.0)) && i.scores.contains(&("num_matched_ions".to_string(), 17.0)));
-        // neutral 1612.7918, z 3: (1612.7918 + 3 * 1.007276466) / 3
-        assert!((i.exp_mz.unwrap() - 538.6379).abs() < 1e-3, "{:?}", i.exp_mz);
+        // m/z = (M + z * proton) / z with the stated neutral mass 1612.7918 and charge 3 (proton mass 1.00727646688): 538.60454, worked out from the definition, not copied from the reader
+        let expected = (1612.7918_f64 + 3.0 * 1.007_276_466_88) / 3.0;
+        assert!((i.exp_mz.unwrap() - expected).abs() < 1e-6, "{:?} vs {expected}", i.exp_mz);
         let md = &m.peptides[0].modifications[0];
         assert_eq!((md.location, md.mono_delta, md.residues.as_deref()), (Some(1), Some(-18.0106), Some("E")));
         assert_eq!(m.evidence[0].pre.as_deref(), Some("R"));
