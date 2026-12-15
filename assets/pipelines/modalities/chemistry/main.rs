@@ -122,6 +122,9 @@ pub enum ChemistryAction {
         project_id: u64,
         #[serde(default)]
         graph_name: Option<String>,
+        /// judge the rings whose aromaticity the rule only nominates (a charged or hypervalent ring atom): strength-N yes/no; the host sets it
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Update existing graph
@@ -865,6 +868,12 @@ pub enum ChemistryNodeType {
     Bond,
     FunctionalGroup,
     Ring,
+    /// rings joined by a shared atom or bond (fused, spiro, bridged)
+    RingSystem,
+    /// atoms joined by alternating multiple / aromatic and single bonds
+    ConjugatedSystem,
+    /// the rings and the chains joining them, side chains removed
+    Scaffold,
     Reaction,
     Pathway,
     Property,
@@ -894,6 +903,14 @@ pub enum ChemistryEdgeType {
     Contains,
     BondedTo,
     PartOf,
+    /// two rings sharing a bond
+    FusedWith,
+    /// two rings sharing exactly one atom
+    SpiroWith,
+    /// two rings sharing three or more atoms
+    BridgedWith,
+    /// a functional group attached to a ring
+    SubstituentOn,
     // Reaction
     ReactsWith,
     Produces,
@@ -1164,8 +1181,9 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             analysis,
             project_id,
             graph_name,
+            judge,
         } => {
-            let mut graph = create_graph(analysis, project_id, graph_name).await?;
+            let mut graph = create_graph(analysis, project_id, graph_name, judge).await?;
             if let Err(e) = persist_chemistry_graph(&mut graph).await {
                 eprintln!("chemistry CreateGraph: ZSEI persistence failed: {e}");
             }
@@ -1901,6 +1919,7 @@ async fn create_graph(
     analysis: ChemistryAnalysisResult,
     project_id: u64,
     graph_name: Option<String>,
+    judge_rings: bool,
 ) -> Result<ChemistryGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["drug_likeness", "inchi", "inchi_key", "iupac_name", "kinetics", "mechanism", "reaction_centers", "rings", "stereochemistry", "structure_3d", "structure_3d_absent_reason", "thermodynamics"]);
@@ -2040,8 +2059,10 @@ async fn create_graph(
         }
 
         // Create functional group nodes
+        let mut fg_nodes: Vec<(u64, Vec<usize>)> = Vec::new();
         for fg in &molecule.functional_groups {
             let fg_node_id = node_id_counter;
+            fg_nodes.push((fg_node_id, fg.atoms.clone()));
             nodes.push(ChemistryGraphNode {
                 node_id: fg_node_id,
                 node_type: ChemistryNodeType::FunctionalGroup,
@@ -2062,6 +2083,112 @@ async fn create_graph(
             });
 
             node_id_counter += 1;
+        }
+
+        // ── STRUCTURE THE BONDS STATE, as nodes and edges (2026-12-15) ──
+        let atom_node = |id: usize| mol_node_id + id as u64 + 1;
+        let n_atoms = molecule.atoms.len();
+        let mut add_node = |nodes: &mut Vec<ChemistryGraphNode>, counter: &mut u64, node_type: ChemistryNodeType, label: String, content: String, props: HashMap<String, Value>| -> u64 {
+            let id = *counter; *counter += 1;
+            nodes.push(ChemistryGraphNode { node_id: id, node_type, label, content, smiles: None, properties: props, annotations: vec![] });
+            id
+        };
+        let add_edge = |edges: &mut Vec<ChemistryGraphEdge>, from: u64, to: u64, edge_type: ChemistryEdgeType, basis: &str| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), Value::from(basis));
+            edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
+        };
+        for (fg_id, fg_atoms) in &fg_nodes { for a in fg_atoms { if *a < n_atoms { add_edge(&mut edges, atom_node(*a), *fg_id, ChemistryEdgeType::PartOf, "atom of the group"); } } }
+        // rings: the minimum cycle basis; aromaticity is the Hückel rule's NOMINATION, judged where the rule leans on an assumption (a charged ring atom, S / P / Se / As past its lowest valence)
+        let mut ring_nodes: Vec<(u64, Vec<usize>)> = Vec::new();
+        for ring in &molecule.rings {
+            let contested = ring.atoms.iter().any(|&a| molecule.atoms.get(a).map(|x| x.formal_charge != 0 || matches!(x.element.as_str(), "S" | "Se" | "P" | "As")).unwrap_or(false));
+            let mut aromatic = ring.is_aromatic;
+            let mut basis = "Hückel 4n+2 on the stated bond pattern".to_string();
+            if contested {
+                if judge_rings {
+                    let described: Vec<String> = ring.atoms.iter().filter_map(|&a| molecule.atoms.get(a)).map(|x| format!("{}{}", x.element, if x.formal_charge != 0 { format!("({:+})", x.formal_charge) } else { String::new() })).collect();
+                    let q = format!("A ring of {} atoms ({}) in a molecule with formula {}. A rule based on the Hückel 4n+2 count says this ring is {}aromatic, but the ring has a charged atom or an S / P / Se / As atom, where the rule leans on an assumption about its electrons. Is this ring AROMATIC?", ring.size, described.join(" "), molecule.formula, if ring.is_aromatic { "" } else { "not " });
+                    let yes = judge::confirm(|p: String| model_call::ask("chemistry", "ring_aromaticity", p, 20), &q, true).await;
+                    basis = format!("rule nominated {}aromatic; judged {} (strength {})", if ring.is_aromatic { "" } else { "non-" }, if yes { "AROMATIC" } else { "NOT aromatic" }, k_validation::configured_strength());
+                    aromatic = yes;
+                } else { basis = format!("rule nominated {}aromatic; contested (charged or hypervalent ring atom), not judged", if ring.is_aromatic { "" } else { "non-" }); }
+            }
+            let mut props = HashMap::new();
+            props.insert("size".to_string(), Value::from(ring.size)); props.insert("aromatic".to_string(), Value::from(aromatic)); props.insert("aromatic_basis".to_string(), Value::from(basis.clone())); props.insert("contested".to_string(), Value::from(contested));
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Ring, format!("{}-membered {}ring", ring.size, if aromatic { "aromatic " } else { "" }), format!("Ring {} of {} atoms, {}; {}", ring.ring_id, ring.size, if aromatic { "aromatic" } else { "not aromatic" }, basis), props);
+            add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "smallest set of smallest rings");
+            for &a in &ring.atoms { if a < n_atoms { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the ring"); } }
+            ring_nodes.push((id, ring.atoms.clone()));
+        }
+        // ring-ring relations by the atoms they share: a bond = fused, one atom = spiro, three or more = bridged
+        let mut parent: Vec<usize> = (0..ring_nodes.len()).collect();
+        fn find(p: &mut Vec<usize>, x: usize) -> usize { if p[x] != x { let r = find(p, p[x]); p[x] = r; } p[x] }
+        for i in 0..ring_nodes.len() { for j in i + 1..ring_nodes.len() {
+            let shared = ring_nodes[i].1.iter().filter(|a| ring_nodes[j].1.contains(a)).count();
+            if shared == 0 { continue; }
+            let (kind, basis) = match shared { 1 => (ChemistryEdgeType::SpiroWith, "the rings share one atom"), 2 => (ChemistryEdgeType::FusedWith, "the rings share a bond"), _ => (ChemistryEdgeType::BridgedWith, "the rings share three or more atoms") };
+            add_edge(&mut edges, ring_nodes[i].0, ring_nodes[j].0, kind, basis);
+            let (a, b) = (find(&mut parent, i), find(&mut parent, j)); parent[a] = b;
+        } }
+        // ring systems: the connected groups of rings, when a group holds more than one ring
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for i in 0..ring_nodes.len() { let r = find(&mut parent, i); groups.entry(r).or_default().push(i); }
+        let mut group_list: Vec<Vec<usize>> = groups.into_values().filter(|g| g.len() > 1).collect(); group_list.sort();
+        let mut system_atoms: Vec<std::collections::BTreeSet<usize>> = Vec::new();
+        for g in &group_list {
+            let atoms: std::collections::BTreeSet<usize> = g.iter().flat_map(|&i| ring_nodes[i].1.iter().copied()).collect();
+            let mut props = HashMap::new(); props.insert("rings".to_string(), Value::from(g.len())); props.insert("atoms".to_string(), Value::from(atoms.len()));
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::RingSystem, format!("ring system of {} rings", g.len()), format!("{} rings sharing atoms, {} atoms", g.len(), atoms.len()), props);
+            add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "connected rings");
+            for &i in g { add_edge(&mut edges, ring_nodes[i].0, id, ChemistryEdgeType::PartOf, "ring of the system"); }
+            system_atoms.push(atoms);
+        }
+        // a functional group is a substituent on a ring when one of its atoms is bonded to a ring atom without being in the ring itself
+        for (fg_id, fg_atoms) in &fg_nodes {
+            for (rid, ratoms) in &ring_nodes {
+                if fg_atoms.iter().all(|a| ratoms.contains(a)) { continue; }
+                let touches = molecule.bonds.iter().any(|b| (fg_atoms.contains(&b.atom1_id) && !ratoms.contains(&b.atom1_id) && ratoms.contains(&b.atom2_id)) || (fg_atoms.contains(&b.atom2_id) && !ratoms.contains(&b.atom2_id) && ratoms.contains(&b.atom1_id)));
+                if touches { add_edge(&mut edges, *fg_id, *rid, ChemistryEdgeType::SubstituentOn, "a group atom is bonded to a ring atom"); }
+            }
+        }
+        // conjugated systems: atoms joined by multiple or aromatic bonds, and single bonds between two atoms that each carry one; a system holds at least two such bonds
+        let unsat: Vec<bool> = {
+            let mut u = vec![false; n_atoms];
+            for b in &molecule.bonds { if b.bond_order >= 2.0 || format!("{:?}", b.bond_type).to_lowercase().contains("arom") { if b.atom1_id < n_atoms { u[b.atom1_id] = true; } if b.atom2_id < n_atoms { u[b.atom2_id] = true; } } }
+            u
+        };
+        let mut cp: Vec<usize> = (0..n_atoms).collect();
+        let mut multiple_bonds = 0usize;
+        for b in &molecule.bonds {
+            if b.atom1_id >= n_atoms || b.atom2_id >= n_atoms { continue; }
+            let multiple = b.bond_order >= 2.0 || format!("{:?}", b.bond_type).to_lowercase().contains("arom");
+            if multiple || (unsat[b.atom1_id] && unsat[b.atom2_id]) { let (x, y) = (find(&mut cp, b.atom1_id), find(&mut cp, b.atom2_id)); cp[x] = y; }
+            if multiple { multiple_bonds += 1; }
+        }
+        let _ = multiple_bonds;
+        let mut comps: HashMap<usize, Vec<usize>> = HashMap::new();
+        for a in 0..n_atoms { if unsat[a] { let r = find(&mut cp, a); comps.entry(r).or_default().push(a); } }
+        let mut comp_list: Vec<Vec<usize>> = comps.into_values().filter(|c| c.len() >= 4).collect(); comp_list.sort();
+        for c in &comp_list {
+            let mut props = HashMap::new(); props.insert("atoms".to_string(), Value::from(c.len()));
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::ConjugatedSystem, format!("conjugated system of {} atoms", c.len()), format!("{} atoms joined by alternating multiple / aromatic and single bonds", c.len()), props);
+            add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stated bond pattern");
+            for &a in c { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the system"); }
+        }
+        // scaffold: rings plus the chains between them (terminal non-ring atoms removed again and again)
+        if !ring_nodes.is_empty() {
+            let in_ring: std::collections::BTreeSet<usize> = ring_nodes.iter().flat_map(|r| r.1.iter().copied()).collect();
+            let mut keep: std::collections::BTreeSet<usize> = (0..n_atoms).filter(|a| molecule.atoms.get(*a).map(|x| x.element != "H").unwrap_or(false)).collect();
+            loop {
+                let drop: Vec<usize> = keep.iter().copied().filter(|a| !in_ring.contains(a) && molecule.bonds.iter().filter(|b| (b.atom1_id == *a && keep.contains(&b.atom2_id)) || (b.atom2_id == *a && keep.contains(&b.atom1_id))).count() <= 1).collect();
+                if drop.is_empty() { break; }
+                for a in drop { keep.remove(&a); }
+            }
+            let mut props = HashMap::new(); props.insert("atoms".to_string(), Value::from(keep.len())); props.insert("heavy_atoms_total".to_string(), Value::from(n_atoms));
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Scaffold, format!("scaffold of {} atoms", keep.len()), format!("rings and the chains joining them: {} of {} atoms", keep.len(), n_atoms), props);
+            add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "side chains removed");
+            for &a in &keep { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the scaffold"); }
         }
     }
 
