@@ -38,3 +38,6 @@ See `docs/REAL_DATA_MANIFEST_2026-11-18.md` and `tools/calibration/data_manifest
 
 ## Not fetched (and why)
 FSD50K (too large), Android dumps beyond the single public one (needs a device), generation model weights (operator decisions first). Re-fetch the rest with `node tools/calibration/fetch_data.mjs <list.json>` (rows `{url, to, expected_sha256?}`).
+
+## pepXML (2026-12-15)
+`proteomics/PepXMLFile_test.pepxml` — 27,908 bytes, whole file, from https://raw.githubusercontent.com/OpenMS/OpenMS/develop/src/tests/class_tests/openms/data/PepXMLFile_test.pepxml (OpenMS test data; X! Tandem search on LTQ FT data: 18 spectrum queries, 18 search hits, 90 scores, 15 alternative proteins, 6 modifications). Through tools/security-mcp/download_check.mjs (HTTPS, text sniffed, not executable, mode 600); at ~/ozone-data/real/proteomics/. Used by the real-file test in proteomics/pepxml.rs.

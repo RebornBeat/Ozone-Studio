@@ -43,7 +43,8 @@ mod xml;      // the shared native XML reader
 mod mzml;     // 2026-12-03: native mzML reader (declared spectra; binary arrays not decoded)
 mod uniprot;  // 2026-12-03: native UniProtKB flat-file reader
 mod maxquant; // 2026-12-03: native MaxQuant proteinGroups.txt reader
-mod mzid;     // 2026-12-15: native mzIdentML reader (1.0 - 1.3): peptides, evidence, modifications, every spectrum identification
+mod mzid;
+mod pepxml;       // 2026-12-15: pepXML identification reader (fills the same structure as mzIdentML)     // 2026-12-15: native mzIdentML reader (1.0 - 1.3): peptides, evidence, modifications, every spectrum identification
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
@@ -271,7 +272,7 @@ pub enum ProteomicsDataSource {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub enum MassSpecFormat { #[default] MGF, mzML, mzXML, RAW, MaxQuant_TXT, Proteome_Discoverer_CSV, Skyline_CSV, MzIdentML, Custom(String) }
+pub enum MassSpecFormat { #[default] MGF, mzML, mzXML, RAW, MaxQuant_TXT, Proteome_Discoverer_CSV, Skyline_CSV, MzIdentML, PepXML, Custom(String) }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum MassSpecExperimentType {
@@ -1747,7 +1748,8 @@ fn uniprot_analysis(executor: &PipelineExecutor, path: &str) -> Result<Proteomic
 /// best score the file gives, spectrum count) and its modifications. Decoy placements are kept and marked in the notes, not dropped.
 fn mzid_analysis(executor: &PipelineExecutor, path: &str) -> Result<ProteomicsAnalysisResult, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let m = mzid::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    // pepXML and mzIdentML are both identification results: the root element says which (the format named by the caller does not have to be right)
+    let m = if text.contains("msms_pipeline_analysis") { pepxml::parse(&text) } else { mzid::parse(&text) }.map_err(|e| format!("{path}: {e}"))?;
     let protein_index: HashMap<&str, u64> = m.sequences.iter().enumerate().map(|(i, d)| (d.id.as_str(), i as u64 + 1)).collect();
     let proteins: Vec<Protein> = m.sequences.iter().enumerate().map(|(i, d)| Protein { protein_id: i as u64 + 1, accession: d.accession.clone(), full_name: d.name.clone().unwrap_or_default(),
         sequence: d.sequence.clone().unwrap_or_default(), sequence_length: d.length.or(d.sequence.as_ref().map(|s| s.len() as u32)).unwrap_or(0), molecular_weight_da: f64::NAN, ..Default::default() }).collect();
@@ -3235,7 +3237,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                 if spectra.is_empty() { return Ok(fail(format!("{}: no mzML spectrum was found", data.file_path))); }
                 return Ok(ProteomicsModalityOutput { success: true, query_result: Some(mzml::summary(&spectra)), ..Default::default() });
             }
-            if matches!(data.format, MassSpecFormat::MzIdentML) {
+            if matches!(data.format, MassSpecFormat::MzIdentML | MassSpecFormat::PepXML) {
                 return Ok(match mzid_analysis(&executor, &data.file_path) {
                     Ok(analysis) => ProteomicsModalityOutput { success: true, analysis: Some(analysis), ..Default::default() },
                     Err(e) => ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() },
