@@ -24,6 +24,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Proteomics/
 
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[path = "../../shared/source_graph.rs"]
@@ -381,7 +383,9 @@ pub struct Protein {
     pub full_name: String,
     pub sequence: String,                   // one-letter amino acid sequence
     pub sequence_length: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub molecular_weight_da: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub isoelectric_point: f32,
     pub organism: String,
     pub taxon_id: u32,
@@ -457,9 +461,13 @@ pub enum StructureDeterminationMethod {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SecondaryStructureSummary {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub helix_fraction: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sheet_fraction: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub coil_fraction: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub turn_fraction: f32,
 }
 
@@ -674,6 +682,7 @@ pub struct ProteinProteinInteraction {
     pub protein_b_accession: String,
     pub interaction_type: PPIType,
     pub experimental_method: Vec<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub combined_score: f32,          // STRING combined score 0–1
     pub coexpression_score: Option<f32>,
     pub experimental_score: Option<f32>,
@@ -739,6 +748,7 @@ pub enum LigandInteractionType { #[default] Unknown, Competitive, Noncompetitive
 pub struct HBondContact {
     pub donor_residue: String,
     pub acceptor_residue: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub distance_angstrom: f32,
 }
 
@@ -770,8 +780,10 @@ pub struct ProteinExpression {
     pub tissue: Option<String>,
     pub cell_type: Option<String>,
     pub condition: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub abundance: f64,
     pub abundance_unit: String,          // "iBAQ", "LFQ_intensity", "TPM", "copies_per_cell"
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub log2_abundance: f64,
     pub is_detected: bool,
     pub ms_run_id: Option<String>,
@@ -782,7 +794,9 @@ pub struct DifferentialExpression {
     pub de_id: u64,
     pub protein_id: u64,
     pub comparison: String,              // "condition_A vs condition_B"
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub log2_fold_change: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub adjusted_p_value: f64,
     pub significant: bool,
     pub regulation: ExpressionRegulation,
@@ -856,10 +870,15 @@ pub struct SequenceAlignment {
     pub alignment_id: u64,
     pub query_protein_id: u64,
     pub target_protein_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub identity_percent: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub similarity_percent: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub coverage_percent: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub e_value: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub bit_score: f64,
     pub method: String,
     pub aligned_region_query: (u32, u32),
@@ -874,6 +893,7 @@ pub struct OrthologRelation {
     pub organism_a: String,
     pub organism_b: String,
     pub orthology_type: OrthologyType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sequence_identity: f32,
     pub oma_group: Option<String>,
 }
@@ -908,7 +928,9 @@ pub struct MassSpecData {
     pub instrument: Option<String>,
     pub enzyme: String,                 // "Trypsin", "LysC", "GluC"
     pub missed_cleavages: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub precursor_mass_tolerance_ppm: f32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub fragment_mass_tolerance_da: f32,
     pub variable_mods: Vec<String>,
     pub fixed_mods: Vec<String>,
@@ -920,10 +942,13 @@ pub struct MSIdentification {
     pub protein_id: u64,
     pub gene_name: String,
     pub accession: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sequence_coverage_percent: f32,
     pub unique_peptides: u32,
     pub total_peptide_count: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub score: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub q_value: f64,
     pub is_contaminant: bool,
     pub ms_run_id: String,
@@ -934,11 +959,13 @@ pub struct MSQuantification {
     pub quant_id: u64,
     pub protein_id: u64,
     pub sample_id: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub intensity: f64,
     pub lfq_intensity: Option<f64>,
     pub ibaq: Option<f64>,
     pub tmt_reporter_intensities: Option<Vec<f64>>,
     pub silac_ratio: Option<f64>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub log2_intensity: f64,
     pub missing_values_imputed: bool,
 }
@@ -951,8 +978,11 @@ pub struct PeptideEvidence {
     pub start_residue: u32,
     pub end_residue: u32,
     pub charge: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mass_da: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub rt_min: f64,                   // chromatographic retention time
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub score: f64,
     pub identified_modifications: Vec<PeptideMod>,
     pub spectrum_count: u32,
@@ -963,6 +993,7 @@ pub struct PeptideEvidence {
 pub struct PeptideMod {
     pub mod_type: String,
     pub position_in_peptide: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub delta_mass: f64,
 }
 
@@ -1051,6 +1082,7 @@ pub struct ProteomicsGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -1145,6 +1177,7 @@ pub struct ProteomicsGraphEdge {
     pub edge_id: u64,
     pub from_node: u64, pub to_node: u64,
     pub edge_type: ProteomicsEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
