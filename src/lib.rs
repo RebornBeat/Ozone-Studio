@@ -50,6 +50,7 @@ pub mod monitor;
 pub mod network;
 pub mod orchestrator;
 pub mod pipeline;
+pub mod store_import; // 2026-12-15: import one zsei store into another through the store's own API, remapping ids (EDITED)
 pub mod task;
 pub mod trace;
 pub mod types;

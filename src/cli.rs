@@ -41,6 +41,8 @@ pub enum Command {
     /// Operator vault commands (init | set | list | reveal | delete | audit) — act on the vault files directly, secrets typed at the terminal.
     Vault { args: Vec<String> },
     Lexicon { args: Vec<String> },
+    /// `store-import --from <dir> --into <dir> [--dry-run] [--verify-only]` (2026-12-15): bring one zsei store into another with id remapping.
+    StoreImport { args: Vec<String> },
     Help,
 }
 
@@ -113,6 +115,7 @@ pub fn parse(args: &[String]) -> Command {
         }
         "vault" => Command::Vault { args: args[1..].to_vec() },
         "lexicon" => Command::Lexicon { args: args[1..].to_vec() },
+        "store-import" => Command::StoreImport { args: args[1..].to_vec() },
         "mcp" if args.len() >= 2 => {
             let mut base =
                 std::env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".into());
@@ -249,6 +252,10 @@ pub async fn run(cmd: Command) -> Result<bool, String> {
         }
         Command::Lexicon { args } => {
             lexicon_cli(&args)?;
+            Ok(true)
+        }
+        Command::StoreImport { args } => {
+            crate::store_import::cli(&args)?;
             Ok(true)
         }
         Command::Help => {
