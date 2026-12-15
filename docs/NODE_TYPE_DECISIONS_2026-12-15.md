@@ -5,7 +5,7 @@ RULE: a node exists because a stated or computed value implies it. A time series
 |---|---|---|
 | audio | Event | BUILT 2026-12-15: audio_events is a typed list (one Event node per detected event) |
 | depth | PointCloudNode | DUPLICATE of PointClusterNode (every cluster is already a node, built from point_clusters). My typed list made each cluster appear twice: reverted 2026-12-15. Never built, ledgered |
-| proteomics | OrthologNode | BUILT 2026-12-15: each ortholog relation is a node (typed list orthologs), beside the edge |
+| proteomics | OrthologNode | DUPLICATE: an ortholog is already graphed as an OrthologTo EDGE between the two protein nodes, carrying its sequence identity (proteomics/main.rs, the K17 annotations block). A node per relation would repeat the edge: reverted 2026-12-15, never built, ledgered |
 | depth | NormalVectorField | DUPLICATE of NormalFieldNode, which already carries every stated cluster normal (depth/main.rs: stated_links.cluster_normals): never built, ledgered |
 | IMU | BodySegmentNode | the body model (segments, joints) exists only as the FuseMultiIMU action input and is not in any graph: no data reaches a graph to build from; to build when the IMU graph holds the body model |
 | biology | SignalingEventNode | BUILT 2026-12-15 (edited, to test): one node per signalling event (also an event with no ligand or receptor, which was dropped before), linked to its ligand and receptor gene nodes |
