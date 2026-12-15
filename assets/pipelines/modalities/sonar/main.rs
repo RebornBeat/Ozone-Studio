@@ -1405,7 +1405,7 @@ async fn create_graph(
     project_id: u64, run_judge: bool
 ) -> SonarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "echo_returns"]);
+    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SonarGraphNode> = Vec::new();
@@ -1803,6 +1803,24 @@ async fn create_graph(
             let (Some(t), Some(e)) = (target(&nodes, d.target_id), analysis.echo_returns.iter().find(|e| e.echo_id == d.echo_id)) else { continue };
             let en = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarEcho, format!("Echo/{}", e.echo_id), format!("Echo {} range {:.1}m{}{} ping {} strength {:.1}dB", e.echo_id, e.range_m, e.bearing_deg.map(|b| format!(" bearing {b:.1}deg")).unwrap_or_default(), e.depth_m.map(|d| format!(" depth {d:.1}m")).unwrap_or_default(), e.pulse_index, e.echo_strength_db));
             link(&mut edges, &mut edge_id, t, en, SonarEdgeType::DetectedAtRange, prop("range_m", serde_json::json!(e.range_m)));
+        }
+        // EVERY ECHO (2026-12-15; they were loose records): one SonarEcho node each, grouped into one SonarTrack per channel (its frequency), echoes PartOf their track and
+        // joined in ping order by Precedes; the calibrated Sv / TS the reader measured are in the echo's text
+        {
+            let mut channels: std::collections::BTreeMap<i64, Vec<&SonarEcho>> = std::collections::BTreeMap::new();
+            for e in &analysis.echo_returns { channels.entry(e.frequency_hz as i64).or_default().push(e); }
+            for (freq, mut echoes) in channels {
+                echoes.sort_by(|a, b| a.pulse_index.cmp(&b.pulse_index));
+                let track = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarTrack, format!("Track/{freq}"), format!("Channel {freq} Hz: {} echoes, ping {} to {}", echoes.len(), echoes.first().map_or(0, |e| e.pulse_index), echoes.last().map_or(0, |e| e.pulse_index)));
+                let mut last: Option<u64> = None;
+                for e in echoes {
+                    let en = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarEcho, format!("Echo/{}", e.echo_id),
+                        format!("Echo {} ping {} range {:.2}m received {:.1}dB{}{}", e.echo_id, e.pulse_index, e.range_m, e.echo_strength_db, e.volume_backscatter_db.map(|v| format!(" Sv {v:.1}dB")).unwrap_or_default(), e.target_strength_db.map(|v| format!(" TS {v:.1}dB")).unwrap_or_default()));
+                    link(&mut edges, &mut edge_id, en, track, SonarEdgeType::PartOf, prop("ping", serde_json::json!(e.pulse_index)));
+                    if let Some(prev) = last { link(&mut edges, &mut edge_id, prev, en, SonarEdgeType::Precedes, HashMap::new()); }
+                    last = Some(en);
+                }
+            }
         }
         if let Some(bathy) = analysis.bathymetry.as_ref() {
             if let Some(bn) = by(&nodes, "/Bathymetry".to_string()) {

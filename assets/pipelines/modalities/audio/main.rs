@@ -2772,7 +2772,7 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<AudioGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["audio_events", "beats", "downbeats", "energy_curve", "genre", "instruments", "melody", "valence_curve", "absent", "loudness_lufs", "metadata"]);
+    let supplied = supplied_records::records(&analysis, &["audio_events", "energy_curve", "genre", "instruments", "melody", "valence_curve", "absent", "loudness_lufs", "metadata"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -3026,6 +3026,20 @@ async fn create_graph(
             });
 
             node_id_counter += 1;
+        }
+        // BEATS (2026-12-15; they were a list of loose numbers): one Beat node per beat time, a downbeat marked, each PartOf the music section that holds its time,
+        // each joined to the next by Precedes
+        let section_nodes: Vec<(u64, f32, f32)> = nodes.iter().filter(|n| n.node_type == AudioNodeType::MusicSection).filter_map(|n| n.time_range.as_ref().map(|t| (n.node_id, t.start, t.end))).collect();
+        let mut previous: Option<u64> = None;
+        for (k, &t) in music.beats.iter().enumerate() {
+            let id = node_id_counter; node_id_counter += 1;
+            let down = music.downbeats.iter().any(|d| (d - t).abs() < 1e-3);
+            let mut props = HashMap::new(); props.insert("downbeat".to_string(), Value::from(down)); props.insert("index".to_string(), Value::from(k));
+            nodes.push(AudioGraphNode { node_id: id, node_type: AudioNodeType::Beat, label: format!("beat {}", k + 1), content: format!("{}beat {} at {:.3}s", if down { "down" } else { "" }, k + 1, t), time_range: Some(TimeRange { start: t, end: t }), properties: props, annotations: vec![] });
+            edges.push(AudioGraphEdge { edge_id: edges.len() as u64 + 1, from_node: audio_node_id, to_node: id, edge_type: AudioEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            if let Some((sid, _, _)) = section_nodes.iter().find(|s| t >= s.1 && t < s.2) { edges.push(AudioGraphEdge { edge_id: edges.len() as u64 + 1, from_node: id, to_node: *sid, edge_type: AudioEdgeType::BelongsToSection, weight: 1.0, properties: HashMap::new() }); }
+            if let Some(p) = previous { edges.push(AudioGraphEdge { edge_id: edges.len() as u64 + 1, from_node: p, to_node: id, edge_type: AudioEdgeType::Precedes, weight: 1.0, properties: HashMap::new() }); }
+            previous = Some(id);
         }
     }
 

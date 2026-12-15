@@ -911,6 +911,8 @@ pub struct ObjectPoseEstimate {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum HapticNodeType {
+    /// one force / torque reading of a sensor at a time (the sequence a file or stream gives), joined to the next by Precedes
+    ForceTorqueSample,
     /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
     SuppliedRecord,
     #[default] HapticScene,             // root
@@ -1929,7 +1931,7 @@ mod force_torque_tests {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool) -> HapticModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "ft_sequence", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles"]);
+    let supplied = supplied_records::records(&analysis, &["compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<HapticGraphNode> = Vec::new();
@@ -2064,6 +2066,27 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         edges.push(HapticGraphEdge { edge_id, from_node: fpid, to_node: fpid, edge_type: HapticEdgeType::FeedsControlSystem, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("target_modality".into(), serde_json::json!("control_systems")); p }, ..Default::default() });
         edge_id += 1;
         node_id += 1;
+    }
+
+    // ── FORCE / TORQUE SAMPLES (2026-12-15; they were loose records): every reading is a node, in time order joined by Precedes ──
+    {
+        let mut previous: Option<u64> = None;
+        for smp in &analysis.ft_sequence {
+            let sid = node_id;
+            nodes.push(HapticGraphNode {
+                node_id: sid, node_type: HapticNodeType::ForceTorqueSample,
+                content: format!("FT sample {} t={:.4}s F=({:.3},{:.3},{:.3})N |F|={:.3}N T=({:.4},{:.4},{:.4})Nm", smp.sample_id, smp.timestamp_sec, smp.force_x_n, smp.force_y_n, smp.force_z_n, smp.total_force_n, smp.torque_x_nm, smp.torque_y_nm, smp.torque_z_nm),
+                force_n: Some(smp.total_force_n),
+                materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/FT/{}", project_id, graph_id, smp.sample_id)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                keywords: vec!["force-torque".into()], hotness_score: 0.0, ..Default::default()
+            });
+            edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: sid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            if let Some(p) = previous { edges.push(HapticGraphEdge { edge_id, from_node: p, to_node: sid, edge_type: HapticEdgeType::Precedes, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            previous = Some(sid);
+            node_id += 1;
+        }
     }
 
     // ── SHEAR VECTORS ──

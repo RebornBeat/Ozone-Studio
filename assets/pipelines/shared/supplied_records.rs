@@ -19,6 +19,8 @@ pub fn records<A: Serialize>(analysis: &A, fields: &[&str]) -> Vec<(String, Valu
                         continue;
                     }
                     match v {
+                        // a list of plain numbers, or of number pairs, is ONE value (a curve, a histogram): one record holds it whole; a list of objects / texts is one record per item
+                        Value::Array(items) if !items.is_empty() && items.iter().all(|i| i.is_number() || i.as_array().map_or(false, |p| !p.is_empty() && p.iter().all(|x| x.is_number()))) => out.push((at, v.clone())),
                         Value::Array(items) => out.extend(items.iter().map(|i| (at.clone(), i.clone()))),
                         Value::Object(o) if !o.is_empty() => out.push((at, v.clone())),
                         Value::String(s) if !s.is_empty() => out.push((at, v.clone())),
@@ -154,19 +156,28 @@ mod tests {
     #[derive(serde::Serialize, serde::Deserialize)]
     struct E { edge_id: u64, from_node: u64, to_node: u64, edge_type: String, weight: f32, provenance: String, version: u32 }
     #[derive(serde::Serialize)]
-    struct A { unread: Vec<u32>, absent: Option<u32> }
+    struct A { unread: Vec<serde_json::Value>, absent: Option<u32> }
 
     #[test]
     fn every_supplied_item_becomes_a_node_under_the_root() {
-        let found = records(&A { unread: vec![5, 6], absent: None }, &["unread", "absent", "no_such_field"]);
+        let found = records(&A { unread: vec![serde_json::json!({"k": 5}), serde_json::json!({"k": 6})], absent: None }, &["unread", "absent", "no_such_field"]);
         assert_eq!(found.len(), 2);
-        let nested = records(&serde_json::json!({ "molecules": [{ "rings": [1] }] }), &["rings"]);
-        assert_eq!(nested, vec![("molecules.0.rings".to_string(), serde_json::json!(1))]);
+        let nested = records(&serde_json::json!({ "molecules": [{ "rings": [{"size": 6}] }] }), &["rings"]);
+        assert_eq!(nested, vec![("molecules.0.rings".to_string(), serde_json::json!({"size": 6}))]);
         let mut nodes = vec![N { node_id: 10, node_type: "Root".into(), content: "root".into(), keywords: vec!["root".into()] }];
         let mut edges: Vec<E> = Vec::new();
         assert_eq!(draw(&mut nodes, &mut edges, Some(10), &found), Ok(2));
-        assert_eq!((nodes[2].node_id, nodes[2].node_type.as_str(), nodes[2].content.as_str(), nodes[2].keywords.clone()), (12, "SuppliedRecord", "unread: 6", vec!["unread".to_string()]));
+        assert_eq!((nodes[2].node_id, nodes[2].node_type.as_str(), nodes[2].keywords.clone()), (12, "SuppliedRecord", vec!["unread".to_string()]));
+        assert!(nodes[2].content.starts_with("unread: ") && nodes[2].content.contains('6'));
         assert_eq!((edges[1].from_node, edges[1].to_node, edges[1].edge_type.as_str()), (10, 12, "Contains"));
         assert_eq!(draw(&mut nodes, &mut edges, None, &[]), Ok(0));
+    }
+
+    #[test]
+    fn a_list_of_plain_numbers_is_one_record() {
+        let found = records(&serde_json::json!({ "curve": [1.5, 2.5, 3.5], "bins": [] }), &["curve", "bins"]);
+        assert_eq!(found, vec![("curve".to_string(), serde_json::json!([1.5, 2.5, 3.5]))]);
+        let pairs = records(&serde_json::json!({ "energy": [[0.0, 1.0], [0.5, 2.0]] }), &["energy"]);
+        assert_eq!(pairs.len(), 1);
     }
 }

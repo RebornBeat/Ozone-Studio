@@ -1922,7 +1922,7 @@ async fn create_graph(
     judge_rings: bool,
 ) -> Result<ChemistryGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["drug_likeness", "inchi", "inchi_key", "iupac_name", "kinetics", "mechanism", "reaction_centers", "rings", "stereochemistry", "structure_3d", "structure_3d_absent_reason", "thermodynamics"]);
+    let supplied = supplied_records::records(&analysis, &["drug_likeness", "inchi", "inchi_key", "iupac_name", "kinetics", "mechanism", "reaction_centers", "stereochemistry", "structure_3d", "structure_3d_absent_reason", "thermodynamics"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
