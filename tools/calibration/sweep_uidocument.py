@@ -2,6 +2,9 @@
 """uidocument on real files already on this machine (system docs, icons, SDK and node_modules files) against independent parsers:
 html5lib (HTML5 tree building), tinycss2 (CSS), ElementTree (SVG, Android layouts).
 usage (repo root): ~/ozone-data/refenv/bin/python -I tools/calibration/sweep_uidocument.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import collections, glob, json, os, re, subprocess, sys, warnings
 import xml.etree.ElementTree as ET
 import html5lib, tinycss2

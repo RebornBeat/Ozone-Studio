@@ -2,6 +2,9 @@
 """The tests removed with the early modality pipelines asked only "does it answer". Restored here against real files and against
 everything each one ASKED FOR (operator 2026-12-13: stubs and removed tests record intended capability). Each requested part is
 reported delivered or not, with the pipeline's own reason. usage (repo root): python3 -I tools/calibration/restored_intent_checks.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import json, os, subprocess
 
 R = os.path.expanduser("~/ozone-data/real")

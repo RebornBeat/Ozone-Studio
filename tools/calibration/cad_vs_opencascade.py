@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The native CAD reader/integrator against OpenCASCADE on real files. References come from tools/calibration/cad_reference_opencascade.py (run with
 ~/ozone-data/refenv), which leaves <file>.occ.json beside each file. usage (repo root): python3 -I tools/calibration/cad_vs_opencascade.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import json, os, subprocess, sys
 
 DIR = os.path.expanduser("~/ozone-data/real/cad")

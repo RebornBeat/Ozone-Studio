@@ -2,6 +2,9 @@
 """Real-data check of hyperspectral MapChemistry on AVIRIS Indian Pines: reference = mean spectrum of a labelled class; the RELEASE
 pipeline's angle map is compared with numpy's, and scored by how well a small angle picks out that class (ROC area).
 usage (repo root): tools/cerebrix-mcp/.venv/bin/python -I tools/calibration/hyper_indian_pines.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import json, os, subprocess, tempfile
 import numpy as np
 from scipy.io import loadmat

@@ -111,3 +111,9 @@ G. After A–F: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md.
 - tools/calibration/audit_data.py checks every data file's declared length / checksum (126 whole, 3 damaged = these). About 41,000 files declare no length and are not checked by it.
 - My duplicate haptic CSV reader (hid the 2026-12-03 one) is removed; its four extra behaviours merged into the original (35/35). "Haptic force/torque was refused" (§34, §36) is WRONG for CSV with a header.
 - "Uncompiled / untested" comments corrected in 90+ files (dates and history kept). Held downloads were HTTP 404 (wrong address), not gate rejections.
+
+## 10. Noted for later (operator 2026-12-14: note it, do not act now)
+- The live data folder is ./zsei_data in the repo root (config data_dir = "zsei_data", run from the root). No host has run since 2026-12-01.
+- Test runs of this session wrote into it: 147 graph files under zsei_data/local/ (biology / proteomics / network, all born 2026-12-13/14), 2 test utterances in voice/transcripts.json, a few rows in model_calls/ and monitor/events.jsonl. LEFT IN PLACE. Not registered in the graph (the host was down).
+- Cause: about 20 places read OZONE_ZSEI_PATH, the rest OZONE_ZSEI_DATA_DIR. The host exports neither from its configured folder; host tests isolate only the second. To fix: export every variable at boot; isolate both in tests. Harmless while the host runs from the repo root with the default folder.
+- Measuring scripts are isolated now (tools/calibration/isolate.py).

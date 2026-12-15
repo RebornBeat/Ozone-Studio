@@ -2,6 +2,9 @@
 """Voice without the host or a microphone: TranscribeFile (local Whisper model) on LibriSpeech utterances against their transcripts, and
 Speak (owned renderer, never played) — which says whether the pronunciation Lexicon was available.
 usage (repo root): ~/ozone-data/refenv/bin/python -I tools/calibration/sweep_voice.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import base64, glob, io, json, os, re, subprocess, sys, wave
 env = {**os.environ, "OZONE_ZSEI_DATA_DIR": "/tmp/ozone-sweep/voice", "OZONE_VOICE_PATH": "/tmp/ozone-sweep/voice", "OZONE_VOICE_BACKEND": "whisper_rs",
        "OZONE_VOICE_MODEL_PATH": os.path.expanduser("~/ozone-models/whisper/ggml-base.en.bin"), "OZONE_VOICE_LANGUAGE": "en"}

@@ -3,6 +3,9 @@
 known concentrations; the pure plastics and blank substrates are the reference spectra). The pipeline's FCLS answer is compared with
 scipy's solver (is the arithmetic right) and with the known mixture (does the method find the right material).
 usage (repo root): tools/cerebrix-mcp/.venv/bin/python -I tools/calibration/chem_unmix_mixtures.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import json, os, subprocess, csv, sys
 PRE = sys.argv[1] if len(sys.argv) > 1 else None  # first_derivative | absorbance
 import numpy as np

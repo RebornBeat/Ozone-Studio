@@ -2,6 +2,9 @@
 """Real-data check of BCI DecodeMotorImagery on PhysioNet EEGMMIDB subject 1 (imagined left / right fist, runs 4, 8, 12).
 Features are computed independently (mne + scipy Welch) and the RELEASE pipeline binary decides. usage (repo root):
   tools/cerebrix-mcp/.venv/bin/python -I tools/calibration/bci_left_right.py"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import isolate  # noqa: F401  (never write into the live data folder)
 import json, os, subprocess, sys
 
 # "lr": imagined left / right fist (runs 4, 8, 12); "ff": imagined both fists / both feet (runs 6, 10, 14)

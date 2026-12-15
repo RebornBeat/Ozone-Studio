@@ -1,11 +1,12 @@
 """Run a RELEASE pipeline on one action and return its JSON reply (usage from tools/calibration/*.py, repo root)."""
-import json, os, subprocess
+import json, os, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import isolate  # noqa: F401  (test data folder, every variable)
 
 R = os.path.expanduser("~/ozone-data/real")
 
 def run(crate, action, timeout=None, wrap=True):   # no time limit: a slow run is finished and seen, never killed (2026-12-14)
-    env = {**os.environ, "OZONE_ZSEI_DATA_DIR": "/tmp/ozone-sweep"}
-    env.pop("OZONE_HOST_URL", None)
+    env = dict(os.environ)
     p = subprocess.run([f"target/pipelines/release/{crate}"], input=json.dumps({"action": action} if wrap else action), capture_output=True, text=True, timeout=timeout, env=env)
     out, start = p.stdout, p.stdout.find("{")
     while start >= 0:

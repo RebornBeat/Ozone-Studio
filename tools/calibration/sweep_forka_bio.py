@@ -63,6 +63,7 @@ for p in sorted(glob.glob(F + "dna/*.orthoxml")):
 # UniProt flat files against Biopython
 from Bio import SwissProt
 for p in sorted(glob.glob(F + "proteomics/*.txt")):
+    if not open(p, errors="replace").read(3) == "ID ": continue   # only UniProt flat files
     rec = list(SwissProt.parse(open(p)))
     r = run("proteomics", {"type": "ReadUniProt", "path": p, "project_id": 0})
     if not r.get("success"): print(f"{os.path.basename(p):42} ours: {str(r.get('error'))[:170]} | ref records {len(rec)}"); continue
