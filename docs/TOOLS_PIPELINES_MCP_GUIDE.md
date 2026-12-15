@@ -659,3 +659,9 @@ like any model answer, instead of calling a local model or OpenRouter.
   `mcp:<tool>` wins (tighten). A hold comes back as `AWAITING_OPERATOR…` and is paused and retried like any held model call.
 * SUBSCRIPTION class (operator 2026-11-15; supersedes the earlier "cost unknown = paid" rule): an MCP tool or agent as a model runs on a subscription the operator already holds — neither free nor paid per call. It has its own switch `[models] allow_subscription_models` (default ON, Settings → "Allow subscription models") and does NOT need "Allow paid models". It is REMOTE for local-last ordering, never in the free auto-batch, and never added to a fallback chain for the operator (selectable only); the no-paid-fallback doctrine is untouched.
 
+
+## 2026-12-15 update: packaging and interpreters
+- **A release packages tool SOURCES only**: `scripts/package-release.sh` copies `git ls-files tools` (510 files, 4.9 MB) into the release's `tools/`; virtual environments, model weights, node_modules and data (14 GB on a developer machine, mostly cerebrix-mcp 7.1 GB, connectome-mcp 1.1 GB and the `.venv` folders) are never packaged and are set up on the machine. The host finds tools by `OZONE_TOOLS_DIR`, then `<binary dir>/tools`, then `cwd/tools`, then `/opt/ozone-tools`.
+- **visual-mcp** (YOLO detect / segment / pose, depth) now runs its own `.venv` Python (`tools/visual-mcp/.venv`, torch + ultralytics) unless `OZONE_YOLO_PYTHON` names another, reads its weights from its own folder whatever directory the host started in, and has NO inference time limit (it ran the system python3, read weights by start folder and killed at 120 s before).
+- A tool never kills a run on time; a slow call finishes and is seen (pause / resume belongs to the walk).
+- Tool calls reach the graph through the studies each tool records (`tools/shared/study_record.mjs`) and through the affinity runner's `/mcp/call`: docs/MODALITY_TOOL_AFFINITY_GUIDE.md.

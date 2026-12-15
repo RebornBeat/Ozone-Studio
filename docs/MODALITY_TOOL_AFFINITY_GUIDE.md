@@ -59,3 +59,10 @@
   (capability tags today: `platform:linux/x64`) — add
   `modality:<name>` tags so the affinity table and the ripple scoping can
   key directly.
+
+## 2026-12-15 update
+- **The runner exists** (`tools/affinity-runner`): the table says what CAN run on a modality, the runner runs a row's tools on a file (`affinity_run {path, modality?, tools?}`) or, when `tool_settings/affinity-runner.json` is `enabled:true` and a tool has `autostart:"scan"`, on new files in watched folders (`max_per_tick`, `spacing_s` protect the quota). Each call is a metered, jurisdiction-gated `/mcp/call`; the tools record their own studies into the graph. Default: nothing runs unasked.
+- **Missing rows (13)**: EEG, BCI, radar, sonar, thermal, IMU, haptic, hyperspectral, electromagnetic, depth, control, biology, sound have no row; image / audio / text / 3D / CAD / electronics / video / geospatial / dna / proteomics / chemistry / kinematics / network / signal / code / math do. Rows carry the modality's own pipeline number; ten of the sixteen have none yet.
+- **Chains** (vfx_integration_check, cinema_review, blender_to_cad_to_pcb) are prose with `not_built` lists; they become executable sequences of routed calls.
+- **YOLO** is a tool for the image modality: it nominates objects into the image graph; its per-box score is the detector's own measure (never read as confidence) and a box that matters is confirmed by the yes/no judge. `visual-mcp` runs its own `.venv` Python and the weights in its folder, with no inference time limit (fixed 2026-12-14; measured 68 % of reported correct, 53 % of labelled found on 50 COCO images).
+- **Cross-modal links**: the per-pipeline cross-modal edge types (67 declared) point at placeholder reference nodes inside one graph; real links between graphs are written by a host step (rule nominates from stated evidence per modality pair, yes/no judge, typed edge in both containers): docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md.

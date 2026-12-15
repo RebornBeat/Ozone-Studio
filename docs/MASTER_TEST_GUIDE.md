@@ -716,3 +716,23 @@ Detail and evidence: `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md`, `NOT_BUI
 
 ### §30 addendum — cross-modal links (2026-12-01)
 Link a text prompt with an attached code file, an image and a CAD file: after the walk each pair must show a `References` / `ReferencedBy` container relationship (text ↔ modality graph; was a generic `RelatedTo`, and for most pipelines no link at all), 3D / CAD / kinematics pairs with a typed pair get their domain `link_type` link, and a pair with no typed mapping makes NO link. Check `cross_modal_edge_count` per graph in the walk's graph state.
+
+## 2026-12-15 update: measurement scripts (tools/calibration) and the numbers they gave
+Run from the repository root against the data in `~/ozone-data/real` (provenance: tools/calibration/DATA_SOURCES.md). Scripts that need echopype / RDKit / pyteomics use `~/ozone-data/refenv/bin/python` (without `-I`); the rest `python3 -I`.
+| script | what it measures | result |
+|---|---|---|
+| `sweep_math_gsm.py` | math Evaluate against GSM8K worked calculations | 4,282 / 4,282 equal |
+| `sweep_math_structure.py` | math structure parser on ProofNet formulas; source commands vs tree structures | 1,347 / 1,427 read with no gap (94.4 %); every \frac, \sqrt, \int, \sum, \prod, \lim, \cup, \cap matched |
+| `sweep_tpsa.py` | chemistry TPSA against RDKit's 5,000 NCI structures with published values | 4,993 / 4,999 equal; 3 absent (named), 3 differ (contested aromaticity) |
+| `sweep_sonar.py` | EK80 calibrated Sv against echopype | 0.000 dB on two channels (245 echoes); the third differs by 10 log10(4/3) = echopype's padded sector count |
+| `sweep_radar.py` | contactless pulse / breathing against the finger recorder | config B pulse error 0.5 / min (30 / 30 windows within 5); rocking = movement in 7 / 7 windows, no vitals reported |
+| `sweep_whistle_thresholds.py` | whistle tracker against 57 annotated whistles | 53 / 57 followed; contours 15,722 -> 1,147 in the 0-30 kHz band |
+| `sweep_em_features.py` | per-signal duration / flatness / AM / FM on SigMF captures | synthetic AM 0.5, FM 500 Hz, half-length burst recovered |
+| `sweep_detector.py` | YOLO (visual-mcp) against COCO labels, 50 images | 192 / 283 reported correct (68 %), 192 / 362 labelled found (53 %) |
+| `sweep_geo_formats.py` | GPX / KML / OSM / GeoPackage / WKT / CSV against OGR | KML points 4 / 4, lines 6 / 6, polygons 10 / 10; GeoPackage layer counts equal the database |
+| `pass_graph.py [modality ...]` | analysis -> CreateGraph on a held sample, every modality | all graphs build from their own analysis |
+| `empty_fields.py` | every empty field of an analysis (each to be read, computed, judged or shown absent) | see the findings document |
+| `graph_coverage.py` | which parts of an analysis are absent from its graph | nothing missing in any modality audited |
+| `flat_records.py` | analysis items that reached the graph only as loose records | scalar facts only remain |
+| `node_type_catalogue.py` | declared graph node types with no construction site | 227 of 603 |
+Not yet measured: BCI left/right and fists/feet (subjects 1-10 held), stereo depth (Middlebury held), video tracking (MOT17 held), FSD clips, miniF2F proofs, mzIdentML against pyteomics, a walking radar recording. The host must be running for the judged call sites (math fragments, ring aromaticity, link confirmation).

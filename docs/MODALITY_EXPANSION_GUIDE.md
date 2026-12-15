@@ -455,3 +455,15 @@ either; all of §5 is candidate inventory, not a build log.
   proven 3-way; identity validation live on /orchestrate + /mcp/call.
 - Auth half-2 (queued): Electron UI attaching Ed25519 sessions to
   /orchestrate and /mcp/call — makes roles key on VALIDATED identity.
+
+## 2026-12-15 update: readers, graph structure and parsers added
+New or extended (EDITED unless a number is given; numbers are measured on held real data, see docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md):
+- **biology**: `ReadPeaks` (BED / narrowPeak / broadPeak, plain or gzip: ChIP 13,217 peaks / 8,005 overlapping pairs, ATAC 55,575 / 32,624, equal to an independent count) and `ReadMetabolites` (MetaboLights MAF: 220 / 220 rows).
+- **proteomics**: FASTA header organism / taxon / gene; `AnalyzeMassSpec` with `MassSpecFormat::MzIdentML` (mzid.rs, versions 1.0-1.3, peptide evidence and modifications, PeptideNode PartOf its protein): EDITED, NOT compiled, not yet checked against pyteomics.
+- **hyperspectral**: a MATLAB cube becomes an analysis and a graph (class signatures with whole spectra, class map, 200 band-statistics nodes).
+- **math**: a structural parser (calculus, sums, limits, derivatives, matrices, piecewise, quantifiers, connectives, relations, sets, absolute values, norms, intervals, lists): it never refuses, unread fragments are kept and judged; the parsed tree is graph nodes and edges (GSM8K 4,282 / 4,282; ProofNet 94.4 % of 1,427 formulas read with no gap).
+- **chemistry**: TPSA (4,993 / 4,999 equal to published), all 118 elements, SDF partial charges, graph structure: ring, ring-system, conjugated-system, scaffold nodes and fused / spiro / bridged / substituent edges; aromaticity nominated by the rule and judged where contested.
+- **CAD / kinematics**: STEP header, edge lengths and curve types, curvature; URDF materials, link lengths, end pose, manipulability.
+- **geospatial**: KML ground overlays (polygons equal OGR), population, topology groups; **network**: MAC and application protocol from payload; **thermal**: EXIF sensor and time, regions; **EEG**: band nodes; **sonar**: calibrated Sv / TS (equal to echopype) and echo tracks; **electromagnetic**: per-signal duration, flatness, AM index, FM deviation; **radar**: movement gate by echo spread; **sound**: whistle tracker band and thresholds as settings; **audio**: beat nodes; **haptic**: force/torque sample chain.
+- The rule for every reader above: a value the source states is read, a value that follows is computed, a value that needs judgement has a call site, and only what is truly absent stays absent; a parser keeps what it cannot read and sends it to a judge, it does not refuse.
+- Work list: 227 declared graph node types have no construction site (docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md).

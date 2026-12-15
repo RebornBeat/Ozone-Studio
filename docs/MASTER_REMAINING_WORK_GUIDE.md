@@ -287,3 +287,6 @@ platform/version fields still tags only; amt_reexpansion failure rate (65%, free
 
 ## 2026-11-24 addendum — graph-first training/testing
 Training and testing on every modality follows docs/GRAPH_FIRST_TRAINING_AND_TESTING_ALL_MODALITIES_2026-11-24.md (graph first, sharded, uncapped, real data only, write-back, gate). Remaining list there §5.
+
+## 2026-12-15 pointer
+The current, complete work list is docs/STATE_CAPTURE_2026-12-15.md (sections 5 A-K: unbuilt graph node types, mzIdentML wiring, still-flat scalars, unclassified empty fields, unread formats, uncalibrated modalities, call sites 161-168, passes 2-3, chemistry beyond rings, hygiene, deployment). Read with docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md (measured results), docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md (cross-modal links and auto-run), docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md (release and deployment) and docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md.
