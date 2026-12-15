@@ -134,3 +134,8 @@ FINDINGS (open):
 - Sonar EK80 against echopype: shape agrees (spread 0.3 dB) but a constant offset per channel (29.3 dB, 37.5 dB): a calibration term we do not apply.
 Storage (operator approved): ESC-50 2 whole clips per class; COCO first 50 images by id with all their labels; BCI subjects 1–10; radar walking recording removed (its results above stand); target/debug deleted (6.2 -> 19 GB free). MOT17: whole sequences 09 (fixed camera) and 10 (moving). Sonar: XTF (2, BSD-3, cabinx/xtf_data_analyze), RDI PD0 (2) and ad2cp (dolfyn, via LFS).
 Rule for downloads from now: whole-file SAMPLES; size the total first and say it.
+
+## 13. Object detection EXISTS (correction: §34, §36, §37, inventory notes and replies saying "no detector" were wrong)
+tools/visual-mcp: yolov8n detect / segment / pose weights, ultralytics + torch in its .venv; tools yolo_detect, yolo_graph, yolo_segment, pose_detect, depth_graph. FIXED: it called the system python3 (no ultralytics), read weights from the start folder, and killed inference at 120 s. Measured (tools/calibration/sweep_detector.py, confidence 0.25, IoU 0.5, COCO 50): 192 of 283 reported correct (68 %), 192 of 362 labelled found (53 %).
+Operator decision needed: detections carry the model's `confidence` number (30 places in visual-mcp); your no-confidence rule would replace it with a judged yes/no per box, or keep it as the detector's measured output under another name.
+Open: video tracking not wired; image pipeline's own `detect_objects` flag vs the tool (one owner: the tool).

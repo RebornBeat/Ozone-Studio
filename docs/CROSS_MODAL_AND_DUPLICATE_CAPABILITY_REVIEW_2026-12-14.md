@@ -28,7 +28,7 @@ tools/graph-mcp/server.mjs routes by extension. It has no entry for .gb / .gbk, 
 | need | owner | used by |
 |---|---|---|
 | speech / sound from video | audio, sound, voice | video, text |
-| frames, objects from video | image (detector not built) | video |
+| frames, objects in images and video | tools/visual-mcp (YOLOv8 detect / segment / pose, depth) feeding the image graph | image, video (tracking not wired) |
 | geometry / mesh | 3D | CAD, depth, kinematics, image-to-3D later |
 | signals (spectra, filters) | (none yet: see §2) | EEG, BCI, IMU, haptic, radar, sonar, electromagnetic, audio |
 | coordinates / geodesy | geospatial | radar, EM propagation |

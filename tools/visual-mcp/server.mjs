@@ -44,6 +44,7 @@
 
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import { recordStudy, summaries } from "../shared/study_record.mjs";
@@ -251,6 +252,12 @@ function loadDetectionRegistry() {
   }
 }
 
+// MODEL BACKENDS (2026-12-14): the environment beside this server holds ultralytics and torch (the system python3 does not); weights are
+// read from this folder whatever directory the host was started in; inference has no time limit (a slow run finishes, it is not killed).
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const VENV_PYTHON = path.join(HERE, ".venv", "bin", "python");
+const MODEL_PYTHON = process.env.OZONE_YOLO_PYTHON ?? (fs.existsSync(VENV_PYTHON) ? VENV_PYTHON : "python3");
+
 // Registry entries predate the "kind" field (registry_version 0.1.0) —
 // undefined defaults to "detection" so existing yolov8n/yolov5n entries
 // keep working unchanged.
@@ -287,8 +294,8 @@ function runYolo(pngPath, modelName, confidence) {
       "        })",
       'print(json.dumps({"ok": True, "model": "' + modelName + '", "detections": dets}))',
     ].join("\n");
-    const yoloPython = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(yoloPython, ["-c", script, pngPath], { timeout: 120000 });
+    const yoloPython = MODEL_PYTHON;
+    const child = spawn(yoloPython, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -338,8 +345,8 @@ function runDepth(pngPath, modelId, boxes) {
       '        regions.append({"median": None, "mean": None})',
       'print(json.dumps({"ok": True, "width": int(arr.shape[1]), "height": int(arr.shape[0]), "min": float(arr.min()), "max": float(arr.max()), "mean": round(float(arr.mean()), 2), "regions": regions}))',
     ].join("\n");
-    const yoloPython = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(yoloPython, ["-c", script, pngPath], { timeout: 120000 });
+    const yoloPython = MODEL_PYTHON;
+    const child = spawn(yoloPython, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -386,8 +393,8 @@ function runOcr(pngPath) {
       "        })",
       'print(json.dumps({"ok": True, "regions": regions}))',
     ].join("\n");
-    const pyBin = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(pyBin, ["-c", script, pngPath], { timeout: 60000 });
+    const pyBin = MODEL_PYTHON;
+    const child = spawn(pyBin, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -429,8 +436,8 @@ function runFaces(pngPath) {
       '    out.append({"bounding_box": [int(x), int(y), int(w), int(h)]})',
       'print(json.dumps({"ok": True, "faces": out}))',
     ].join("\n");
-    const pyBin = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(pyBin, ["-c", script, pngPath], { timeout: 30000 });
+    const pyBin = MODEL_PYTHON;
+    const child = spawn(pyBin, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -485,8 +492,8 @@ function runShapes(pngPath) {
       "        break",
       'print(json.dumps({"ok": True, "lines": line_out, "shapes": shape_out, "edge_pixel_count": int(np.count_nonzero(edges))}))',
     ].join("\n");
-    const pyBin = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(pyBin, ["-c", script, pngPath], { timeout: 30000 });
+    const pyBin = MODEL_PYTHON;
+    const child = spawn(pyBin, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -528,8 +535,8 @@ function runPose(pngPath) {
       "        people.append({'bounding_box': box, 'keypoints': pts})",
       "print(json.dumps({'ok': True, 'detected': len(people) > 0, 'people': people}))",
     ].join("\n");
-    const pyBin = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(pyBin, ["-c", script, pngPath], { timeout: 120000 });
+    const pyBin = MODEL_PYTHON;
+    const child = spawn(pyBin, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -596,8 +603,8 @@ function runImageSize(pngPath) {
       "im = Image.open(sys.argv[1])",
       'print(json.dumps({"ok": True, "width": im.size[0], "height": im.size[1]}))',
     ].join("\n");
-    const pyBin = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(pyBin, ["-c", script, pngPath], { timeout: 30000 });
+    const pyBin = MODEL_PYTHON;
+    const child = spawn(pyBin, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -678,8 +685,8 @@ function runYoloSeg(pngPath, modelName, confidence) {
       "        dets.append(entry)",
       'print(json.dumps({"ok": True, "model": "' + modelName + '", "detections": dets}))',
     ].join("\n");
-    const pyBin = process.env.OZONE_YOLO_PYTHON ?? "python3";
-    const child = spawn(pyBin, ["-c", script, pngPath], { timeout: 120000 });
+    const pyBin = MODEL_PYTHON;
+    const child = spawn(pyBin, ["-c", script, pngPath], { cwd: HERE });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });

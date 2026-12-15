@@ -4,7 +4,7 @@ downloads -> audit (tools/calibration/audit_data.py) -> read last measurements (
 ## B. Before you run the host
 rebuild every changed pipeline incl. general and consciousness -> build the host (release) -> self-check without starting it -> you run from the REPO ROOT: ./target/release/ozone-studio.
 ## C. Measure what the new downloads make possible
-all BCI subjects; whistle tracker on whole minutes; sound classes (ESC-50); object detection ground truth (COCO, MOT17: needed before a detector); E57, SEG-Y, KMALL, C3D, mzIdentML, pbmc3k, GDAL files (most have NO reader yet); text entities (WNUT17) for the nominators; five new radar conditions.
+all BCI subjects; whistle tracker on whole minutes; sound classes (ESC-50); the existing YOLO detector (measured: 68 % of reported correct, 53 % of labelled found on 50 COCO images; video tracking to wire, MOT17 to measure it); E57, SEG-Y, KMALL, C3D, mzIdentML, pbmc3k, GDAL files (most have NO reader yet); text entities (WNUT17) for the nominators; five new radar conditions.
 ## D. Readers still to write (STATE_CAPTURE §8.4 B)
 sonar formats (KMALL, XTF, SEG-Y, ADCP), E57, NetCDF, C3D check, mzIdentML, single-cell / matrix, PCD binary_compressed, file kinds still refused (MODALITY_ACTION_INVENTORY), routing table entries (operator decision).
 ## E. Needs the live host
