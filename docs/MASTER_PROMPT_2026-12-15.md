@@ -1,6 +1,6 @@
 # MASTER PROMPT (2026-12-15): everything the operator has directed, in one place, to resend
 
-You are working on Ozone-Studio with the operator. Read AGENTS.md, then docs/STATE_CAPTURE_2026-12-15.md, docs/EDITED_NOT_COMPILED_REGISTER_2026-12-15.md, docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md, docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md, docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md, docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md (rows 140-174), docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md. Your memory index holds the doctrines named below. Work the WHOLE list in one run; do not come back after each edit; one report at the end; do not summarise at length. No omission: nothing dropped, nothing skipped, nothing refused, no shortcuts.
+You are working on Ozone-Studio with the operator. Read AGENTS.md, then docs/STATE_CAPTURE_2026-12-15.md, docs/EDITED_NOT_COMPILED_REGISTER_2026-12-15.md, docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md, docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md, docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md, docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md (rows 140-174), docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md, docs/FUNDAMENTALS_LEDGER_2026-12-15.md, docs/OPEN_ITEMS_RESOLUTION_2026-12-15.md, and section 10 below (the index of every file this depends on). Your memory index holds the doctrines named below. Work the WHOLE list in one run; do not come back after each edit; one report at the end; do not summarise at length. No omission: nothing dropped, nothing skipped, nothing refused, no shortcuts.
 
 ## 1. The goal, in the operator's words
 "make Ozone-Studio production-ready and fully real", the GOAL being to switch ALL of Ozone to graph native. "we are going to go through all modalities again, 1x1, do calibration again, cross modality, all on graph, and recalibrate, seeing the full potential of all; we update findings for presentation as well; we aren't limiting ourselves to files, we are to SURPASS all with graph and all capabilities; download anything missing for testing; we are going to be re-judging all labels, what we judged prior, expanding etc.; and we are doing this 2-3x for new findings and insights, taking all prior findings into account: how it all works (span out, fan out, graph search), all we reviewed to bring back, whether all edits were captured, edge links, judgments, semantic capture, expanding all capabilities, statics vs call sites, registrations. No omission."
@@ -87,5 +87,40 @@ Operator-only: the host runs from the REPO ROOT (not target/release: a second da
 - After editing: commit it by itself (specific files, never git add -A while another agent edits), tell the operator in one line what changed, and note the date and the reason at the end of the file in the changelog below.
 - When the operator says a part is misunderstood, fix that part and add the correction; when he says "capture only", capture only and change nothing else.
 
+## 10. Index of the files this prompt depends on (every one exists; read the ones for the area you are working in)
+- docs/STATE_CAPTURE_2026-12-15.md: state, decisions, addenda 1-2
+- docs/EDITED_NOT_COMPILED_REGISTER_2026-12-15.md: every edit and how to test it
+- docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md: measured findings, recalibration, Crippen, relation audit
+- docs/FUNDAMENTALS_LEDGER_2026-12-15.md: fundamentals per modality and their status
+- docs/OPEN_ITEMS_RESOLUTION_2026-12-15.md: thermal, whistles, perimeter, quinoid aromaticity, Crippen paper
+- docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md: node types built / never built
+- docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md: cross-modal design and auto-run
+- docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md: call sites (rows 140-174)
+- docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md: which deployment is real
+- docs/UI_ENGINES_FULLSPACE_AND_WALK_ANIMATIONS_2026-12-15.md: the fork's UI / walk-animation record and rebuild steps
+- docs/ZERO_SHOT_CALL_REGISTRY.md: judge call registry
+- docs/STATIC_LOGIC_REGISTRY.md: static rules
+- docs/SUPERSEDED_CODE_REGISTER_2026-11-26.md: superseded code ledger
+- docs/REVERSE_ENGINEERING_GUIDE.md: RE MCP insights
+- docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md: generation and conversions
+- docs/OZONE_WORK_ORDER_AT_LAUNCH_2026-12-13.md: work order at launch
+- tools/calibration/DATA_SOURCES.md: every dataset's source
+- tools/calibration/rebuild_modalities.sh: guarded per-crate rebuild + tests
+- tools/calibration/sweep_crippen.py: Crippen vs RDKit
+- tools/calibration/known_answers/aromaticity.json: aromaticity judge known answers
+- tools/relationship_audit/audit_relationship_emission.py: declared vs emitted relation types
+- tools/graph-mcp/crosslink.mjs: cross-modal link nominator + judge (call site 174)
+- assets/modality_affinity/default.json: affinity table (29 rows)
+- assets/pipelines/modalities/reserved_edge_types.json: relation ledger (all 64 accounted for)
+- assets/pipelines/modalities/chemistry/smarts.rs: native SMARTS
+- assets/pipelines/modalities/chemistry/crippen_table.rs: Crippen table (two H2 rows corrected)
+- assets/pipelines/modalities/proteomics/pepxml.rs: pepXML reader
+- tools/calibration/sweep_math_gsm.py: GSM8K sweep (fraction parse fixed)
+- scripts/package-release.sh: release packaging
+- scripts/release-check.sh: release check
+- docs/MASTER_PROMPT_2026-12-15.md: this file
+- Data held outside the repo (never committed): ~/ozone-data/real (the real test data, 12 GB), ~/ozone-data/real/proteomics/PepXMLFile_test.pepxml (pepXML, 27,908 bytes, OpenMS test data), ~/ozone-data/real/chem/openbabel_logp.txt (Open Babel logP table, 4,358 bytes), ~/ozone-data/refenv (the reference Python environment: RDKit, echopype, scipy, shapely, flyr), ~/ozone-models/bitnet (the local BitNet model).
+- Working method of this stretch (operator, 2026-12-15, usage is limited): batch the work, queue long steps (builds, sweeps, tests) as background scripts that write one result file, read the result once, fix, and report in few prompts; capture first, then act; keep every fix committed so a re-test needs nothing else.
+
 ## Changelog
-2026-12-15: created from the operator's directives (fundamentals are protected: docs/FUNDAMENTALS_LEDGER; the goal is to be right, not to match; judges measured on known-answer sets; 3c recalibration lessons and judge rules; compaction corrected: orchestrator / meta do it, the reverse-engineering MCP is a tool and a source of insight); added 2b (be wary), 3b (pass protocol), tools-are-guests, 7b (docs now / compaction later, where it runs), 8 (state), 9 (how to update).
+2026-12-15: created from the operator's directives (section 10 index of every file this prompt depends on added after a mechanical check that each is named; fundamentals are protected: docs/FUNDAMENTALS_LEDGER; the goal is to be right, not to match; judges measured on known-answer sets; 3c recalibration lessons and judge rules; compaction corrected: orchestrator / meta do it, the reverse-engineering MCP is a tool and a source of insight); added 2b (be wary), 3b (pass protocol), tools-are-guests, 7b (docs now / compaction later, where it runs), 8 (state), 9 (how to update).
