@@ -406,11 +406,25 @@ pub enum SpectralIndex {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// One band of the cube summarised over all its pixels (2026-12-15: measured by ReadMatCube and left in `measured`; now part of the analysis and the graph).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BandStatistic {
+    pub band: u32,
+    pub wavelength_nm: Option<f32>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)] pub mean: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)] pub std: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)] pub min: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)] pub max: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HyperspectralAnalysisResult {
     /// 2026-12-03: dated observations of the same scene, where the source states them
     #[serde(default)]
     pub temporal_observations: Vec<DatedObservation>,
+    /// per-band summaries over all pixels, where the source's reader measured them (MATLAB cube: every band)
+    #[serde(default)]
+    pub band_statistics: Vec<BandStatistic>,
     pub analysis_id: u64,
 
     // IMAGE PARAMETERS
@@ -1703,7 +1717,7 @@ impl PipelineExecutor {
             run_judge: bool,
         ) -> HyperspectralModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes", "radiance_values"]);
+    let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();
             let mut nodes: Vec<HyperspectralGraphNode> = Vec::new();
@@ -1826,6 +1840,25 @@ impl PipelineExecutor {
                 (mat.material_id, mid)
             }).collect();
 
+            // ── BAND STATISTICS NODES (2026-12-15): each band's summary over all pixels, joined to the scene ──
+            for bs in &analysis.band_statistics {
+                nodes.push(HyperspectralGraphNode {
+                    node_id,
+                    node_type: HyperspectralNodeType::BandStatisticsNode,
+                    content: format!("Band {}: mean {:.4} std {:.4} min {:.4} max {:.4}", bs.band, bs.mean, bs.std, bs.min, bs.max),
+                    dominant_wavelength_nm: bs.wavelength_nm,
+                    reflectance_mean: Some(bs.mean as f32),
+                    band_count: Some(bs.band),
+                    materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/Band/{}", project_id, graph_id, bs.band)),
+                    provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                    keywords: vec!["band".into(), format!("band{}", bs.band)],
+                    hotness_score: 0.0,
+                    ..Default::default()
+                });
+                edges.push(HyperspectralGraphEdge { edge_id, from_node: root_id, to_node: node_id, edge_type: HyperspectralEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                edge_id += 1; node_id += 1;
+            }
+
             // ── SPECTRAL SIGNATURE NODES ──
             let sig_node_ids: Vec<(u64, u64)> = analysis.spectral_signatures.iter().map(   /* 2026-11-26: every signature (the 200 cap removed) */|sig| {
                 let sid = node_id;
@@ -1835,10 +1868,14 @@ impl PipelineExecutor {
                 nodes.push(HyperspectralGraphNode {
                     node_id: sid,
                     node_type: HyperspectralNodeType::SpectralSignatureNode,
-                    content: format!("Spectral sig: bands={} mean_r={:.3} features={} materials={:?}",
-                        sig.reflectance_values.len(), mean_r,
+                    // the whole spectrum is on the node (reflectance, else the file's own radiance / counts), every band, so it is readable from the graph alone
+                    content: format!("Spectral sig{}: bands={} mean_r={:.3} features={} materials={:?}; {}=[{}]",
+                        sig.classification_label.as_ref().map(|l| format!(" {l}")).unwrap_or_default(),
+                        sig.reflectance_values.len().max(sig.radiance_values.as_ref().map_or(0, |r| r.len())), mean_r,
                         sig.absorption_features.len(),
-                        sig.identified_materials.first().map(|s| s.as_str()).unwrap_or("unknown")),
+                        sig.identified_materials.first().map(|s| s.as_str()).unwrap_or("unknown"),
+                        if sig.reflectance_values.is_empty() { "radiance" } else { "reflectance" },
+                        if sig.reflectance_values.is_empty() { sig.radiance_values.iter().flatten().map(|v| v.to_string()).collect::<Vec<_>>().join(",") } else { sig.reflectance_values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",") }),
                     pixel_location: sig.pixel_location,
                     geo_location: sig.geo_location,
                     reflectance_mean: Some(mean_r),
@@ -3415,7 +3452,9 @@ fn mat_cube_analysis(executor: &PipelineExecutor, path: &str, v: &serde_json::Va
     };
     Ok(HyperspectralAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("MATLAB cube {path}: {}×{}×{} ({})", n("rows"), n("cols"), n("bands"), v["class"].as_str().unwrap_or("")),
         band_count: n("bands"), spatial_width: n("cols"), spatial_height: n("rows"), spectral_range_nm: (f32::NAN, f32::NAN), spectral_resolution_nm: f32::NAN, spatial_resolution_m: f32::NAN,
-        spectral_signatures, material_map, ..Default::default() })
+        spectral_signatures, material_map,
+        band_statistics: v["band_stats"].as_array().map(|a| a.iter().map(|b| BandStatistic { band: b["band"].as_u64().unwrap_or(0) as u32, wavelength_nm: None, mean: b["mean"].as_f64().unwrap_or(f64::NAN), std: b["std"].as_f64().unwrap_or(f64::NAN), min: b["min"].as_f64().unwrap_or(f64::NAN), max: b["max"].as_f64().unwrap_or(f64::NAN) }).collect()).unwrap_or_default(),
+        ..Default::default() })
 }
 
 fn measure_spectra(items: &[SpectrumItem]) -> serde_json::Value {

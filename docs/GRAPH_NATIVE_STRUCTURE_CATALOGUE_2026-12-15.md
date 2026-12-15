@@ -37,6 +37,9 @@ Total: 603 declared, 244 never built.
 ## Built since this catalogue was started
 - chemistry: Ring, RingSystem, ConjugatedSystem, Scaffold nodes; FusedWith / SpiroWith / BridgedWith / SubstituentOn edges; atoms PartOf their groups, rings and scaffold; ring aromaticity nominated by the rule and judged where contested (charged or hypervalent ring atom). Checked on caffeine, naphthalene, spiro, bridged, aspirin, biphenyl.
 - thermal: RegionNode drawn from the region graph with parent edges; supplied records attach.
+- eeg: Band nodes, each channel joined to every band with its measured absolute and relative power on the edge (the graph alone answers which channels carry most alpha: O1, Oz, Iz).
+- math: the parsed expression tree is nodes and edges (Integral, Sum, Limit, Fraction, Root, Matrix, Quantifier with BindsVariable, Relation, SetOp, SetBuilder, Piecewise ... 20 declared types now constructible); structure parser never refuses, unread fragments kept and judged (call site 167).
+- hyperspectral: BandStatisticsNode per band (200 on Indian Pines); signature nodes carry the whole spectrum.
 
 ## Next, by what the source already states (already measured, so only the node is missing)
 eeg Band / Epoch / Connectivity (320 band powers measured); geospatial Topology / Boundary (adjacency measured, 314); hyperspectral BandStatistics (200 bands measured); sonar SideScanStripe / SubsurfaceFeature / Track; radar RangeDopplerCell / BeamPattern; math (20 expression structures: integral, derivative, sum, matrix ...); text (146 grammar structures); dna Motif / Domain; kinematics JointMoment / COMTrajectory; proteomics Peptide / Isoform / glycosylation / ubiquitination; BCI Electrode / BrainRegion / ERP / CSP; audio Beat / Note / Chord / Event; CAD SketchConstraint / DrawingAnnotation / JointGeometry; 3D Curve / SpatialRelationship.
