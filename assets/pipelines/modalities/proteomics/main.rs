@@ -2026,7 +2026,7 @@ async fn create_graph(
         nodes.push(ProteomicsGraphNode {
             node_id: nid, node_type: ProteomicsNodeType::PeptideNode,
             content: format!("Peptide {} residues {}-{} charge {} mass {:.4} Da score {} spectra {}{}{}", pe.sequence, pe.start_residue, pe.end_residue, pe.charge, pe.mass_da, pe.score, pe.spectrum_count, if pe.is_unique { " unique" } else { " shared" }, if mods.is_empty() { String::new() } else { format!(" mods [{}]", mods.join(", ")) }),
-            accession: None, gene_name: None, sequence_length: Some(pe.sequence.len() as u32), residue_position: Some(pe.start_residue), molecular_weight_da: Some(pe.mass_da), score: Some(pe.score as f32), abundance: None,
+            accession: None, gene_name: None, sequence_length: Some(pe.sequence.len() as u32), residue_position: Some(pe.start_residue), molecular_weight_da: Some(pe.mass_da), score: Some(pe.score), abundance: None,
             go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, properties: HashMap::new(), provisional: false, provisional_status: ProvisionalStatus::Validated,
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Peptide/{}", project_id, graph_id, pe.peptide_id)), created_by_step: None, updated_by_step: None, version: 1, version_notes: Vec::new(),
             keywords: vec!["peptide".into(), pe.sequence.to_lowercase()], embedding_hint: None, hotness_score: 0.0, source_chunk_index: None, source_start_char: None, source_end_char: None,
