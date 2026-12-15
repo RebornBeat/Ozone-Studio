@@ -72,6 +72,7 @@ pub fn read_osm_xml(path: &str) -> Result<Value, String> {
         let c: Vec<[f64; 2]> = pts.into_iter().flatten().collect();
         way_coords.insert(id.to_string(), c.clone());
         if t.is_empty() { continue; }   // an untagged way is relation geometry (used below), not a feature of its own
+        if c.len() < 2 { feats.push(json!({"type": "Feature", "id": format!("way/{id}"), "geometry": Value::Null, "properties": t, "geometry_absent": format!("a way needs at least two nodes to be a line; this one lists {}", c.len())})); continue; }
         let closed = c.len() >= 4 && c.first() == c.last();
         let g = if closed && is_area(&t) { json!({"type": "Polygon", "coordinates": [c]}) } else { json!({"type": "LineString", "coordinates": c}) };
         feats.push(json!({"type": "Feature", "id": format!("way/{id}"), "geometry": g, "properties": t}));

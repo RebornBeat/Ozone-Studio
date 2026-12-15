@@ -3594,7 +3594,24 @@ fn xml_geo_text_to_geojson(text: &str, kind: &str, path: &str) -> Result<serde_j
             if lost > 0 { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": nm}, "geometry_absent": format!("{lost} of this placemark's geometries have too few coordinates")})); }
             else if feats.len() == before.0 { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": nm}, "geometry_absent": "the placemark holds no Point, LineString or Polygon"})); }
         }
-        for tag in ["GroundOverlay", "NetworkLink", "Model", "Track"] {
+        // a GroundOverlay states where an image lies: its LatLonBox (north / south / east / west) or its four-corner LatLonQuad is a polygon on the globe (as OGR reads it).
+        // The rotation the box states is kept as a property, not applied; the image reference is kept too. An overlay with neither is named as not geographic.
+        let mut overlays = Vec::new(); root.descendants("GroundOverlay", &mut overlays);
+        let mut unplaced: Vec<String> = Vec::new();
+        for o in overlays {
+            let edge = |k: &str| o.child("LatLonBox").and_then(|b| b.child(k)).and_then(|v| v.text.trim().parse::<f64>().ok());
+            let props = serde_json::json!({"name": name_of(o), "kml": "GroundOverlay", "image": o.child("Icon").and_then(|i| i.child("href")).map(|h| h.text.trim().to_string()),
+                "rotation_deg": o.child("LatLonBox").and_then(|b| b.child("rotation")).and_then(|v| v.text.trim().parse::<f64>().ok())});
+            let mut quad = Vec::new(); o.descendants("LatLonQuad", &mut quad);
+            if let (Some(n), Some(so), Some(e), Some(w)) = (edge("north"), edge("south"), edge("east"), edge("west")) {
+                feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[w, so], [e, so], [e, n], [w, n], [w, so]]]}, "properties": props}));
+            } else if let Some(c) = quad.first().map(|q| coords(q)).filter(|c| c.len() == 4) {
+                let mut ring = c.clone(); ring.push(c[0].clone());
+                feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]}, "properties": props}));
+            } else { unplaced.push(name_of(o).unwrap_or_default()); }
+        }
+        for name in unplaced { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": name}, "geometry_absent": "a KML GroundOverlay with neither a LatLonBox nor a LatLonQuad states no place"})); }
+        for tag in ["NetworkLink", "Model", "Track"] {
             let mut found = Vec::new(); root.descendants(tag, &mut found);
             for e in found { feats.push(serde_json::json!({"type": "Feature", "geometry": null, "properties": {"name": name_of(e)}, "geometry_absent": format!("a KML {tag} is not a vector geometry and is not read")})); }
         }
