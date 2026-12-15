@@ -851,6 +851,8 @@ pub enum EEGEdgeType {
     // Structural
     Contains,
     RecordedBy,
+    /// a channel carries power in a frequency band (the measured absolute and relative power are on the edge)
+    HasBand,
     // Temporal
     Precedes,
     Follows,
@@ -2395,6 +2397,29 @@ async fn create_graph(
         }
 
         node_id_counter += 1;
+    }
+
+    // Create band nodes: one per frequency band the recording was measured in; a channel is joined to each band it has power in, the measured values on the edge
+    // (the same numbers also stay on the channel node: nothing is moved, only made traversable)
+    {
+        let mut band_node: HashMap<String, u64> = HashMap::new();
+        let channel_node: HashMap<String, u64> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.label.clone(), n.node_id)).collect();
+        for b in &analysis.band_powers {
+            let key = format!("{}|{}|{}", b.band.name, b.band.low_freq, b.band.high_freq);
+            let band_id = *band_node.entry(key).or_insert_with(|| {
+                let id = node_id_counter; node_id_counter += 1;
+                let mut props = HashMap::new();
+                props.insert("low_hz".to_string(), Value::from(b.band.low_freq)); props.insert("high_hz".to_string(), Value::from(b.band.high_freq));
+                nodes.push(EEGGraphNode { node_id: id, node_type: EEGNodeType::Band, label: b.band.name.clone(), content: format!("{} band {}–{} Hz", b.band.name, b.band.low_freq, b.band.high_freq), time_range: b.time_window.clone(), channels: vec![], properties: props, annotations: vec![] });
+                edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: rec_node_id, to_node: id, edge_type: EEGEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+                id
+            });
+            if let Some(&ch) = channel_node.get(&b.channel) {
+                let mut props = HashMap::new();
+                props.insert("absolute_power".to_string(), Value::from(b.absolute_power)); props.insert("relative_power_percent".to_string(), Value::from(b.relative_power));
+                edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: ch, to_node: band_id, edge_type: EEGEdgeType::HasBand, weight: 1.0, properties: props });
+            }
+        }
     }
 
     // Create event nodes
