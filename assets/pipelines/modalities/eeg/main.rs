@@ -20,6 +20,8 @@
 
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records;
+#[path = "../../shared/electrodes.rs"]
+mod electrodes; // 2026-12-15: 10-20 / 10-10 electrode names -> cortical area and side
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod gdf;   // 2026-11-27: native GDF 2.x reader
@@ -814,6 +816,8 @@ pub struct EEGGraphNode {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum EEGNodeType {
+    /// the cortical area an electrode name states (10-20 / 10-10 convention): frontal, central, parietal, occipital, temporal and the mixed areas
+    BrainRegion,
     /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
     SuppliedRecord,
     Recording,
@@ -851,6 +855,8 @@ pub enum EEGEdgeType {
     // Structural
     Contains,
     RecordedBy,
+    /// a channel sits over a cortical area (stated by its 10-20 / 10-10 name; the side is on the edge)
+    LocatedIn,
     /// a channel carries power in a frequency band (the measured absolute and relative power are on the edge)
     HasBand,
     // Temporal
@@ -2419,6 +2425,23 @@ async fn create_graph(
                 props.insert("absolute_power".to_string(), Value::from(b.absolute_power)); props.insert("relative_power_percent".to_string(), Value::from(b.relative_power));
                 edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: ch, to_node: band_id, edge_type: EEGEdgeType::HasBand, weight: 1.0, properties: props });
             }
+        }
+    }
+
+    // Create brain-region nodes: one per area the channel NAMES state (10-20 / 10-10); a channel whose name is not the system's is placed nowhere
+    {
+        let mut region_node: HashMap<&'static str, u64> = HashMap::new();
+        let placed: Vec<(u64, electrodes::Placement)> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).filter_map(|n| electrodes::place(&n.label).map(|p| (n.node_id, p))).collect();
+        for (ch, p) in placed {
+            let rid = *region_node.entry(p.region).or_insert_with(|| {
+                let id = node_id_counter; node_id_counter += 1;
+                let mut props = HashMap::new(); props.insert("basis".to_string(), Value::from("10-20 / 10-10 electrode naming convention"));
+                nodes.push(EEGGraphNode { node_id: id, node_type: EEGNodeType::BrainRegion, label: p.region.to_string(), content: format!("Cortical area: {} (from electrode names)", p.region), time_range: None, channels: vec![], properties: props, annotations: vec![] });
+                edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: rec_node_id, to_node: id, edge_type: EEGEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+                id
+            });
+            let mut props = HashMap::new(); props.insert("hemisphere".to_string(), Value::from(p.hemisphere)); props.insert("electrode".to_string(), Value::from(p.label.clone()));
+            edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: ch, to_node: rid, edge_type: EEGEdgeType::LocatedIn, weight: 1.0, properties: props });
         }
     }
 

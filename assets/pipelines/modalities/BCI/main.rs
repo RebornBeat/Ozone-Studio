@@ -32,6 +32,8 @@ mod link_handler;
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../shared/electrodes.rs"]
+mod electrodes; // 2026-12-15: 10-20 / 10-10 electrode names -> cortical area and side
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -1702,6 +1704,56 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         sig_node_ids.insert(sig.signal_id, sid);
         edges.push(BCIGraphEdge { edge_id, from_node: root_id, to_node: sid, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; node_id += 1;
+    }
+
+    // ── ELECTRODE AND BRAIN-REGION NODES (2026-12-15, EDITED not compiled; both types were declared and never built) ──
+    // One electrode per distinct channel; its signals are PartOf it; it is PartOf the region the SOURCE states (`electrode_location`) or, failing that, the area its 10-20 / 10-10
+    // name states. A channel with neither is joined to no region.
+    {
+        let mut electrode_of: HashMap<String, u64> = HashMap::new();
+        let mut region_of: HashMap<String, u64> = HashMap::new();
+        for sig in &analysis.neural_signals {
+            let Some(&sn) = sig_node_ids.get(&sig.signal_id) else { continue };
+            let en = match electrode_of.get(&sig.channel_id) {
+                Some(&n) => n,
+                None => {
+                    let en = node_id; node_id += 1;
+                    let placed = electrodes::place(&sig.channel_id);
+                    nodes.push(BCIGraphNode { node_id: en, node_type: BCINodeType::ElectrodeNode,
+                        content: format!("Electrode {}{}", sig.channel_id, placed.as_ref().map(|p| format!(" ({} {}, from its 10-20 / 10-10 name)", p.region, p.hemisphere)).unwrap_or_default()),
+                        channel_id: Some(sig.channel_id.clone()),
+                        materialized_path: Some(format!("/Modalities/BCI/Project_{}/Graph_{}/Electrode/{}", project_id, graph_id, sig.channel_id)),
+                        provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["electrode".into(), sig.channel_id.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+                    edges.push(BCIGraphEdge { edge_id, from_node: root_id, to_node: en, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    edge_id += 1;
+                    let (region, basis) = match (&sig.electrode_location, placed.as_ref()) {
+                        (Some(r), _) => (Some(format!("{r:?}")), "stated by the source"),
+                        (None, Some(p)) => (Some(p.region.to_string()), "10-20 / 10-10 electrode naming convention"),
+                        _ => (None, ""),
+                    };
+                    if let Some(region) = region {
+                        let rn = match region_of.get(&region) {
+                            Some(&n) => n,
+                            None => {
+                                let rn = node_id; node_id += 1;
+                                nodes.push(BCIGraphNode { node_id: rn, node_type: BCINodeType::BrainRegionNode, content: format!("Brain region: {region}"), brain_region: Some(region.clone()),
+                                    materialized_path: Some(format!("/Modalities/BCI/Project_{}/Graph_{}/Region/{}", project_id, graph_id, region.replace(' ', "_"))),
+                                    provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["region".into(), region.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+                                edges.push(BCIGraphEdge { edge_id, from_node: root_id, to_node: rn, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                                edge_id += 1;
+                                region_of.insert(region.clone(), rn); rn
+                            }
+                        };
+                        let mut pr = HashMap::new(); pr.insert("basis".to_string(), serde_json::json!(basis));
+                        edges.push(BCIGraphEdge { edge_id, from_node: en, to_node: rn, edge_type: BCIEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() });
+                        edge_id += 1;
+                    }
+                    electrode_of.insert(sig.channel_id.clone(), en); en
+                }
+            };
+            edges.push(BCIGraphEdge { edge_id, from_node: sn, to_node: en, edge_type: BCIEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+        }
     }
 
     // ── SPIKE UNIT NODES ──
