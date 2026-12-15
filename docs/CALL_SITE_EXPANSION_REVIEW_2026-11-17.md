@@ -186,3 +186,4 @@ Still to do for rows 122–124 (guide §6): drift tests; a live observation of e
 | 163 | network host identity behind a shared MAC / a gateway | rule: MAC with one IP is the host's, shared is tagged | judge "is this address the gateway?" with the capture's evidence | OPEN |
 | 164 | geospatial feature-level value (population) on a multi-part feature | rule: largest part | judge or a feature node owning its parts (preferred: graph) | OPEN |
 | 165 | thermal region typing (what a hot component is) | untyped region | nominate from shape / temperature; judge | OPEN |
+| 166 | radar: "is this one body?" (moving echoes within 1 m of each other) and window movement gate (25 mm excursion) | rules, measured on 10 recordings | rule NOMINATES; judge confirms body count and movement per window | OPEN (rule stands until the host judge runs) |

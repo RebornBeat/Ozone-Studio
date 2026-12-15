@@ -129,7 +129,12 @@ pub fn analyze(path: &str, sample_rate_hz: f64, carrier_hz: f64, rx: usize, l: &
         }
         let velocity: Vec<f64> = displacement_mm.windows(2).map(|w| w[1] - w[0]).collect();   // the difference lifts the pulse above breathing
         // a window in which the surface travelled further than a chest does is body movement, not vital signs
+        // a body at one range gives a few moving echoes within about half a metre (every seated recording held: 1-3 echoes, 0.0-0.5 m); echoes spread over
+        // more than a body's depth mean the surface being followed is not one chest (rocking: 17 echoes over 3.6 m). Every window of such a subject is movement.
+        let spread_m = range_of(g.last().unwrap().0) - range_of(g[0].0);
+        let spread_moves = spread_m > BODY_DEPTH_M;
         let still = |centre_s: f64| -> bool {
+            if spread_moves { return false; }
             let (a, b) = (((centre_s - 15.0) * fs).max(0.0) as usize, (((centre_s + 15.0) * fs) as usize).min(frames));
             let (lo, hi) = displacement_mm[a..b].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, &v| (m.0.min(v), m.1.max(v)));
             hi - lo <= MOVED_MM
@@ -143,12 +148,13 @@ pub fn analyze(path: &str, sample_rate_hz: f64, carrier_hz: f64, rx: usize, l: &
             "echoes": g.iter().map(|&(k, db)| serde_json::json!({"range_m": range_of(k), "db": db})).collect::<Vec<_>>(),
             "breathing_per_min": kept(&breathing), "pulse_per_min": kept(&pulse),
             "windows": breathing.len(), "windows_with_body_movement": moved,
+            "moving_echo_spread_m": spread_m, "movement_basis": if spread_moves { format!("the subject's moving echoes spread over {spread_m:.2} m (more than {BODY_DEPTH_M} m): not one chest, every window is movement") } else { format!("window excursion above {MOVED_MM} mm") },
             "breathing_windows": breathing, "pulse_windows": pulse, "displacement_mm": displacement_mm,
         })
     }).collect();
     Ok(serde_json::json!({
         "method": "range transform of chirp-averaged frames; moving echoes = peaks of each bin's variation over time; echoes within SUBJECT_GAP_M form one subject (range = its nearest echo); displacement = phase of frame-to-frame products at its strongest echo; strongest line in 0.1–0.6 Hz (breathing) and 0.8–2.5 Hz (pulse, from the displacement difference), 30 s windows every 5 s; medians over windows without body movement",
-        "settings": {"echo_db_below_strongest": ECHO_DB, "subject_gap_m": SUBJECT_GAP_M, "body_movement_mm": MOVED_MM},
+        "settings": {"echo_db_below_strongest": ECHO_DB, "subject_gap_m": SUBJECT_GAP_M, "body_movement_mm": MOVED_MM, "body_depth_m": BODY_DEPTH_M},
         "frames": frames, "duration_s": frames as f64 * l.frame_period_s, "range_bin_m": bin_m, "subjects": subjects,
         "not_judged": "two people closer than the subject gap read as one; a still reflector moved by someone else can appear as a subject" }))
 }
@@ -156,6 +162,8 @@ pub fn analyze(path: &str, sample_rate_hz: f64, carrier_hz: f64, rx: usize, l: &
 pub const ECHO_DB: f64 = 12.0;
 pub const SUBJECT_GAP_M: f64 = 0.45;
 pub const MOVED_MM: f64 = 25.0;
+/// Moving echoes of one body lie within this depth (rule; the call site is registry row 166: the judge confirms "is this one body?").
+pub const BODY_DEPTH_M: f64 = 1.0;
 
 #[cfg(test)]
 mod tests {
