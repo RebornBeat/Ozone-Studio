@@ -12,7 +12,11 @@ pub const MIN_DURATION_S: f64 = 0.08;
 /// Highest frequency change a contour may make between two frames, per second (Hz/s).
 pub const MAX_SLOPE_HZ_PER_S: f64 = 100_000.0;
 
-pub fn contours(x: &[f32], sample_rate_hz: u32) -> Vec<Contour> {
+pub fn contours(x: &[f32], sample_rate_hz: u32) -> Vec<Contour> { contours_with(x, sample_rate_hz, SNR_DB, MIN_DURATION_S, None) }
+
+/// The same with the two thresholds stated by the caller (calibration against annotated recordings sets them; the defaults above are only where it started).
+/// `band_hz` limits where peaks are looked for (the frequencies the sound being sought can lie in); None = every bin up to Nyquist.
+pub fn contours_with(x: &[f32], sample_rate_hz: u32, snr_db: f64, min_duration_s: f64, band_hz: Option<(f64, f64)>) -> Vec<Contour> {
     let sr = sample_rate_hz as f64;
     // a window of 5–11 ms: the power of two at or above 5 ms
     let n = ((0.005 * sr) as usize).next_power_of_two().max(256);
@@ -31,6 +35,7 @@ pub fn contours(x: &[f32], sample_rate_hz: u32) -> Vec<Contour> {
     // each bin's background = its median over the whole recording (steady tones and hum are background)
     let background: Vec<f32> = (0..bins).map(|k| { let mut c: Vec<f32> = (0..frames).map(|f| power[f * bins + k]).collect(); let m = c.len() / 2; *c.select_nth_unstable_by(m, f32::total_cmp).1 }).collect();
     let bin_hz = sr / n as f64;
+    let (lo_bin, hi_bin) = match band_hz { Some((lo, hi)) => (((lo / bin_hz).floor() as usize).max(2), ((hi / bin_hz).ceil() as usize).min(bins - 1)), None => (2, bins - 1) };
     let step_bins = ((MAX_SLOPE_HZ_PER_S * hop as f64 / sr) / bin_hz).ceil().max(1.0);
     struct Track { points: Vec<(usize, f64)>, last: usize }
     let (mut open, mut done): (Vec<Track>, Vec<Track>) = (Vec::new(), Vec::new());
@@ -38,7 +43,7 @@ pub fn contours(x: &[f32], sample_rate_hz: u32) -> Vec<Contour> {
         let p = &power[f * bins..(f + 1) * bins];
         let above = |k: usize| (p[k] - background[k]) as f64;
         // local maxima that stand out, strongest first; a parabola through the three bins gives the frequency
-        let mut peaks: Vec<(f64, f64)> = (2..bins - 1).filter(|&k| above(k) >= SNR_DB && p[k] > p[k - 1] && p[k] >= p[k + 1]).map(|k| {
+        let mut peaks: Vec<(f64, f64)> = (lo_bin..hi_bin).filter(|&k| above(k) >= snr_db && p[k] > p[k - 1] && p[k] >= p[k + 1]).map(|k| {
             let (a, b, c) = (p[k - 1] as f64, p[k] as f64, p[k + 1] as f64);
             let d = if (a - 2.0 * b + c).abs() > 1e-9 { 0.5 * (a - c) / (a - 2.0 * b + c) } else { 0.0 };
             (k as f64 + d, above(k))
@@ -63,7 +68,7 @@ pub fn contours(x: &[f32], sample_rate_hz: u32) -> Vec<Contour> {
     let mut out: Vec<Contour> = done.into_iter().filter_map(|t| {
         let (a, b) = (time(t.points[0].0), time(t.last));
         // long enough, and present in most of its frames (chance peaks chained through gaps are not a tone)
-        if b - a < MIN_DURATION_S || t.points.len() * 4 < (t.last - t.points[0].0 + 1) * 3 { return None; }
+        if b - a < min_duration_s || t.points.len() * 4 < (t.last - t.points[0].0 + 1) * 3 { return None; }
         let points: Vec<(f64, f64)> = t.points.iter().map(|&(f, k)| (time(f), k * bin_hz)).collect();
         let low_hz = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
         let high_hz = points.iter().map(|p| p.1).fold(0.0, f64::max);

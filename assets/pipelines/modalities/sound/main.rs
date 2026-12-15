@@ -76,6 +76,14 @@ pub enum SoundReconstructionAction {
         decompose_units: bool,
         reconstruct_scene: bool,
         extract_signatures: bool,
+        /// whistle tracker thresholds: dB above each bin's own median, and the shortest contour kept (seconds). Absent = the defaults the tracker started from.
+        #[serde(default)]
+        tonal_snr_db: Option<f64>,
+        #[serde(default)]
+        tonal_min_duration_s: Option<f64>,
+        /// frequencies the tracker looks in, Hz (lowest, highest): the band of the sound sought (a bottlenose whistle lies below about 30 kHz; the recording's Nyquist is far higher). Absent = every bin.
+        #[serde(default)]
+        tonal_band_hz: Option<(f64, f64)>,
     },
     /// Create graph from analysis result
     CreateGraph {
@@ -2290,7 +2298,7 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
             }).collect();
             Ok(SoundReconstructionOutput { success: true, query_result: Some(serde_json::json!({"spec": acoustics::ACOUSTICS_SPEC, "file": file_path, "sample_rate_hz": m.sr, "channels_mixed_to_mono": m.channels, "codec": m.codec, "decode_errors": m.decode_errors, "duration_s": m.x.len() as f64 / m.sr as f64, "windows": rows, "note": "absent fields were not measurable on that window; no class/species is claimed"})), ..Default::default() })
         }
-        SoundReconstructionAction::Analyze { data, detect_vocalizations, identify_species, decompose_units, reconstruct_scene, extract_signatures } => {
+        SoundReconstructionAction::Analyze { data, detect_vocalizations, identify_species, decompose_units, reconstruct_scene, extract_signatures, tonal_snr_db, tonal_min_duration_s, tonal_band_hz } => {
             // NATIVE analysis (2026-11-24): decode any supported container, detect events, MEASURE each. It does NOT guess species/vocalization units/scenes — those need a trained native detector
             // (docs/SOUND_MODALITY_AUDIT_AND_NATIVE_PLAN_2026-11-24.md §5); a request for them is recorded in `processing_notes` as not performed.
             let (path, tef, kind) = match &data {
@@ -2318,9 +2326,9 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
             }).collect();
             let mut notes = vec![format!("decoded {} ({} ch mixed to mono, {} Hz{}, {} decode errors); spec {}", m.codec, m.channels, sr, if tef > 1.0 { format!(", time-expansion ×{tef}") } else { String::new() }, m.decode_errors, acoustics::ACOUSTICS_SPEC), format!("{} events found by energy threshold (floor = 10th percentile of 10 ms frame levels, +12 dB); band edges / peak / rms measured; `biotic` is not determined", events.len())];
             let tonal_contours = if detect_vocalizations {
-                let mut c = tonal::contours(&m.x, m.sr);
+                let mut c = tonal::contours_with(&m.x, m.sr, tonal_snr_db.unwrap_or(tonal::SNR_DB), tonal_min_duration_s.unwrap_or(tonal::MIN_DURATION_S), tonal_band_hz);
                 if tef > 1.0 { for t in &mut c { t.start_s /= tef; t.end_s /= tef; t.low_hz *= tef; t.high_hz *= tef; for p in &mut t.points { p.0 /= tef; p.1 *= tef; } } }
-                notes.push(format!("{} tonal contour(s): spectral peaks {} dB above each bin's median, at least {} s; clicks and noise are not contours", c.len(), tonal::SNR_DB, tonal::MIN_DURATION_S));
+                notes.push(format!("{} tonal contour(s): spectral peaks {} dB above each bin's median, at least {} s; clicks and noise are not contours", c.len(), tonal_snr_db.unwrap_or(tonal::SNR_DB), tonal_min_duration_s.unwrap_or(tonal::MIN_DURATION_S)));
                 c
             } else { Vec::new() };
             if let Some((declared, present)) = truncated { notes.push(format!("THE FILE IS TRUNCATED: it declares {declared:.1} s and holds {present:.1} s; only what is there was analysed")); }
