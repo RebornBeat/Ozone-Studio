@@ -63,7 +63,7 @@ Remaining: the 188 unbuilt node types (146 are text's model-built grammar types,
 Order from here: finish the pipeline loop and fix what it reports -> re-test proteomics and chemistry -> run the Crippen sweep -> build the HOST (guarded, -j1) and its tests incl. the wire-contract test -> UI typecheck -> the operator restarts the host from the REPO ROOT -> run the judge call sites live -> pass 2.
 Operator-only: the host runs from the REPO ROOT (not target/release: a second data store); the initial hosts' addresses (bootstrap_peers); push; EU sync; restart.
 
-## 10. How to update THIS master prompt (so it stays the one resendable truth)
+## 9. How to update THIS master prompt (so it stays the one resendable truth)
 - One file, docs/MASTER_PROMPT_2026-12-15.md; change it ADDITIVELY and in the right section; never drop a directive: a corrected directive keeps the correction ("operator corrected: ...") so the reason survives.
 - Put every new operator instruction in as it is given, in his words where possible, in the section it belongs to (goal, doctrine, method, passes, graph structure, cross-modal, deployment, forks, docs, state); a new standing rule gets a number in section 2 or a lettered sub-section, and ALSO a memory entry.
 - Section 8 (state) is rewritten each stretch from facts, not memory: what is built and measured (with the number and the source), what is edited but not compiled or run (point at the register), what remains, the ORDER from here, and what only the operator can do. Remove an item from "remaining" only when it is done and verified; move it to "done" with its number.
@@ -73,4 +73,4 @@ Operator-only: the host runs from the REPO ROOT (not target/release: a second da
 - When the operator says a part is misunderstood, fix that part and add the correction; when he says "capture only", capture only and change nothing else.
 
 ## Changelog
-2026-12-15: created from the operator's directives; added 2b (be wary), 3b (pass protocol), tools-are-guests, 7b (docs now / compaction later, where it runs), 8 (state), 10 (how to update).
+2026-12-15: created from the operator's directives; added 2b (be wary), 3b (pass protocol), tools-are-guests, 7b (docs now / compaction later, where it runs), 8 (state), 9 (how to update).
