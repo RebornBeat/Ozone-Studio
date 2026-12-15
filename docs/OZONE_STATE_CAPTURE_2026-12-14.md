@@ -61,3 +61,45 @@ Notes for whoever resumes (not the operator's words; confirm before acting):
 - Doctrine applies: native breakdown into each modality's graph, yes/no judging, nothing invented.
 
 Full plan for §7: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md (Seedance confirmed).
+
+---
+## 8. Full read of the three fork logs (later 2026-12-14). THIS SECTION OVERRIDES §3 where they differ.
+
+### 8.1 Corrections to §3
+1. Dolphin whistles: the held recordings are TRUNCATED (V12: 15.6 of 120 s; SCW6070 113600: 36.3 of 60; 113700: 35.9 of 60). The annotated whistles at 48.9 and 58.9 s lie past the end, so the "0 %" results are void. Only ONE whistle (113600, 0.6–1.9 s) was validly tested: 7 % covered, 295 Hz median difference. The tracker is NOT proven to fail or to work. Re-download the recordings first.
+2. EEG readers ARE measured against MNE: GDF 1.25 / 1.99 / 2.x and one-channel GDF agree to <= 6e-8; BrainVision test_NO: channels, rate, samples agree (events 1 ours vs 0 MNE, band powers none: short file; unexplained). A real bug was found and fixed (GDF 1.x unit field is 8 bytes per channel). The "large ratios" were the script's unit scaling.
+3. Voice transcription WAS run: 40 of 40 LibriSpeech utterances, 24 of 676 words wrong = 3.6 % WER (Whisper base.en through the pipeline).
+4. BVH IS measured: 5 files agree (offsets ~1e-6). MJCF: arm26, car, slider_crank agree; humanoid 25 joints vs 22 named (3 extra) and the axis normalisation not re-checked.
+5. FCLS "linear solver failed" is FIXED (no preprocessing runs; solver = scipy to 5e-8).
+
+### 8.2 Insights not in §3
+- Unmixing (real mixtures, right plastic first, of 216): none 125; first derivative 160; second derivative 181 (OFFLINE screen); SNV 131; SNV of derivative 160; absorbance impossible (all 228 spectra have non-positive values). The pipeline's new second-derivative option measured only 10/16/24/29/31/34 of 36, BELOW the offline 181: the sum-to-one weight did not scale with the data. A fix (scale the weight) was written and built/tested, NOT re-measured.
+- Why unmixing is weak: the mixtures are not linear. The linear prediction at the STATED fraction misses the measured spectrum by 0.07–0.30 (best-fit residual rms 0.06–0.16). No solver or preprocessing removes a model mismatch.
+- Radar breathing was checked against three estimators of the finger waveform (baseline, amplitude, interval): median difference 0.2–0.4 /min. More recordings are downloaded and NOT analysed: S1-R04, R07, R10, R16, S2-R02 (~/ozone-data/real/radar).
+- uidocument: HTML comparison never produced a result after the counting fix (SVG 40/40, CSS 25/25 did).
+- IPFIX: all 3566 flows the reference decoded are in ours; its 413 missing come from 7 messages it could not decode. Zeek 100000 flows, Cisco 5 configs, Nmap match.
+- MRT: BIRD dumps and updates match. After the labelled / VPN decoding was added, openbgpd_bgp (reference prefixes 192.168.0.0/104, 192.168.7.0/112), openbgpd_rib_table-mp and quagga_bgp were NOT re-compared. mrtparse cannot decode BGP4MP_ENTRY: compare with the other two OpenBGPD dumps of the same table.
+- SigMF: the one-signal difference was a DC-bin edge case (ours reported 0.18 Hz-side bin); fixed, NOT re-compared. IQ (13/13) and spectrum CSV (5/5) match.
+- Wired late, NOT measured: biology Analyze for pathway files; proteomics Analyze for UniProt and interaction sources; DNA FilePath; network BGP text dumps; spectrum scans.
+- The download gate held some files (check "0"): BrainVision Analyzer set, teddy_im2.png, points_ascii.xyz, ring.pcd, one flow-export script (check "7" = active content, correctly refused). Why check 0 holds plain data files is unexamined.
+- EK80: the echopype reference repeatedly failed (ntpath import under -I; NaN channel in the script, fixed). NO final comparison number exists.
+- GeoPackage: js-example gives 22 features and no geometry; 2d_envelope is refused (reference system 0). KML ours 21 features after dropped items are reported; KML / OSM counts not reconciled with OGR.
+- Haptic extra sources: the edit FAILED (two matches), nothing was applied.
+- Video: ffmpeg's cuts all fall inside our transitions; done.
+
+### 8.3 Your mid-run question to fork A, answered
+"Does Analyze in biology run? Do not wait on the EU gate." Biology Analyze now routes pathway files (KGML / SBML / BioPAX / GMT) to the native readers; compiles and tests pass, not yet measured. Nothing waited on the EU gate: builds are local. Other biology source kinds still have no reader. Stale "uncompiled / untested" comments remain (rewrite was interrupted): biology 5, dna 16, proteomics 11, chemistry 18, eeg 11, electromagnetic 3, network 5 (other folders not counted).
+
+### 8.4 ALL remaining work
+A. Re-measure (written, never or not re-checked): biology / proteomics / DNA file Analyze; BGP dumps; spectrum scans; MRT openbgpd / quagga; SigMF; BrainVision event; EK80; geospatial sweep; MJCF humanoid; 3D rig and animation; depth image and stereo; control model files (MATLAB etc.); IMU new sources; thermal raw-count and temperature log; unmixing second derivative after weight scaling; code types / imports (Rust, JS); text nominators (B3) on real text; whistle tracker on full recordings; radar extra recordings; OrthoXML; uidocument HTML.
+B. Not started: haptic FSR / piezo / tactile-array / inline; other sonar formats (XTF, multibeam, side-scan); depth E57; NetCDF; C3D; GeoTIFF / DEM comparison; PCD binary_compressed coordinates; §30 B7 named missing sensor parameters; CAD (nothing done by forks) and native bbox / tessellation / sewing / booleans; BCI more subjects; image (nothing checked); math beyond derivatives; kinematics gait beyond timing; biology data kinds (scRNA, expression matrix, ...); network and geospatial kinds still declared only; electromagnetic array / TDOA / antenna.
+C. Needs the live host (operator starts it): walk loading the plan; every new judged call; text document structure and the ignored envelope test (needs a model); pronunciation (lexicon); model-written text operations; live calibration; graph editing per modality; methodologies; §30 B13.
+D. Host / graph: content-file hashes (one write function); blueprint types as Consumes / Produces edges; stored graph records for the new readers (§27); pipeline 39 standalone literals.
+E. Needs a device: Android view-hierarchy dumps / accessibility trees.
+F. Product and operator items from the intake §1–§30, unchanged.
+G. After A–F: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md.
+
+### 8.5 Where each worker stopped
+- A: rewriting stale build notes. B: adding haptic sources (failed edit). C: native Rust types / imports (compile fixed afterwards in a2b23c9).
+- Main: all capture committed; no build running; no fork running.
+- Resume: (1) rebuild release binaries; (2) re-download the dolphin recordings; (3) run tools/calibration/sweep_*.py for 8.4 A; (4) then B.
