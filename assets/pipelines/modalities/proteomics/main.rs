@@ -2452,6 +2452,26 @@ async fn create_graph(
         macro_rules! pnode { ($ty:expr, $content:expr, $path:expr, $kw:expr, $res:expr) => {{ let id = node_id; nodes.push(ProteomicsGraphNode { node_id: id, node_type: $ty, content: $content, residue_position: $res, materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
         macro_rules! plink { ($a:expr, $b:expr, $t:expr, $props:expr) => {{ edges.push(ProteomicsGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: $props, ..Default::default() }); edge_id += 1; }}; }
         let none = || HashMap::<String, serde_json::Value>::new();
+        // 2026-12-15: NOTHING VANISHES. Each annotation loop below joins its item to its protein with `if let Some(&pn) = prot_nid.get(..)` and no else, so an annotation whose protein the analysis does
+        // not record was skipped without a trace. A protein an annotation NAMES but the analysis does not record gets a stub node that states only that: the id, and that no protein record exists
+        // (no accession, no sequence, nothing invented), joined to the root. The loops then work unchanged for every item.
+        {
+            let mut named: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
+            for x in &analysis.structural_motifs { named.insert(x.protein_id); }
+            for x in &analysis.secondary_structure_regions { named.insert(x.protein_id); }
+            for x in &analysis.disulfide_bonds { named.insert(x.protein_id); if let Some(q) = x.partner_protein_id { named.insert(q); } }
+            for x in &analysis.signal_peptides { named.insert(x.protein_id); }
+            for x in &analysis.glycosylation_sites { named.insert(x.protein_id); }
+            for x in &analysis.ubiquitination_sites { named.insert(x.protein_id); }
+            for x in &analysis.cleavage_sites { named.insert(x.protein_id); }
+            for x in &analysis.protein_isoforms { named.insert(x.parent_protein_id); }
+            for x in &analysis.protein_ligand_interactions { named.insert(x.protein_id); }
+            for pid_missing in named.into_iter().filter(|q| !prot_nid.contains_key(q)) {
+                let id = pnode!(ProteomicsNodeType::ProteinNode, format!("Protein {pid_missing}: named by an annotation of this analysis; the analysis holds no protein record with this id (no accession, sequence or organism is known)"), format!("Protein/{pid_missing}"), "unrecorded-protein", None);
+                plink!(root_id, id, ProteomicsEdgeType::Contains, none());
+                prot_nid.insert(pid_missing, id);
+            }
+        }
         for m in &analysis.structural_motifs { if let Some(&pn) = prot_nid.get(&m.protein_id) { let id = pnode!(ProteomicsNodeType::StructuralMotifNode, format!("Motif {} residues {}-{}", m.motif_type, m.start_residue, m.end_residue), format!("Motif/{}", m.motif_id), "motif", Some(m.start_residue)); plink!(pn, id, ProteomicsEdgeType::HasMotif, none()); } }
         for r in &analysis.secondary_structure_regions { if let Some(&pn) = prot_nid.get(&r.protein_id) { let id = pnode!(ProteomicsNodeType::SecondaryStructureNode, format!("SecondaryStructure region {} residues {}-{}", r.region_id, r.start_residue, r.end_residue), format!("SecondaryStructure/{}", r.region_id), "secondary-structure", Some(r.start_residue)); plink!(pn, id, ProteomicsEdgeType::HasSecondaryStructure, none()); } }
         for d in &analysis.disulfide_bonds { if let Some(&pn) = prot_nid.get(&d.protein_id) {
