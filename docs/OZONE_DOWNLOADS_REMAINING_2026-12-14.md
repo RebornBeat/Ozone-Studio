@@ -22,3 +22,7 @@ All through tools/security-mcp/download_check.mjs (zip members: tools/calibratio
 | math | proofs / expression sets with answers | none chosen | not fetched |
 | text | annotated entities / structure | CoNLL-2003 licence-limited; WikiNER | needed to measure B3 nominators |
 | generation phase | model weights / API access | docs/GENERATION_AND_CROSS_MODAL_PLAN §8 | operator decisions first |
+
+## Update (samples only)
+Fetched since: BCI 1–10, ESC-50 (2 per class), COCO 50, MOT17 two sequences, KMALL, SEG-Y, XTF, PD0 / ad2cp, E57, C3D, GDAL test files, mzIdentML, pbmc3k, WNUT17, radar conditions.
+Still not fetched: math set with answers (none chosen), proofs; Android view-hierarchy dumps (needs a device); FSD50K (too large); biology ChIP / ATAC / metabolomics; GeoPackage with richer geometry; generation models (operator decisions). No reader yet for most of the newly fetched kinds.

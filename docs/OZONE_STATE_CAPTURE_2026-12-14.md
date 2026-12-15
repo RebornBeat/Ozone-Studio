@@ -124,3 +124,13 @@ G. After A–F: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md.
 - Now confirmed: SigMF 28/28 after the DC fix; EEG GDF 1.25/1.99/2.x; haptic CSV 51 trials after the merge.
 - Still to read: KML / OSM / GeoPackage counts against OGR; radar, motion, sound, uidocument, video, voice, sonar, unmixing (running).
 - Reviews written: CROSS_MODAL_AND_DUPLICATE_CAPABILITY_REVIEW, MODALITY_ACTION_INVENTORY, CALL_SITE_EXPANSION_REVIEW rows 140–160; tools/calibration/review_removed.py (13 files had removals: confidence fields and canned values only).
+
+## 12. Last measurements (2026-12-14 night) and the storage cut
+Confirmed: HTML 36/36, SVG 40/40, CSS 25/25 equal to reference parsers; MJCF all named joints (humanoid too); BVH 5/5; video 22 transitions; transcription 3.6 % WER; unmixing second derivative through the pipeline 17/27/33/34/34/36 of 36 = the offline 181/216 (weight fix verified; solver = scipy).
+FINDINGS (open):
+- Radar rocking (R27): pulse error median 35.7/min and the body-movement gate flagged 0 of 7 windows: the gate misses rocking.
+- Radar walking (R29, TDM): one person reported as three subjects (path echoes); no still window.
+- Whistle tracker on the whole minute SCW1807: follows annotated whistles 0–66 %; 15,722 contours, 252 on an annotation: far too many elsewhere.
+- Sonar EK80 against echopype: shape agrees (spread 0.3 dB) but a constant offset per channel (29.3 dB, 37.5 dB): a calibration term we do not apply.
+Storage (operator approved): ESC-50 2 whole clips per class; COCO first 50 images by id with all their labels; BCI subjects 1–10; radar walking recording removed (its results above stand); target/debug deleted (6.2 -> 19 GB free). MOT17: whole sequences 09 (fixed camera) and 10 (moving). Sonar: XTF (2, BSD-3, cabinx/xtf_data_analyze), RDI PD0 (2) and ad2cp (dolfyn, via LFS).
+Rule for downloads from now: whole-file SAMPLES; size the total first and say it.
