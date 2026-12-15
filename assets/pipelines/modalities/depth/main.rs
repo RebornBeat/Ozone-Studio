@@ -1519,8 +1519,8 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("registrations", "RegistrationResultNode"), ("point_clusters", "PointCloudNode")]);
-    let supplied = supplied_records::records(&analysis, &["classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "point_clusters", "free_space_volume_m3", "scan_count", "frame_count", "registration_error_m", "height_mean_m", "intensity_min", "intensity_max", "processing_notes"]);
+    supplied_records::typed(&[("registrations", "RegistrationResultNode")]);
+    let supplied = supplied_records::records(&analysis, &["classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "free_space_volume_m3", "scan_count", "frame_count", "registration_error_m", "height_mean_m", "intensity_min", "intensity_max", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<DepthGraphNode> = Vec::new();
@@ -1875,6 +1875,29 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
             let Some(cn) = by(&nodes, format!("/Cluster/{}", nm.cluster_id)) else { continue };
             let f = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::NormalFieldNode, format!("Normals/{}", nm.cluster_id), format!("Mean normal {:?} over {} points", nm.mean_normal, nm.points_with_normals));
             link(&mut edges, &mut edge_id, f, cn, DepthEdgeType::NormalField, serde_json::json!("per-point normals of the cluster"));
+        }
+        // DISTANCE (2026-12-15): DistanceTo from each cluster to its NEAREST neighbouring cluster, the Euclidean distance between their measured centroids in the cloud's own units (the
+        // frame and units are the cloud's, stated on the edge). Nearest-neighbour, not all pairs: all pairs of n clusters is n(n-1)/2 edges that mostly say nothing; sorted-by-x pruning keeps it fast.
+        {
+            let mut order: Vec<usize> = (0..analysis.point_clusters.len()).collect();
+            order.sort_by(|a, b| analysis.point_clusters[*a].centroid[0].total_cmp(&analysis.point_clusters[*b].centroid[0]));
+            for (oi, &i) in order.iter().enumerate() {
+                let ci = &analysis.point_clusters[i].centroid; let mut best: Option<(f64, usize)> = None;
+                for dir in [-1i64, 1] {
+                    let mut k = oi as i64 + dir;
+                    while k >= 0 && (k as usize) < order.len() {
+                        let j = order[k as usize]; let cj = &analysis.point_clusters[j].centroid; let dx = (cj[0] - ci[0]).abs();
+                        if let Some((b, _)) = best { if dx >= b { break; } }
+                        let d = ((cj[0] - ci[0]).powi(2) + (cj[1] - ci[1]).powi(2) + (cj[2] - ci[2]).powi(2)).sqrt();
+                        if best.map_or(true, |(b, _)| d < b) { best = Some((d, j)); }
+                        k += dir;
+                    }
+                }
+                if let Some((d, j)) = best {
+                    let (Some(a), Some(b)) = (by(&nodes, format!("/Cluster/{}", analysis.point_clusters[i].cluster_id)), by(&nodes, format!("/Cluster/{}", analysis.point_clusters[j].cluster_id))) else { continue };
+                    link(&mut edges, &mut edge_id, a, b, DepthEdgeType::DistanceTo, serde_json::json!({ "distance": d, "between": "cluster centroids", "basis": "nearest neighbouring cluster, Euclidean, in the point cloud's own coordinate frame and units" }));
+                }
+            }
         }
         // ScanCoverage: a cluster within a scan position's stated range is NOMINATED (range is not visibility), a yes/no decides
         if run_judge {

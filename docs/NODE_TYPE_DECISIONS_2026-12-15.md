@@ -4,7 +4,7 @@ RULE: a node exists because a stated or computed value implies it. A time series
 | modality | type | decision |
 |---|---|---|
 | audio | Event | BUILT 2026-12-15: audio_events is a typed list (one Event node per detected event) |
-| depth | PointCloudNode | BUILT 2026-12-15: each point cluster is a sub-cloud node (typed list point_clusters) |
+| depth | PointCloudNode | DUPLICATE of PointClusterNode (every cluster is already a node, built from point_clusters). My typed list made each cluster appear twice: reverted 2026-12-15. Never built, ledgered |
 | proteomics | OrthologNode | BUILT 2026-12-15: each ortholog relation is a node (typed list orthologs), beside the edge |
 | depth | NormalVectorField | DUPLICATE of NormalFieldNode, which already carries every stated cluster normal (depth/main.rs: stated_links.cluster_normals): never built, ledgered |
 | IMU | BodySegmentNode | the body model (segments, joints) exists only as the FuseMultiIMU action input and is not in any graph: no data reaches a graph to build from; to build when the IMU graph holds the body model |
@@ -36,3 +36,5 @@ RULE: a node exists because a stated or computed value implies it. A time series
 
 ## Added 2026-12-15 (later): analysis parts found that never reached the graph
 - sound: `tonal_contours` (the whistle contours the tracker measures) were a field of the analysis and never nodes. BUILT (edited, to test): one SoundEventNode per contour (time span, frequency range, duration, frame count) and the nominated relation HarmonicOf between contours (tonal::harmonic_pairs, 4 unit tests of the definition f_k = k f_0). MaskingOf is NOT built: psychoacoustic masking needs a stated level difference and critical-band proximity, and plain time + frequency overlap of the 2,900 events of one recording would write a huge number of trivial edges; to build with the masking definition written into the fundamentals ledger first.
+
+- depth DistanceTo (relation) BUILT 2026-12-15 (edited, to test): from each cluster to its nearest neighbouring cluster, the Euclidean distance of the measured centroids in the cloud's own frame and units, stated on the edge; nearest-neighbour only (all pairs would be n(n-1)/2 edges that mostly say nothing).
