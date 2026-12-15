@@ -39,8 +39,14 @@ Total: 603 declared, 244 never built.
 - thermal: RegionNode drawn from the region graph with parent edges; supplied records attach.
 - eeg: Band nodes, each channel joined to every band with its measured absolute and relative power on the edge (the graph alone answers which channels carry most alpha: O1, Oz, Iz).
 - math: the parsed expression tree is nodes and edges (Integral, Sum, Limit, Fraction, Root, Matrix, Quantifier with BindsVariable, Relation, SetOp, SetBuilder, Piecewise ... 20 declared types now constructible); structure parser never refuses, unread fragments kept and judged (call site 167).
+- sonar: every echo is a SonarEcho node (583 on the held recordings) in one SonarTrack per channel, PartOf the track and joined in ping order by Precedes; Sv / TS in the echo.
+- audio: Beat nodes (downbeat marked) PartOf their music section and ordered by Precedes; number lists (energy curve, histogram) are one record.
+- haptic: ForceTorqueSample nodes in time order; electromagnetic: the per-signal measures on the signal node (no duplicate record).
+- geospatial: TopologyNode summary and one node per connected group of neighbouring regions (150 + 3 pairs; 21 singletons = the 25 components).
 - hyperspectral: BandStatisticsNode per band (200 on Indian Pines); signature nodes carry the whole spectrum.
 
+## Doctrine for this work (operator, 2026-12-15)
+Flat -> Tree -> Graph: a list the analysis holds flat becomes a tree where it has structure and a graph node and edge where applicable; a parser keeps what it cannot read and sends it to a judge at that point (rule nominates, yes/no strength-N judge confirms), it never refuses.
 ## Next, by what the source already states (already measured, so only the node is missing)
 eeg Band / Epoch / Connectivity (320 band powers measured); geospatial Topology / Boundary (adjacency measured, 314); hyperspectral BandStatistics (200 bands measured); sonar SideScanStripe / SubsurfaceFeature / Track; radar RangeDopplerCell / BeamPattern; math (20 expression structures: integral, derivative, sum, matrix ...); text (146 grammar structures); dna Motif / Domain; kinematics JointMoment / COMTrajectory; proteomics Peptide / Isoform / glycosylation / ubiquitination; BCI Electrode / BrainRegion / ERP / CSP; audio Beat / Note / Chord / Event; CAD SketchConstraint / DrawingAnnotation / JointGeometry; 3D Curve / SpatialRelationship.
 

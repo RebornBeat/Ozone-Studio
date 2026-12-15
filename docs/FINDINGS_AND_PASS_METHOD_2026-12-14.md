@@ -79,3 +79,6 @@ The math pipeline read only plain arithmetic into a tree; calculus, sums, limits
 
 ## Math expression graph and hyperspectral bands (2026-12-15)
 Math: the parsed tree is now in the graph (a quantifier binds its variable by an edge; an integral links its variable; a sum's bound is its own relation); checked on three formulas. Hyperspectral: 200 band-statistics nodes and the full class-mean spectrum on each of the 17 signature nodes (a first attempt put each spectrum value in its own record, 3,400 nodes: wrong, replaced). Doctrine reminder captured: parsers keep what they cannot read and send it to a judge; they do not refuse.
+
+## Flat to graph (2026-12-15)
+tools/calibration/flat_records.py lists, per modality, the analysis items that reached the graph only as loose records. Fixed this stretch: sonar 583 echoes (nodes in channel tracks, ordered), audio 181 beats (nodes, sections, order), haptic 60 force/torque samples (ordered chain), geospatial topology (groups), electromagnetic duplicate records, thermal / audio curves (a list of numbers or number pairs is ONE record, not one per number: a first version of the hyperspectral change had made 3,400 nodes of single numbers). Remaining flat is scalar facts (author, creation date, taxon, carrier frequency ...) that belong as properties of their parent node.
