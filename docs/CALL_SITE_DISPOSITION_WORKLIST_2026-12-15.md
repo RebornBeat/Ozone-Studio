@@ -14,7 +14,8 @@ COUNTS (parsed 2026-12-15): rows 145 | KEEP STATIC 35 | NEEDS SITE rows 25 (18 m
 | 143 | dashboard current emotion / attention / metrics | canned (removed) |
 | 156 | IMU step threshold 10.5 m/s²; steps gap 0.3 s | constants |
 
-## B. No recorded disposition (decide: judge, or keep static with the reason)
+## B. No disposition recorded IN THE ROW (decide: judge, or keep static with the reason)
+CAUTION: this means no status word in the row itself. Rows 1-30 are the Section A candidate table and the review's later sections (C 'already call sites', the BUILT addenda of 2026-12-01 and after) may record what became of them; the pass-2 job is to read each row against those sections and WRITE the disposition into the row, so a row never again needs a search to be understood. The count of 79 is therefore an upper bound on what is undecided.
 | row | subject | current rule |
 |---|---|---|
 | 1 | `zsei/search.rs:57`, `orchestrator/request_terms.rs:11`, `modalities/text/main.rs:4229`, `modal | FOUR separate English STOPWORD lists |
