@@ -156,3 +156,28 @@ Still to do for rows 122–124 (guide §6): drift tests; a live observation of e
 | 137 | `shared/source_graph.rs` cuts | sentences, lines, `#` headings, record starts | rules NOMINATE only | this is a second, shallower graph beside each modality's own graph: editing should run on the modality graph |
 | 138 | `shared/source_graph.rs` affected parts | whole-word mention | NEEDS SITE: judge which mentions are really affected | affected parts should come from the graph's relationships |
 | 139 | source graph storage | JSON files under `graphs/`, not ZSEI containers | NOT graph native | must move into the store so span-out and search reach it |
+
+## §A rows 140–160 (2026-12-14, CC): every static or removed value of this work, reviewed for "make it real". Nothing here is dropped without a row.
+| # | where | what was static / removed | made real how | state |
+|---|---|---|---|---|
+| 140 | dashboard thought stream | two fixed sentences (removed) | the model's insight records | DONE 2026-12-14 |
+| 141 | dashboard emotional history | two invented entries (removed) | the recorded emotional history | DONE |
+| 142 | dashboard I-loop question | fixed "What can I learn…" (removed) | NEEDS SITE + writer: the I-loop picks the question from context and records it; `i_loop_questions` is a static list, `get_next_i_loop_question` and `add_reflection` have no caller | OPEN |
+| 143 | dashboard current emotion / attention / metrics | canned (removed) | measured store values or absent; "attention" NEEDS SITE | part OPEN |
+| 144 | self-awareness level | fixed weights (0.3 / 0.4 / 0.7 + 0.05 per pattern) over a 0.75 self-confidence | report the measured parts (age of last observation, pattern count); any judgment of awareness = yes/no questions, no score | OPEN |
+| 145 | SelfModelUpdate::UpdateConfidence | self-reported confidence (removed, operator rule) | none: the rule forbids it | closed |
+| 146 | decision gate 0.95 / 0.90 / 0.92 principle literals (pipeline 39 standalone) | constants | the host intercepts 39 with a model review; standalone run still returns literals: make it per-principle strength-N yes/no or refuse standalone | OPEN |
+| 147 | decision gate emotional response / experience retrieval / identity alignment | fixed "neutral/engaged", empty retrieval, 0.9 / 0.95 / 0.88 | emotion from emotional_state; experiences by store search; values judged yes/no | OPEN |
+| 148 | pre_task_gate substring penalties | substring DECLINE and made-up score | whole-word nomination recorded not_judged; judged by the stage-8 review | DONE; a site for the nominated terms OPEN |
+| 149 | decision gate / records confidence fields | numbers restating yes/no | removed (operator rule) | closed |
+| 150 | loop stop | silent spin or pause | `loop_pause_judge` site | DONE, no live run |
+| 151 | context left out | silent budget stop | read back, `context_left_needed` | DONE, no live run |
+| 152 | text document type / language / abstract / contents | fixed or first-match | judged sites | DONE, no live run |
+| 153 | sonar sea state / bearing / depth | defaulted `Calm`, 0 | absent; NEEDS source in the file or a site | OPEN |
+| 154 | 3D bone tail / length / roll | required, filled | absent when the file states none | closed |
+| 155 | blueprint search cut 0.3; spatial nearest-4 | constants | removed (all kept) | closed |
+| 156 | IMU step threshold 10.5 m/s²; steps gap 0.3 s | constants | NEEDS SITE or calibration from the recording | OPEN |
+| 157 | radar 0.25 m leakage floor; 0.1–0.6 / 0.8–2.5 Hz bands | physiology constants | stated in output; subject-dependent band = site | OPEN |
+| 158 | whistle tracker thresholds (sound/tonal.rs) | constants, unproven | calibrate on whole annotated minutes | OPEN |
+| 159 | video shot threshold (median + 4 MAD), transition grouping | rule | rule NOMINATES; judge "is this a cut / transition?" | OPEN |
+| 160 | code complexity for Java / Go / Kotlin; nominators (email, URL, phone, date) | rules | exact counts stay rules; nominations need a judge before entity edges | OPEN |

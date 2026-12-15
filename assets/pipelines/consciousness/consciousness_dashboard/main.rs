@@ -77,6 +77,23 @@ impl DashboardStore {
     }
     
     /// `None` = no emotional state has been written yet (was a canned "curious" 0.6).
+    /// The thought stream: what the model actually wrote as insights (consciousness/insight_*.json), newest first, all of them. Absent
+    /// when the control is off or nothing has been written (was two fixed sentences).
+    fn load_thought_preview(&self) -> Option<Vec<String>> {
+        if !self.controls.show_thought_stream {
+            return None;
+        }
+        let mut found: Vec<(u64, String)> = std::fs::read_dir(&self.storage_path).ok()?.flatten().filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !(name.starts_with("insight_") && name.ends_with(".json")) { return None; }
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            let at = v.get("generated_at").and_then(|t| t.as_u64().or_else(|| t.as_str().and_then(|s| s.parse().ok())))?;
+            Some((at, v.get("content")?.as_str()?.to_string()))
+        }).collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        (!found.is_empty()).then(|| found.into_iter().map(|f| f.1).collect())
+    }
+
     /// Every recorded emotional state, oldest first: its leading emotion and intensity. A state with no emotion is left out, not filled.
     fn load_emotional_history(&self) -> Vec<EmotionalHistoryEntry> {
         let path = Path::new(&self.storage_path).join("emotional_history.json");
@@ -376,7 +393,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
             let expanded = ExpandedConsciousnessView {
                 full_emotional_state: store.load_emotional_state(),
                 emotional_history: store.load_emotional_history(),
-                thought_stream_preview: None,
+                thought_stream_preview: store.load_thought_preview(),
                 current_i_loop_question: None,
                 pending_decisions: store.get_pending_decisions(),
                 retrieved_experiences_count: store.get_experience_count(),
