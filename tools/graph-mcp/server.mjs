@@ -50,7 +50,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${(Array.isArray(m.functional_groups) ? m.functional_groups.map((g) => g?.name ?? g?.group_type ?? String(g)) : Object.keys(m.functional_groups ?? {})).join(", ") || "none"}.`).concat(r.rejected?.length ? [`${r.rejected.length} of ${r.total} molecules rejected by the native parser (listed with errors).`] : []) },
 };
-const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", "graph_tokens", "capability_gap", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "judge_measure", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", "graph_tokens", "capability_gap", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -76,6 +76,37 @@ async function handle(tool, input) {
     const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site: input.site, question: input.question, context: input.context ?? "", n: input.n }), signal: AbortSignal.timeout(600000) });
     const j = await res.json().catch(() => ({}));
     return j.success ? { success: true, output: j } : { success: false, error: j.error ?? `host answered ${res.status}` };
+  }
+  if (tool === "judge_measure") {
+    // JUDGE MEASUREMENT (2026-12-15, EDITED, not run): a judge is a model answering yes or no, so its accuracy is MEASURED, never assumed (master prompt 2b). Runs the known-answer cases of
+    // tools/calibration/known_answers/judge_sites.json (answers derived from definitions, never from a paper, RDKit or another model) through the host's strength-N vote chain, from INSIDE
+    // this tool server (which holds the internal token: no script does). {site?: one site, n?: vote strength, limit?: first N cases}. Report per site: cases, answered, "no judgment obtained"
+    // (counted apart: never NO, never YES), agreement, the yes-rate on the YES class and on the NO class, EVERY miss with the context the judge saw, and whether the site may be trusted to REMOVE
+    // anything (only a site that answers every known case correctly; otherwise it stays a nominator and its items stay marked unjudged). Never killed for time: a slow local model is waited for.
+    const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
+    const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+    const file = path.join(HERE, "..", "calibration", "known_answers", "judge_sites.json");
+    let cases = JSON.parse(fs.readFileSync(file, "utf8")).cases;
+    if (input.site) cases = cases.filter((c) => c.site === input.site);
+    if (Number.isFinite(Number(input.limit))) cases = cases.slice(0, Number(input.limit));
+    const per = {}; const misses = []; const reasons = {};
+    for (const c of cases) {
+      const s = (per[c.site] ??= { cases: 0, answered: 0, no_judgment: 0, agree: 0, answered_YES: 0, answered_NO: 0, said_yes_on_YES: 0, said_yes_on_NO: 0 });
+      s.cases++;
+      let ans = null, why = null;
+      try {
+        const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site: c.site, question: c.question, context: c.context, n: input.n }) });
+        const j = await res.json().catch(() => ({}));
+        if (j.success) ans = j.answer; else why = j.error ?? `host answered ${res.status}`;
+      } catch (e) { why = String(e?.message ?? e); }
+      if (ans !== "YES" && ans !== "NO") { s.no_judgment++; reasons[why ?? "no answer"] = (reasons[why ?? "no answer"] ?? 0) + 1; continue; }
+      s.answered++; s[`answered_${c.expected}`]++; if (ans === "YES") s[`said_yes_on_${c.expected}`]++;
+      if (ans === c.expected) s.agree++; else misses.push({ site: c.site, expected: c.expected, got: ans, context: c.context, why_expected: c.why });
+    }
+    const rows = Object.entries(per).map(([site, s]) => ({ site, cases: s.cases, answered: s.answered, no_judgment_obtained: s.no_judgment, agreement: `${s.agree}/${s.answered}`,
+      yes_rate_on_YES_cases: `${s.said_yes_on_YES}/${s.answered_YES}`, yes_rate_on_NO_cases: `${s.said_yes_on_NO}/${s.answered_NO}`, misses: s.answered - s.agree,
+      trusted_to_remove: s.answered > 0 && s.agree === s.answered && s.no_judgment === 0 }));
+    return { success: true, output: { n: input.n ?? null, rows, misses, no_judgment_reasons: reasons, note: "a site that is not trusted_to_remove stays a nominator; re-measure after refining it; run once per model-chain order to measure the weakest model too" } };
   }
   if (tool === "capability_gap") {
     // E2 (EDITED 2026-11-26, uncompiled/untested): a review flag that shows a MISSING CAPABILITY (not a data question) becomes a durable capability gap the tool-creation closure consumes — POST /capability/gap with the internal token this tool server holds (never a script). {name, detail?}. Idempotent host-side (same kind+name is not duplicated).
