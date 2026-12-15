@@ -298,6 +298,8 @@ export default function ProjectWorkspaceViewer({
         }
         onOpenInEngine={openInEngine}
         onOpenFiles={() => setSection('files')}
+        fullSpace={section === 'engines'}
+        fullSpaceLabel={section === 'engines' ? `${activeEngine.label} engine` : undefined}
       />
     </div>
   );
