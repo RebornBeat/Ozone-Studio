@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sweep_lib import R, run
 import numpy as np, flyr
 
-folders = sys.argv[1:] or [f"{R}/thermal/tids_full/TIDS Dataset/TIDS_full_images/healthy"]
+folders = sys.argv[1:] or [f"{R}/thermal/camera"]   # camera originals: the ResearchIR re-saves are little-endian, which flyr cannot read
 files = sorted(f for d in folders for f in glob.glob(f"{d}/**/*.jp*g", recursive=True))
 worst = []; unread = {}
 for p in files:
