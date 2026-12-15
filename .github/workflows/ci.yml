@@ -1,0 +1,53 @@
+# Light checks on every push and pull request (2026-12-15; EDITED, not run). The heavy build is release.yml, on tags.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Secret scan (every tracked file; a key, token or key file fails the run)
+        run: node tools/secret-scan/scan.mjs --tree
+      - name: Shell scripts parse
+        run: for f in scripts/*.sh deploy/*.sh tools/build_guarded.sh; do echo "bash -n $f"; bash -n "$f"; done
+      - name: Desktop shell parses
+        run: node --check ui/electron/main.js
+      - name: JSON / TOML parse
+        run: |
+          python3 -c "import json;json.load(open('ui/package.json'));json.load(open('assets/modality_affinity/default.json'));print('json ok')"
+          python3 -c "import tomllib;tomllib.load(open('config.example.toml','rb'));print('toml ok')"
+      - name: Nothing that must stay out of git is tracked
+        run: |
+          bad="$(git ls-files | grep -E '(^|/)(config\.toml|vault\.bin|\.internal_token)$|\.AppImage$|\.deb$|^dist/|^ui/dist-electron/|(^|/)zsei_data/' || true)"
+          if [ -n "$bad" ]; then echo "tracked files that belong outside git:"; echo "$bad"; exit 1; fi
+
+  host-tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev protobuf-compiler
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ozone-ci-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ozone-ci-${{ runner.os }}-
+      - name: Host unit tests (the library tests, one build job at a time)
+        run: cargo test --lib --release -j2
