@@ -721,6 +721,9 @@ pub struct DepthGraphNode {
     pub timestamp_sec: Option<f64>,
     pub plane_type: Option<String>,
     pub tilt_deg: Option<f32>,
+    /// 2026-12-15: values the analysis states for this node that have no field of their own (a cluster's mean intensity, dominant colour, original label and class flags were never in the graph)
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub properties: std::collections::HashMap<String, serde_json::Value>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -1635,6 +1638,17 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
             keywords: vec!["cluster".into(), class_label.to_lowercase()],
             hotness_score: 0.0,
             embedding_hint: Some(format!("3D object: {} at ({:.1},{:.1},{:.1})", class_label, c.centroid[0], c.centroid[1], c.centroid[2])),
+            properties: {
+                // everything PointCluster states that the typed fields above do not hold; absent stays absent
+                let mut pr = std::collections::HashMap::new();
+                if let Some(v) = c.mean_intensity { pr.insert("mean_intensity".to_string(), serde_json::json!(v)); }
+                if let Some(v) = c.dominant_color { pr.insert("dominant_color_rgb".to_string(), serde_json::json!(v)); }
+                if let Some(v) = &c.label { pr.insert("analysis_label".to_string(), serde_json::json!(v)); }
+                if !c.label_confidence_note.is_empty() { pr.insert("label_note".to_string(), serde_json::json!(c.label_confidence_note)); }
+                let flags: Vec<&str> = [(c.is_ground, "ground"), (c.is_vegetation, "vegetation"), (c.is_building, "building"), (c.is_vehicle, "vehicle"), (c.is_person, "person")].iter().filter(|x| x.0).map(|x| x.1).collect();
+                if !flags.is_empty() { pr.insert("stated_class_flags".to_string(), serde_json::json!(flags)); }
+                pr
+            },
             ..Default::default()
         });
         edges.push(DepthGraphEdge { edge_id, from_node: root_id, to_node: cid, edge_type: DepthEdgeType::SegmentedFrom, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });

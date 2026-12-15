@@ -2473,7 +2473,15 @@ async fn create_graph(
         } }
         // F13 (EDITED 2026-11-25): ANNOTATION TRANSFER CANDIDATES — for each ortholog pair, the motif types annotated on one protein and absent on the other are listed on the edge (`transfer_candidates_a_to_b` / `_b_to_a`) with the measured identity, for REVIEW (yes/no) — never written as annotations
         let motifs_of = |pid: u64| -> std::collections::BTreeSet<String> { analysis.structural_motifs.iter().filter(|m| m.protein_id == pid).map(|m| m.motif_type.clone()).collect() };
-        for o in &analysis.orthologs { if let (Some(&a), Some(&b)) = (prot_nid.get(&o.protein_a_id), prot_nid.get(&o.protein_b_id)) { let mut pr = none(); pr.insert("sequence_identity".into(), serde_json::json!(o.sequence_identity)); pr.insert("orthology_type".into(), serde_json::json!(format!("{:?}", o.orthology_type)));
+        for o in &analysis.orthologs {
+            // 2026-12-15: an ortholog relation whose two proteins are not both nodes of this graph used to VANISH (no else). It is kept as an OrthologNode with what the analysis states, and the edge now also
+            // carries ortholog_id, both organisms and the OMA group (they were never written).
+            if !(prot_nid.contains_key(&o.protein_a_id) && prot_nid.contains_key(&o.protein_b_id)) {
+                let id = pnode!(ProteomicsNodeType::OrthologNode, format!("Ortholog {}: protein {} ({}) <-> protein {} ({}), {:?}, sequence identity {}, OMA group {:?}; at least one of the two proteins is not a node of this graph", o.ortholog_id, o.protein_a_id, o.organism_a, o.protein_b_id, o.organism_b, o.orthology_type, o.sequence_identity, o.oma_group), format!("Ortholog/{}", o.ortholog_id), "ortholog", None);
+                plink!(root_id, id, ProteomicsEdgeType::Contains, none());
+                continue;
+            }
+            if let (Some(&a), Some(&b)) = (prot_nid.get(&o.protein_a_id), prot_nid.get(&o.protein_b_id)) { let mut pr = none(); pr.insert("sequence_identity".into(), serde_json::json!(o.sequence_identity)); pr.insert("orthology_type".into(), serde_json::json!(format!("{:?}", o.orthology_type))); pr.insert("ortholog_id".into(), serde_json::json!(o.ortholog_id)); pr.insert("organism_a".into(), serde_json::json!(o.organism_a)); pr.insert("organism_b".into(), serde_json::json!(o.organism_b)); pr.insert("oma_group".into(), serde_json::json!(o.oma_group));
             let (ma, mb) = (motifs_of(o.protein_a_id), motifs_of(o.protein_b_id)); pr.insert("transfer_candidates_a_to_b".into(), serde_json::json!(ma.difference(&mb).collect::<Vec<_>>())); pr.insert("transfer_candidates_b_to_a".into(), serde_json::json!(mb.difference(&ma).collect::<Vec<_>>())); pr.insert("transfer_status".into(), serde_json::json!("candidates for review — not annotations"));
             plink!(a, b, ProteomicsEdgeType::OrthologTo, pr); } }
         for c in &analysis.paralog_clusters { let ids: Vec<u64> = c.protein_ids.iter().filter_map(|p| prot_nid.get(p).copied()).collect(); for i in 0..ids.len() { for j in (i + 1)..ids.len() { let mut pr = none(); pr.insert("gene_family".into(), serde_json::json!(c.gene_family)); plink!(ids[i], ids[j], ProteomicsEdgeType::ParalogTo, pr); } } }
