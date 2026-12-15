@@ -41,6 +41,7 @@ mod xml;      // the shared native XML reader
 mod mzml;     // 2026-12-03: native mzML reader (declared spectra; binary arrays not decoded)
 mod uniprot;  // 2026-12-03: native UniProtKB flat-file reader
 mod maxquant; // 2026-12-03: native MaxQuant proteinGroups.txt reader
+mod mzid;     // 2026-12-15: native mzIdentML reader (1.0 - 1.3): peptides, evidence, modifications, every spectrum identification
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
@@ -268,7 +269,7 @@ pub enum ProteomicsDataSource {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub enum MassSpecFormat { #[default] MGF, mzML, mzXML, RAW, MaxQuant_TXT, Proteome_Discoverer_CSV, Skyline_CSV, Custom(String) }
+pub enum MassSpecFormat { #[default] MGF, mzML, mzXML, RAW, MaxQuant_TXT, Proteome_Discoverer_CSV, Skyline_CSV, MzIdentML, Custom(String) }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum MassSpecExperimentType {
@@ -1709,6 +1710,37 @@ fn uniprot_analysis(executor: &PipelineExecutor, path: &str) -> Result<Proteomic
     Ok(a)
 }
 
+/// An mzIdentML file as an analysis: the searched proteins, and one peptide evidence per (peptide, protein) placement with its best identification (charge, mass,
+/// best score the file gives, spectrum count) and its modifications. Decoy placements are kept and marked in the notes, not dropped.
+fn mzid_analysis(executor: &PipelineExecutor, path: &str) -> Result<ProteomicsAnalysisResult, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let m = mzid::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let protein_index: HashMap<&str, u64> = m.sequences.iter().enumerate().map(|(i, d)| (d.id.as_str(), i as u64 + 1)).collect();
+    let proteins: Vec<Protein> = m.sequences.iter().enumerate().map(|(i, d)| Protein { protein_id: i as u64 + 1, accession: d.accession.clone(), full_name: d.name.clone().unwrap_or_default(),
+        sequence: d.sequence.clone().unwrap_or_default(), sequence_length: d.length.or(d.sequence.as_ref().map(|s| s.len() as u32)).unwrap_or(0), molecular_weight_da: f64::NAN, ..Default::default() }).collect();
+    let pep_by_id: HashMap<&str, &mzid::Peptide> = m.peptides.iter().map(|p| (p.id.as_str(), p)).collect();
+    let mut per_peptide: HashMap<&str, Vec<&mzid::Item>> = HashMap::new();
+    for it in &m.items { per_peptide.entry(it.peptide.as_str()).or_default().push(it); }
+    let mut places_of: HashMap<&str, usize> = HashMap::new();
+    for e in &m.evidence { *places_of.entry(e.peptide.as_str()).or_default() += 1; }
+    let mut decoys = 0usize;
+    let mut peptide_evidence = Vec::new();
+    for (k, e) in m.evidence.iter().enumerate() {
+        if e.decoy { decoys += 1; }
+        let items = per_peptide.get(e.peptide.as_str()).cloned().unwrap_or_default();
+        let best = items.iter().min_by_key(|i| i.rank.unwrap_or(u32::MAX));
+        let (charge, mass) = match best { Some(i) => (i.charge.unwrap_or(0), match (i.calc_mz, i.charge) { (Some(mz), Some(z)) => mz * z as f64 - z as f64 * 1.007276, _ => f64::NAN }), None => (0, f64::NAN) };
+        let score = best.and_then(|i| i.scores.first().map(|s| s.1)).unwrap_or(f64::NAN);
+        let pep = pep_by_id.get(e.peptide.as_str());
+        peptide_evidence.push(PeptideEvidence { peptide_id: k as u64 + 1, protein_id: protein_index.get(e.dbsequence.as_str()).copied().unwrap_or(0), sequence: pep.map(|p| p.sequence.clone()).unwrap_or_default(),
+            start_residue: e.start.unwrap_or(0), end_residue: e.end.unwrap_or(0), charge, mass_da: mass, rt_min: f64::NAN, score, spectrum_count: items.len() as u32, is_unique: places_of.get(e.peptide.as_str()).copied().unwrap_or(0) == 1,
+            identified_modifications: pep.map(|p| p.modifications.iter().map(|md| PeptideMod { mod_type: md.name.clone(), position_in_peptide: md.location.unwrap_or(0), delta_mass: md.mono_delta.unwrap_or(f64::NAN) }).collect()).unwrap_or_default() });
+    }
+    let mut processing_notes = vec![format!("engine: native mzIdentML reader; {} protein sequences, {} peptides, {} evidence placements ({} decoy), {} spectrum identifications", m.sequences.len(), m.peptides.len(), m.evidence.len(), decoys, m.items.len())];
+    processing_notes.extend(m.gaps.iter().map(|g| format!("gap kept: {g}")));
+    Ok(ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("mzIdentML {path}"), proteins, peptide_evidence, processing_notes, ..Default::default() })
+}
+
 /// A MaxQuant proteinGroups table as an analysis: one protein per group, one expression row per quantified sample.
 fn protein_groups_analysis(executor: &PipelineExecutor, path: &str, max_q_value: f64) -> Result<ProteomicsAnalysisResult, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
@@ -1854,7 +1886,7 @@ async fn create_graph(
     run_judge: bool,
 ) -> ProteomicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["cleavage_sites", "glycosylation_sites", "ms_quantifications", "peptide_evidence", "protein_dna_interactions", "protein_isoforms", "sequence_alignments", "ubiquitination_sites", "taxon_id"]);
+    let supplied = supplied_records::records(&analysis, &["cleavage_sites", "glycosylation_sites", "ms_quantifications", "protein_dna_interactions", "protein_isoforms", "sequence_alignments", "ubiquitination_sites", "taxon_id"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ProteomicsGraphNode> = Vec::new();
@@ -1952,6 +1984,23 @@ async fn create_graph(
         prot_nid.insert(prot.protein_id, pid);
         edges.push(ProteomicsGraphEdge { edge_id, from_node: root_id, to_node: pid, edge_type: ProteomicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; node_id += 1;
+    }
+
+    // ── PEPTIDE NODES (2026-12-15; they were loose records): a peptide placed in a protein, its modifications as nodes of their own ──
+    for pe in &analysis.peptide_evidence {
+        let nid = node_id;
+        let mods: Vec<String> = pe.identified_modifications.iter().map(|m| format!("{}@{} ({:+.4})", m.mod_type, m.position_in_peptide, m.delta_mass)).collect();
+        nodes.push(ProteomicsGraphNode {
+            node_id: nid, node_type: ProteomicsNodeType::PeptideNode,
+            content: format!("Peptide {} residues {}-{} charge {} mass {:.4} Da score {} spectra {}{}{}", pe.sequence, pe.start_residue, pe.end_residue, pe.charge, pe.mass_da, pe.score, pe.spectrum_count, if pe.is_unique { " unique" } else { " shared" }, if mods.is_empty() { String::new() } else { format!(" mods [{}]", mods.join(", ")) }),
+            accession: None, gene_name: None, sequence_length: Some(pe.sequence.len() as u32), residue_position: Some(pe.start_residue), molecular_weight_da: Some(pe.mass_da), score: Some(pe.score as f32), abundance: None,
+            go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, properties: HashMap::new(), provisional: false, provisional_status: ProvisionalStatus::Validated,
+            materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Peptide/{}", project_id, graph_id, pe.peptide_id)), created_by_step: None, updated_by_step: None, version: 1, version_notes: Vec::new(),
+            keywords: vec!["peptide".into(), pe.sequence.to_lowercase()], embedding_hint: None, hotness_score: 0.0, source_chunk_index: None, source_start_char: None, source_end_char: None,
+        });
+        edges.push(ProteomicsGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_id, to_node: nid, edge_type: ProteomicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, created_by_step: None, version: 1, version_notes: Vec::new(), properties: HashMap::new() });
+        if let Some(&pn) = prot_nid.get(&pe.protein_id) { edges.push(ProteomicsGraphEdge { edge_id: edges.len() as u64 + 1, from_node: nid, to_node: pn, edge_type: ProteomicsEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, created_by_step: None, version: 1, version_notes: Vec::new(), properties: HashMap::new() }); }
+        node_id += 1;
     }
 
     // ── STRUCTURE NODES ──
@@ -3145,6 +3194,12 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                 let spectra = match mzml::parse(&text) { Ok(s) => s, Err(e) => return Ok(fail(format!("{}: {e}", data.file_path))) };
                 if spectra.is_empty() { return Ok(fail(format!("{}: no mzML spectrum was found", data.file_path))); }
                 return Ok(ProteomicsModalityOutput { success: true, query_result: Some(mzml::summary(&spectra)), ..Default::default() });
+            }
+            if matches!(data.format, MassSpecFormat::MzIdentML) {
+                return Ok(match mzid_analysis(&executor, &data.file_path) {
+                    Ok(analysis) => ProteomicsModalityOutput { success: true, analysis: Some(analysis), ..Default::default() },
+                    Err(e) => ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
             }
             if !matches!(data.format, MassSpecFormat::MaxQuant_TXT) {
                 return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read", data.format, quantification_method)), ..Default::default() });
