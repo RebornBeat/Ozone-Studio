@@ -113,6 +113,17 @@ pub fn run(o: Opts) -> Result<(), String> {
         }
         plan.import.push(*id);
     }
+    // --verify-only re-checks an EARLIER import: the map comes from the ledger that import wrote, never from fresh ids (a verify must not allocate)
+    if o.verify_only {
+        let lp = o.into.join("store_import_ledger.json");
+        let l: Value = serde_json::from_slice(&std::fs::read(&lp).map_err(|e| format!("no ledger at {}: {e}", lp.display()))?).map_err(|e| e.to_string())?;
+        for e in l["entries"].as_array().ok_or("ledger has no entries")? {
+            let (Some(old), Some(new)) = (e["old"].as_u64(), e["new"].as_u64()) else { continue };
+            plan.map.insert(old, new);
+            plan.action.insert(old, match e["action"].as_str() { Some("anchor") => "anchor", Some("deduped") => "deduped", _ => "imported" });
+        }
+        return verify(&mut tgt, &o, &sc, &plan, &src_ids);
+    }
     // fresh ids (a dry run uses synthetic ids and never touches the target's allocator)
     let mut synthetic = 4_000_000_000_000u64;
     for id in plan.import.clone() {
