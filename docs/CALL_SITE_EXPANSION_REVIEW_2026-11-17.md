@@ -162,7 +162,7 @@ Still to do for rows 122–124 (guide §6): drift tests; a live observation of e
 |---|---|---|---|---|
 | 140 | dashboard thought stream | two fixed sentences (removed) | the model's insight records | DONE 2026-12-14 |
 | 141 | dashboard emotional history | two invented entries (removed) | the recorded emotional history | DONE |
-| 142 | dashboard I-loop question | fixed "What can I learn…" (removed) | NEEDS SITE + writer: the I-loop picks the question from context and records it; `i_loop_questions` is a static list, `get_next_i_loop_question` and `add_reflection` have no caller | OPEN |
+| 142 | dashboard I-loop question | fixed "What can I learn…" (removed) | CORRECTED: the reflection pipeline has the bank (118 questions) and takes them in order; it now records the question asked and the dashboard shows it. NEEDS SITE: pick the question by context rather than in order. The unused five-question list in the host store is a duplicate to reconcile | DONE (display); site OPEN |
 | 143 | dashboard current emotion / attention / metrics | canned (removed) | measured store values or absent; "attention" NEEDS SITE | part OPEN |
 | 144 | self-awareness level | fixed weights (0.3 / 0.4 / 0.7 + 0.05 per pattern) over a 0.75 self-confidence | report the measured parts (age of last observation, pattern count); any judgment of awareness = yes/no questions, no score | OPEN |
 | 145 | SelfModelUpdate::UpdateConfidence | self-reported confidence (removed, operator rule) | none: the rule forbids it | closed |

@@ -94,6 +94,13 @@ impl DashboardStore {
         (!found.is_empty()).then(|| found.into_iter().map(|f| f.1).collect())
     }
 
+    /// The question the I-loop last took from its bank (reflection pipeline, i_loop_state.json). Absent until one was asked.
+    fn load_i_loop_question(&self) -> Option<String> {
+        let path = Path::new(&self.storage_path).join("i_loop_state.json");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        v.get("current_question")?.as_str().map(str::to_string)
+    }
+
     /// Every recorded emotional state, oldest first: its leading emotion and intensity. A state with no emotion is left out, not filled.
     fn load_emotional_history(&self) -> Vec<EmotionalHistoryEntry> {
         let path = Path::new(&self.storage_path).join("emotional_history.json");
@@ -394,7 +401,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
                 full_emotional_state: store.load_emotional_state(),
                 emotional_history: store.load_emotional_history(),
                 thought_stream_preview: store.load_thought_preview(),
-                current_i_loop_question: None,
+                current_i_loop_question: store.load_i_loop_question(),
                 pending_decisions: store.get_pending_decisions(),
                 retrieved_experiences_count: store.get_experience_count(),
                 current_relationship_state: store.relationship_summaries.values().next().cloned(),

@@ -31,3 +31,16 @@ Source list: DELETED_HISTORY_NOT_YET_REVIEWED_2026-12-14.md. Read at OUTLINE lev
 ## 3. Modalities planned then and not built now
 Medical imaging (113), olfactory / chemical sensing (115), sensor time series & IoT (130), finite-element meshes (132), manufacturing process planning (133), blockchain ledgers (150), smart-contract traces (151), cryptographic protocol traces (152), spectroscopy / analytical chemistry (170, part covered by hyperspectral), crystallography beyond PDB (171), climate / environment model data (172), financial time series and transaction graphs (173), consciousness memory stream (190), self-reflection trace (191), multi-agent interaction trace (192), ethical-reasoning graph (193), cross-domain analogy graph (194).
 Operator decides which to build. 190–194 overlap the consciousness store: would be graph views of it, not new pipelines (one owner per capability).
+
+## 4. CORRECTION (operator 2026-12-14, checked against today's code). This overrides §2.
+| idea listed in §2 | what exists today | verdict |
+|---|---|---|
+| methodology from human guidance | meta loop (gap-driven drafting and review), methodology_create accepts input | SUPERSEDED (operator). Human input is an entry to the existing loop, not a new runtime |
+| consciousness steps in only when it helps | consciousness is opt-in per run; task records carry `consciousness_intervened` | SUPERSEDED (operator) |
+| explain why something was done | run spans, walk feed, thinking log, decision-review records | SUPERSEDED (operator) |
+| I-loop question bank | reflection pipeline: 118 questions in 20 categories incl. the operator's control-loop questions, used by the loop | ALREADY THERE, never removed. A second five-question list in `src/consciousness/store.rs` is unused: a duplicate to reconcile (nothing removed) |
+| consensus | `src/types/consensus.rs` types with no user; marketplace and review rows carry approvals | types only; check in the full pass against the swarm / marketplace design before building anything |
+| suggestions into running work | chat scoping and walk expansion | NOT VERIFIED here: full pass |
+| component health | provider fallback chain, tool health record | partly: full pass |
+| 35 methodology examples | — | test inputs only |
+Rule kept: nothing is proposed from the old design before the current code is checked for it.

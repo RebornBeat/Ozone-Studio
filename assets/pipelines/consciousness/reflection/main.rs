@@ -31,7 +31,7 @@ lazy_static::lazy_static! {
 
 /// Write I-Loop state to disk so task_manager can check it
 /// CRITICAL: This enables the I-Loop protection mechanism
-fn write_i_loop_state_to_disk(active: bool, questions_asked: u32) {
+fn write_i_loop_state_to_disk(active: bool, questions_asked: u32, current: Option<&str>) {
     let config_path = std::env::var("OZONE_CONSCIOUSNESS_PATH")
         .unwrap_or_else(|_| "./zsei_data/consciousness".to_string());
     
@@ -40,6 +40,8 @@ fn write_i_loop_state_to_disk(active: bool, questions_asked: u32) {
     let state = serde_json::json!({
         "active": active,
         "questions_asked": questions_asked,
+        // the question last taken from the bank in this run; absent before the first one
+        "current_question": current,
         "timestamp": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -75,6 +77,7 @@ struct ReflectionStore {
     reflections: Vec<Reflection>,
     insights: Vec<Insight>,
     i_loop_questions: Vec<ILoopQuestion>,
+    last_asked: Option<String>,
     current_question_idx: usize,
     i_loop_active: bool,
     storage_path: String,
@@ -91,6 +94,7 @@ impl ReflectionStore {
             reflections: Vec::new(),
             insights: Vec::new(),
             i_loop_questions: default_i_loop_questions(),
+            last_asked: None,
             current_question_idx: 0,
             i_loop_active: false,
             storage_path,
@@ -179,6 +183,7 @@ impl ReflectionStore {
     
     fn get_next_i_loop_question(&mut self) -> ILoopQuestion {
         let question = self.i_loop_questions[self.current_question_idx].clone();
+        self.last_asked = Some(question.question.clone());
         self.current_question_idx = (self.current_question_idx + 1) % self.i_loop_questions.len();
         question
     }
@@ -629,7 +634,7 @@ pub async fn execute(input: ReflectionInput) -> Result<ReflectionOutput, String>
             
             // Mark I-Loop as active before proceeding
             store.i_loop_active = true;
-            write_i_loop_state_to_disk(true, store.current_question_idx as u32);
+            write_i_loop_state_to_disk(true, store.current_question_idx as u32, store.last_asked.as_deref());
             
             let question = store.get_next_i_loop_question();
             
@@ -646,7 +651,7 @@ pub async fn execute(input: ReflectionInput) -> Result<ReflectionOutput, String>
             
             // Mark I-Loop as complete after processing
             store.i_loop_active = false;
-            write_i_loop_state_to_disk(false, store.current_question_idx as u32);
+            write_i_loop_state_to_disk(false, store.current_question_idx as u32, store.last_asked.as_deref());
             
             Ok(ReflectionOutput {
                 success: true,
@@ -665,7 +670,7 @@ pub async fn execute(input: ReflectionInput) -> Result<ReflectionOutput, String>
             
             // CRITICAL: Write I-Loop state to disk so task_manager can check it
             // Tasks MUST wait for I-Loop to complete - I-Loop is NOT front-run by tasks
-            write_i_loop_state_to_disk(true, store.current_question_idx as u32);
+            write_i_loop_state_to_disk(true, store.current_question_idx as u32, store.last_asked.as_deref());
             
             let question = store.get_next_i_loop_question();
             let response = ILoopResponse {
@@ -695,7 +700,7 @@ pub async fn execute(input: ReflectionInput) -> Result<ReflectionOutput, String>
             store.i_loop_active = false;
             
             // CRITICAL: Write I-Loop state to disk - tasks can now proceed
-            write_i_loop_state_to_disk(false, store.current_question_idx as u32);
+            write_i_loop_state_to_disk(false, store.current_question_idx as u32, store.last_asked.as_deref());
             
             Ok(ReflectionOutput {
                 success: true,
