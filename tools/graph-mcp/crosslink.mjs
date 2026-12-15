@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getContainer, addEdges, edge } from "../shared/study_record.mjs";
 import { recordGraph, dataDir } from "../shared/graph_record.mjs";
+import { internalTokenValue } from "../shared/guard.mjs";
 
 const GENERIC = new Set(["body", "part", "mesh", "object", "node", "group", "default", "none", "board", "sketch", "cube", "plane", "origin", "scene", "root"]);
 // K17 CROSS (EDITED 2026-11-25, not run): TYPED cross-modal relationships. When an exact-handle (or Lexeme-hub) link joins two graphs of these modalities, the Link carries the
@@ -31,6 +32,22 @@ function typedRule(A, B) {
   }
   return null;
 }
+
+// JUDGE (2026-12-15, EDITED not run): an exact-handle match only NOMINATES. The host's yes/no strength-N vote (POST /judge/yes_no) sees BOTH nodes' real content (type, name, properties, the
+// handle that nominated them) and decides: YES keeps the link, NO records it as `rejected_by_judge` (kept in the output, no edge), and when no judgment could be obtained (no token, host down,
+// every vote failed) the link stays NOMINATED and is marked judged:false — never silently accepted as confirmed, never dropped. Site: identity_equivalence for a shared identifier handle,
+// relationship_judgement when a typed rule names the relationship. The tools-are-guests doctrine: a tool's output nominates, the judge decides.
+const brief = (n, g) => JSON.stringify({ graph_kind: g.kind, graph_subject: g.subject, modality: g.modality, node_type: n.node_type, name: n.name, content: String(n.content ?? "").slice(0, 400), properties: Object.fromEntries(Object.entries(n.properties ?? {}).filter(([, v]) => ["string", "number", "boolean"].includes(typeof v)).slice(0, 20)) });
+async function judgeLink(site, question, context) {
+  const tok = internalTokenValue(); if (!tok) return { judged: false, why: "no internal token available" };
+  const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+  try {
+    const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site, question, context }) });
+    const j = await res.json().catch(() => ({}));
+    if (!j.success) return { judged: false, why: j.error ?? `host answered ${res.status}` };
+    return { judged: true, yes: j.answer === "YES" };
+  } catch (e) { return { judged: false, why: String(e.message ?? e) }; }
+}
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 async function loadGraph(id) {
   const c = await getContainer(id);
@@ -42,7 +59,7 @@ function handles(g, types) {
   const m = new Map(); let skipped = 0;
   for (const n of g.nodes) {
     if (types && !types.includes(n.node_type)) continue;
-    const hs = new Set([norm(n.name), norm(n.properties?.reference), norm(n.properties?.label), norm(n.properties?.value)].filter(Boolean));
+    const hs = new Set([norm(n.name), norm(n.properties?.reference), norm(n.properties?.label), norm(n.properties?.value), norm(n.properties?.accession), norm(n.properties?.gene), norm(n.properties?.identifier), norm(n.properties?.inchikey), norm(n.properties?.cid)].filter(Boolean));
     // J14 (EDITED 2026-11-25, uncompiled/untested): the LEXEME HUB join — two nodes that reference the SAME Lexeme container (property `lexeme_container`, written by speech_links / eeg_trials) are linked even when their names differ (e.g. an EEG Trial's LexemeRef "pat" and an audio Word "Pat"). Exact container id, no fuzziness.
     if (n.properties?.lexeme_container != null) { const h = `lex:${n.properties.lexeme_container}`; (m.get(h) ?? m.set(h, []).get(h)).push(n); }
     for (const h of hs) { if (h.length < 2 || GENERIC.has(h) || /^\d+$/.test(h)) { skipped++; continue; } (m.get(h) ?? m.set(h, []).get(h)).push(n); }
@@ -57,16 +74,27 @@ export async function crosslink(input) {
   const ha = handles(A.g, types), hb = handles(B.g, types);
   const nodes = [{ node_type: "CrossLink", name: `${A.g.kind} <-> ${B.g.kind}`, content: `links between graph ${a} (${A.g.subject}) and graph ${b} (${B.g.subject})`, properties: { graph_a: a, graph_b: b, modality_a: A.g.modality, modality_b: B.g.modality } }];
   const edges = []; const rule = typedRule(A.g, B.g);
+  const rejected = [], unjudged = []; let yes = 0;
+  const judge = input.judge !== false;   // default ON; `judge:false` records the nominations unjudged (marked), for an offline run
   for (const [h, na] of ha.m) {
     const nb = hb.m.get(h); if (!nb) continue;
     for (const x of na) for (const y of nb) {
-      const id = nodes.push({ node_type: "Link", name: h, content: `${A.g.kind}:${x.node_type} "${x.name}" = ${B.g.kind}:${y.node_type} "${y.name}"`, properties: { handle: h, a_node: x.node_id, a_type: x.node_type, a_name: x.name, b_node: y.node_id, b_type: y.node_type, b_name: y.name, ...(rule ? { relationship: rule.type, relationship_from: rule.swap ? "b" : "a" } : {}) } });
+      let verdict = { judged: false, why: "judge switched off by the caller" };
+      if (judge) {
+        const site = rule ? "relationship_judgement" : "identity_equivalence";
+        const question = rule ? `Does the relationship ${rule.type} hold between record A (graph ${A.g.kind}) and record B (graph ${B.g.kind})? The pair was nominated because both carry the exact handle "${h}".` : `Do record A and record B name the SAME real-world thing? They were nominated because both carry the exact handle "${h}"; a shared name alone is not proof.`;
+        verdict = await judgeLink(site, question, `A: ${brief(x, A.g)}\nB: ${brief(y, B.g)}`);
+      }
+      if (verdict.judged && !verdict.yes) { rejected.push({ handle: h, a: `${x.node_type} ${x.name}`, b: `${y.node_type} ${y.name}` }); continue; }   // NO: no edge; reported, not hidden
+      if (verdict.judged) yes++; else unjudged.push({ handle: h, why: verdict.why });
+      const id = nodes.push({ node_type: "Link", name: h, content: `${A.g.kind}:${x.node_type} "${x.name}" = ${B.g.kind}:${y.node_type} "${y.name}"`, properties: { handle: h, a_node: x.node_id, a_type: x.node_type, a_name: x.name, b_node: y.node_id, b_type: y.node_type, b_name: y.name, judged: verdict.judged, ...(rule ? { relationship: rule.type, relationship_from: rule.swap ? "b" : "a" } : {}) } });
       edges.push({ from_node: 1, to_node: id, edge_type: "Contains" });
     }
   }
   const links = nodes.length - 1;
-  const typed = rule && links > 0 ? rule.type : null;
-  const out = { typed_relationship: typed, graph_a: { id: a, kind: A.g.kind, subject: A.g.subject, handles: ha.m.size }, graph_b: { id: b, kind: B.g.kind, subject: B.g.subject, handles: hb.m.size }, links, skipped_handles: ha.skipped + hb.skipped,
+  // the TYPED container edge needs at least one link the judge CONFIRMED; nominated-only links give the plain RelatedTo edge
+  const typed = rule && yes > 0 ? rule.type : null;
+  const out = { typed_relationship: typed, graph_a: { id: a, kind: A.g.kind, subject: A.g.subject, handles: ha.m.size }, graph_b: { id: b, kind: B.g.kind, subject: B.g.subject, handles: hb.m.size }, links, judged_yes: yes, rejected_by_judge: rejected, nominated_unjudged: unjudged.length, unjudged_reasons: [...new Set(unjudged.map((u) => u.why))], skipped_handles: ha.skipped + hb.skipped,
     not_computed: ["geometric correspondence (a shared name is not proof the shapes match; compare bbox/volume with mesh_study/cad_study)", "fuzzy / translated names", "positional alignment between CAD and PCB coordinate frames"] };
   if (input.record !== false) {
     const rec = await recordGraph({ modality: "crosslink", kind: "crosslink", subject: `${A.g.subject}+${B.g.subject}`, nodes, edges, summary: [`CrossLink ${A.g.kind}(${a}) <-> ${B.g.kind}(${b}): ${links} exact-handle links.`] });
