@@ -272,11 +272,15 @@ export interface SpanOutItem {
 export interface SpanOutFrame {
   action: "span_out";
   trace_id: string | null;
-  task_id: number | null;
-  step_index: number;
+  task_id?: number | null;
+  /** absent for a trigger that is not a blueprint step */
+  step_index?: number;
+  /** "step" | "methodology_gather" | "amt_reexpansion" | "i_loop" */
   trigger: string;
-  project_id: number | null;
-  workspace_id: number | null;
+  /** set for trigger amt_reexpansion */
+  amt_container_id?: number;
+  project_id?: number | null;
+  workspace_id?: number | null;
   budget: number;
   tokens: number;
   fetched: number;
@@ -287,7 +291,7 @@ export interface SpanOutFrame {
   timestamp: number;
 }
 
-export type RunStateName = "paused" | "awaiting" | "resumed";
+export type RunStateName = "paused" | "awaiting" | "resumed" | "completed" | "failed";
 
 export interface RunStateFrame {
   action: "run_state";
@@ -298,6 +302,8 @@ export interface RunStateFrame {
   reason_kind?: string;
   error?: string;
   await_id?: string;
+  /** awaiting only: who resolves it ("human" = jurisdiction_confirm, "meta" = a gate kind); absent when the awaiting item was not found */
+  resolver?: "human" | "meta" | null;
   timestamp: number;
 }
 
@@ -305,7 +311,7 @@ export interface AmtGrowthFrame {
   action: "amt_growth";
   trace_id: string | null;
   amt_container_id: number;
-  change: "deepened" | "branch_added";
+  change: "deepened" | "branch_added" | "built";
   source: string;
   route?: string;
   trigger_detail?: string | null;
@@ -313,6 +319,9 @@ export interface AmtGrowthFrame {
   /** present only when the host names the node (the re-expansion loop deepens by container and does not) */
   node_id?: number;
   parent_node_id?: number;
+  depth?: number;
+  /** change "built": the whole persisted tree, every node with its parent (null for the root) and depth */
+  nodes?: { id: number; parent: number | null; depth: number }[];
   timestamp: number;
 }
 
@@ -322,7 +331,7 @@ export type WalkSignalListener = (frame: WalkSignalFrame) => void;
 function isWalkSignalFrame(value: unknown): value is WalkSignalFrame {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
-  if (v.action === "span_out") return Array.isArray(v.items) && typeof v.step_index === "number" && typeof v.budget === "number";
+  if (v.action === "span_out") return Array.isArray(v.items) && typeof v.budget === "number";
   if (v.action === "run_state") return typeof v.task_id === "number" && typeof v.state === "string";
   if (v.action === "amt_growth") return typeof v.amt_container_id === "number" && typeof v.change === "string";
   return false;
@@ -422,6 +431,7 @@ export class GraphEventClient {
   private readonly orchestrationStageListeners = new Set<OrchestrationStageListener>();
   private readonly nodeEventListeners = new Set<NodeEventListener>();
   private readonly walkSignalListeners = new Set<WalkSignalListener>();
+  private readonly pipelineLocationListeners = new Set<PipelineLocationListener>();
   private readonly statusListeners = new Set<GraphSocketStatusListener>();
   private status: GraphSocketStatus = {
     state: "closed",
@@ -533,6 +543,14 @@ export class GraphEventClient {
     };
   }
 
+  /** Subscribe to pipeline_location frames (E7): the file/object a running pipeline reports touching. */
+  onPipelineLocation(listener: PipelineLocationListener): () => void {
+    this.pipelineLocationListeners.add(listener);
+    return () => {
+      this.pipelineLocationListeners.delete(listener);
+    };
+  }
+
   private openSocket(): void {
     this.setStatus({ ...this.status, state: "connecting" });
 
@@ -634,6 +652,10 @@ export class GraphEventClient {
     }
     if (isNodeEventFrame(parsed)) {
       for (const fn of this.nodeEventListeners) fn(parsed);
+      return;
+    }
+    if (isPipelineLocationFrame(parsed)) {
+      for (const fn of this.pipelineLocationListeners) fn(parsed);
       return;
     }
     if (isWalkSignalFrame(parsed)) {

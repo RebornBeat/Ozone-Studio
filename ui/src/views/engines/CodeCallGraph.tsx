@@ -34,6 +34,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { loadGraphData } from "../../graphViewData";
 import { GraphViewEdge, GraphViewNode, GraphViewStatus } from "../../graphViewTypes";
 import { navigateTo } from "../../navigation";
+import { useFanoutLit, useLitProps } from "../../hooks/useFanoutLit";
 
 const C_TEXT = "var(--color-text)";
 const C_BODY = "var(--color-text-secondary)";
@@ -134,6 +135,8 @@ const SameFileBanner: React.FC = () => (
 
 export const CodeCallGraph: React.FC<{ projectId: number | null }> = ({ projectId }) => {
   const [status, setStatus] = useState<GraphViewStatus>({ kind: "loading" });
+  const lit = useFanoutLit("code");
+  const litProps = useLitProps(lit);
 
   useEffect(() => {
     if (projectId === null) return;
@@ -157,7 +160,10 @@ export const CodeCallGraph: React.FC<{ projectId: number | null }> = ({ projectI
 
   return (
     <div>
-      <div style={{ fontSize: 12.5, fontWeight: 700, color: C_TEXT, marginBottom: 8 }}>Call Graph (Calls edges)</div>
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: C_TEXT, marginBottom: 8 }}>
+        Call Graph (Calls edges)
+        {lit.source && <span style={{ color: C_MUTED, fontWeight: 400, marginLeft: 8 }}>fan-out of {lit.source}: entries, then the call chain in order</span>}
+      </div>
       <SameFileBanner />
 
       {status.kind === "loading" && <div style={{ color: C_MUTED, fontSize: 12.5 }}>Loading code graph…</div>}
@@ -198,7 +204,7 @@ export const CodeCallGraph: React.FC<{ projectId: number | null }> = ({ projectI
                 onClick={() => jumpToNode(group.caller, projectId)}
                 title="Jump to source"
               >
-                <span style={{ color: C_ACCENT, fontWeight: 700, fontSize: 12.5 }}>ƒ {group.caller.label}</span>
+                <span {...litProps(group.caller.label)} style={{ color: C_ACCENT, fontWeight: 700, fontSize: 12.5, ...litProps(group.caller.label).style }}>ƒ {group.caller.label}</span>
                 {positionLabel(group.caller) && (
                   <span style={{ color: C_MUTED, fontSize: 11 }}>{positionLabel(group.caller)}</span>
                 )}
@@ -212,7 +218,7 @@ export const CodeCallGraph: React.FC<{ projectId: number | null }> = ({ projectI
                     title="Jump to source"
                   >
                     <span style={{ color: C_MUTED, fontSize: 12 }}>→</span>
-                    <span style={{ color: C_BODY, fontSize: 12 }}>{c.node.label}</span>
+                    <span {...litProps(c.node.label)} style={{ color: C_BODY, fontSize: 12, ...litProps(c.node.label).style }}>{c.node.label}</span>
                     {c.calls.length > 1 && (
                       <span style={{ color: C_MUTED, fontSize: 11 }}>×{c.calls.length}</span>
                     )}

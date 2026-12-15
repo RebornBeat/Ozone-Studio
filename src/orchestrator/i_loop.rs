@@ -268,6 +268,7 @@ async fn run_one_reflection(
         } else {
             let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
             let spanned = crate::orchestrator::span_out::span_out(store, &data_dir, seeds, (budget / 3) as u32).await;
+            crate::orchestrator::span_out::emit_span_out_signal("i_loop", (budget / 3) as u32, &spanned, serde_json::json!({}));
             if spanned.text.trim().is_empty() {
                 String::new()
             } else {

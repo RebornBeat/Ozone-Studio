@@ -321,6 +321,15 @@ impl PromptOrchestrator {
             };
 
             state.modality_graphs.insert(modality.clone(), graph_id);
+            // E6 (2026-12-15, EDITED, not compiled): the new graph's nodes and edges go out as node events (host-side, every modality), off the walk's path
+            {
+                let (dd, m, pid, tr) = (self.data_dir.clone(), modality.clone(), state.request.project_id, crate::trace::current_trace());
+                tokio::spawn(async move {
+                    let run = super::graph_fanout::emit_graph_construction(&dd, &m, graph_id, pid);
+                    let res = match tr { Some(c) => crate::trace::with_trace(c, run).await, None => run.await };
+                    if let Err(e) = res { tracing::debug!(modality = %m, graph_id, "graph construction events not sent: {e}"); }
+                });
+            }
             state.graph_states.insert(
                 graph_id,
                 SessionGraphState {

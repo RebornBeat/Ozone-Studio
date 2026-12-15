@@ -296,6 +296,49 @@ pub fn extract_component(graph: &serde_json::Value, node_id: u64) -> Option<serd
     Some(serde_json::json!({"root_node_id": node_id, "nodes": kept_nodes, "edges": kept_edges}))
 }
 
+/// E6 (2026-12-15, EDITED, not compiled) — HOST-SIDE graph construction events for EVERY modality, with no per-pipeline edit. When a walk creates a modality
+/// graph, the stored file (`graphs/<modality>_<id>.json`) is read and each node (`node_created`) and each edge (`edge_added`) is published on the node-event
+/// hub, in stored order, with the walk's trace id — so the engine views and the Fan-out Lens see a modality's construction whether or not its own pipeline
+/// posts events (code and uidocument post none; the others only on StreamToUI). Field names are read generically, as `shared/stream_ui.rs` does.
+/// Reads only; a missing/unreadable file emits nothing and returns the reason (never fabricates events). Yields every 128 events so the hub's 256-slot
+/// channel is not overrun by one large graph. Returns (nodes_sent, edges_sent).
+pub async fn emit_graph_construction(data_dir: &str, modality: &str, graph_id: u64, project_id: Option<u64>) -> Result<(usize, usize), String> {
+    let base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| data_dir.to_string());
+    let mut tried = Vec::new();
+    let mut raw = None;
+    for m in [modality.to_string(), modality.to_lowercase()] {
+        let p = std::path::Path::new(&base).join("graphs").join(format!("{m}_{graph_id}.json"));
+        if let Ok(r) = std::fs::read_to_string(&p) {
+            raw = Some(r);
+            break;
+        }
+        tried.push(p.display().to_string());
+    }
+    let raw = raw.ok_or_else(|| format!("no graph file ({})", tried.join(", ")))?;
+    let g: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("graph file is not JSON: {e}"))?;
+    let u = |v: &serde_json::Value, keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(|x| x.as_u64()));
+    let t = |v: &serde_json::Value, keys: &[&str]| keys.iter().find_map(|k| v.get(*k).map(|x| match x { serde_json::Value::String(s) => s.clone(), o => o.to_string() })).unwrap_or_default();
+    let trace_id = crate::trace::current_trace().map(|c| c.trace_id);
+    let (mut nodes_sent, mut edges_sent, mut n) = (0usize, 0usize, 0usize);
+    for node in g.get("nodes").and_then(|x| x.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
+        if let Some(id) = u(node, &["node_id", "id"]) {
+            crate::orchestration_events::emit_node_event(project_id, modality, graph_id, id, None, &t(node, &["node_type", "kind", "type"]), "node_created", trace_id.clone());
+            nodes_sent += 1;
+            n += 1;
+            if n % 128 == 0 { tokio::task::yield_now().await; }
+        }
+    }
+    for e in g.get("edges").and_then(|x| x.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
+        if let (Some(a), Some(b)) = (u(e, &["from_node", "from", "source"]), u(e, &["to_node", "to", "target"])) {
+            crate::orchestration_events::emit_node_event(project_id, modality, graph_id, a, Some(b), &t(e, &["edge_type", "relation", "kind", "type"]), "edge_added", trace_id.clone());
+            edges_sent += 1;
+            n += 1;
+            if n % 128 == 0 { tokio::task::yield_now().await; }
+        }
+    }
+    Ok((nodes_sent, edges_sent))
+}
+
 /// Build the modality-aware digest of a modality graph file (`{nodes, edges, analysis?}`).
 /// `modality` is the file prefix (`code`, `cad`, `3d`, …) — carried for reporting; the traversal
 /// rule itself is driven by edge classes, so it already covers every modality.

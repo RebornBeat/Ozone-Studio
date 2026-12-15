@@ -8,7 +8,7 @@
  */
 import React, { useMemo, useState } from "react";
 import { SpanOutFrame, SpanOutItem } from "../graphEventClient";
-import { usePrefersReducedMotion, useWalkFeed, WalkFeed } from "../hooks/useWalkFeed";
+import { usePrefersReducedMotion, useWalkFeed, WalkFeed, WalkScope } from "../hooks/useWalkFeed";
 
 const HOP_MS = 350; // visual speed of one hop in the replay — a display choice, labelled; the ORDER and scores are the host's
 
@@ -40,12 +40,20 @@ export function FanoutLens({ feed }: { feed: WalkFeed }) {
   return (
     <div className="walk-fanout" aria-label="Fan-out lens">
       <div className="walk-row">
-        <strong>Fan-out of step {f.step_index}</strong>
+        <strong>
+          {f.trigger === "step" && f.step_index != null
+            ? `Fan-out of step ${f.step_index}`
+            : f.trigger === "amt_reexpansion"
+              ? `Fan-out of AMT ${f.amt_container_id ?? ""} re-expansion`
+              : f.trigger === "i_loop"
+                ? "Fan-out of an I-Loop reflection"
+                : "Fan-out of the methodology gather"}
+        </strong>
         <span className="walk-tag">replay of the host's span-out · {f.trigger}</span>
         <select value={pick ?? frames.length - 1} onChange={(e) => setPick(Number(e.target.value))} aria-label="span-out frame">
           {frames.map((x, i) => (
             <option key={i} value={i}>
-              step {x.step_index} · {x.items.length} items
+              {x.trigger === "step" && x.step_index != null ? `step ${x.step_index}` : x.trigger} · {x.items.length} items
             </option>
           ))}
         </select>
@@ -71,7 +79,7 @@ export function FanoutLens({ feed }: { feed: WalkFeed }) {
           ))}
         </div>
       )}
-      <ol className="walk-tray" role="list" key={replayKey}>
+      <ol className={`walk-tray walk-trig-${f.trigger}`} role="list" key={replayKey}>
         {f.items.map((it: SpanOutItem, idx) => (
           <li
             key={`${it.id}-${idx}`}
@@ -125,12 +133,13 @@ export function StepWave({ feed }: { feed: WalkFeed }) {
               .map((s, i, arr) => {
                 const held = state === "paused" && rs?.step_index === s.stepIndex;
                 const awaiting = state === "awaiting" && s.status === "Running";
+                const loc = feed.locations.slice(-1)[0];
                 return (
                   <React.Fragment key={s.stepIndex}>
                     {i > 0 && <span className={`walk-link ${arr[i - 1].status === "Completed" ? "done" : "ahead"}`} />}
                     <span
                       className={`walk-step st-${s.status.toLowerCase()} ${held ? "paused" : ""} ${awaiting ? "awaiting" : ""}`}
-                      title={`${s.pipeline} — ${held ? `paused: ${rs?.error ?? ""}` : s.status}`}
+                      title={`${s.pipeline} — ${held ? `paused: ${rs?.error ?? ""}` : s.status}${s.status === "Running" && loc ? ` — touching ${loc.file_path} (${loc.operation})` : ""}`}
                     >
                       {s.stepIndex}
                     </span>
@@ -138,7 +147,13 @@ export function StepWave({ feed }: { feed: WalkFeed }) {
                 );
               })}
             {state === "paused" && <span className="walk-pause-note">paused at step {rs?.step_index}: {rs?.error}</span>}
-            {state === "awaiting" && <span className="walk-await-note">awaiting a gate (held, not failed)</span>}
+            {state === "awaiting" && (
+              <span className={`walk-await-note ${rs?.resolver === "human" ? "human" : ""}`}>
+                {rs?.resolver === "human" ? "waiting on you (jurisdiction confirmation)" : rs?.resolver === "meta" ? "waiting on meta (a gate judging)" : "awaiting a gate (held, not failed)"}
+              </span>
+            )}
+            {state === "completed" && <span className="walk-done-note">run completed</span>}
+            {state === "failed" && <span className="walk-fail-note">run failed: {rs?.error}</span>}
           </div>
         );
       })}
@@ -211,7 +226,85 @@ export function BlueprintForge({ feed }: { feed: WalkFeed }) {
   );
 }
 
+// ───────────────────────── Jurisdiction gate arch ─────────────────────────
+// The arch at the head of the chain from the REAL gate stages (0 Jurisdiction Gate, 14 Jurisdiction Full Gate): green = passed, amber = passed with
+// warnings, held = a confirmation is pending (a person resolves it), red = refused. Read from the stage summary text the host already writes
+// ("matched=…, warnings=…, confirmations_reviewed=…"); a part that is not in the summary is not drawn.
+export function GateArch({ feed }: { feed: WalkFeed }) {
+  const gates = feed.stages.filter((s) => s.stage === 0 || s.stage === 14);
+  const rs = Object.values(feed.runStates).filter((r) => r.state === "awaiting" && r.resolver === "human");
+  if (gates.length === 0 && rs.length === 0) return null;
+  return (
+    <div className="walk-arches">
+      {gates.map((g, i) => {
+        const w = g.summary.match(/warnings=(\d+)/);
+        const m = g.summary.match(/matched=(\d+)/);
+        const warn = w ? Number(w[1]) > 0 : false;
+        const cls = !g.success ? "refused" : warn ? "warn" : "pass";
+        return (
+          <span key={i} className={`walk-arch ${cls}`} title={g.summary}>
+            <span className="walk-arch-top" />
+            {g.stage === 0 ? "gate" : "full gate"}: {!g.success ? "refused" : warn ? `${w![1]} warning(s)` : "passed"}
+            {m ? ` · ${m[1]} rule(s) matched` : ""}
+          </span>
+        );
+      })}
+      {rs.map((r) => (
+        <span key={r.task_id} className="walk-arch held" title={r.await_id}>
+          <span className="walk-arch-top" />
+          held — waiting on you (task {r.task_id})
+        </span>
+      ))}
+    </div>
+  );
+}
+
 // ───────────────────────── AMT growth ─────────────────────────
+// A living tree per AMT container, from real frames only: a "built" frame gives every node (id, parent, depth); each "branch_added" frame adds one
+// twig under its real parent and grows in over 600 ms; a container-level "deepened" frame (no node ids) pulses the card and is listed with its trigger.
+interface TreeNode {
+  id: number;
+  parent: number | null;
+  depth: number;
+  fresh: boolean;
+}
+
+function treeOf(list: WalkFeed["amtGrowth"]): TreeNode[] {
+  const nodes = new Map<number, TreeNode>();
+  for (const g of list) {
+    if (g.change === "built" && g.nodes) {
+      for (const n of g.nodes) nodes.set(n.id, { ...n, fresh: false });
+    } else if (g.change === "branch_added" && g.node_id != null) {
+      nodes.set(g.node_id, { id: g.node_id, parent: g.parent_node_id ?? null, depth: g.depth ?? 0, fresh: true });
+    }
+  }
+  return Array.from(nodes.values());
+}
+
+function AmtTree({ nodes }: { nodes: TreeNode[] }) {
+  const byDepth = new Map<number, TreeNode[]>();
+  for (const n of nodes) byDepth.set(n.depth, [...(byDepth.get(n.depth) ?? []), n]);
+  const maxDepth = Math.max(...Array.from(byDepth.keys()));
+  const widest = Math.max(...Array.from(byDepth.values()).map((a) => a.length));
+  const W = Math.max(160, widest * 18 + 20);
+  const H = (maxDepth + 1) * 26 + 12;
+  const pos = new Map<number, { x: number; y: number }>();
+  for (const [d, arr] of byDepth) arr.forEach((n, i) => pos.set(n.id, { x: ((i + 1) * W) / (arr.length + 1), y: 12 + d * 26 }));
+  return (
+    <svg width={W} height={H} className="walk-tree" role="img" aria-label={`AMT tree, ${nodes.length} nodes`}>
+      {nodes.map((n) => {
+        const a = n.parent != null ? pos.get(n.parent) : undefined;
+        const b = pos.get(n.id);
+        return a && b ? <line key={`l${n.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={n.fresh ? "walk-twig fresh" : "walk-twig"} /> : null;
+      })}
+      {nodes.map((n) => {
+        const p = pos.get(n.id)!;
+        return <circle key={n.id} cx={p.x} cy={p.y} r={n.fresh ? 5 : 3.5} className={n.fresh ? "walk-bud fresh" : "walk-bud"} />;
+      })}
+    </svg>
+  );
+}
+
 export function AmtGrowth({ feed }: { feed: WalkFeed }) {
   const by = useMemo(() => {
     const m = new Map<number, typeof feed.amtGrowth>();
@@ -219,41 +312,50 @@ export function AmtGrowth({ feed }: { feed: WalkFeed }) {
     return Array.from(m.entries());
   }, [feed.amtGrowth]);
   if (by.length === 0) {
-    return <NoFeed what={feed.socket === "open" ? "no AMT growth since this page loaded (the re-expansion loop has not deepened a branch)" : `offline (${feed.socket})`} />;
+    return <NoFeed what={feed.socket === "open" ? "no AMT growth since this page loaded (no tree built and no branch deepened)" : `offline (${feed.socket})`} />;
   }
   return (
     <div className="walk-amt">
-      {by.map(([id, list]) => (
-        <div key={id} className="walk-amt-card">
-          <strong>AMT {id}</strong>
-          <span className="walk-tag">{list.length} deepening(s)</span>
-          <ul>
-            {list.slice(-6).map((g, i) => (
-              <li key={i} className={i === list.slice(-6).length - 1 ? "walk-amt-new" : ""}>
-                {g.change}
-                {g.route ? ` · ${g.route}` : ""}
-                {g.trigger_detail ? ` — ${g.trigger_detail}` : ""}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      {by.map(([id, list]) => {
+        const nodes = treeOf(list);
+        const recent = list.filter((g) => g.change === "deepened").slice(-6);
+        return (
+          <div key={id} className="walk-amt-card">
+            <strong>AMT {id}</strong>
+            <span className="walk-tag">
+              {nodes.length > 0 ? `${nodes.length} nodes` : "no node ids reported"} · {list.filter((g) => g.change === "deepened").length} deepening(s)
+            </span>
+            {nodes.length > 0 && <AmtTree nodes={nodes} />}
+            <ul>
+              {recent.map((g, i) => (
+                <li key={i} className={i === recent.length - 1 ? "walk-amt-new" : ""}>
+                  {g.change}
+                  {g.route ? ` · ${g.route}` : ""}
+                  {g.trigger_detail ? ` — ${g.trigger_detail}` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 // ───────────────────────── the panel ─────────────────────────
-export default function WalkAnimations() {
-  const feed = useWalkFeed();
+export default function WalkAnimations({ scope }: { scope?: WalkScope }) {
+  const feed = useWalkFeed(scope);
   const r = feed.received;
   return (
     <details className="walk-panel">
       <summary>
         Walk animations <span className="walk-tag">socket {feed.socket} · frames: {r.stage} stage, {r.step} step, {r.span_out} span-out, {r.run_state} run-state, {r.amt_growth} amt-growth</span>
       </summary>
+      <GateArch feed={feed} />
       <h4>Blueprint</h4>
       <BlueprintForge feed={feed} />
       <h4>Steps</h4>
+      <div className="walk-tag">tasks are matched to this project only once a span-out frame has named their project; until then they are shown, and AMT and location frames carry no project id at all</div>
       <StepWave feed={feed} />
       <h4>Fan-out</h4>
       <FanoutLens feed={feed} />

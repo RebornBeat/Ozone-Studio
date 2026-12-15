@@ -553,6 +553,28 @@ pub async fn span_out_excluding(
     result
 }
 
+/// E1 (2026-12-15, EDITED, not compiled): publish one span-out result as a `span_out` wire frame (items WITHOUT their text). `trigger` names the
+/// caller ("step", "methodology_gather", "amt_reexpansion", "i_loop"); `extra` is an object of the caller's own real ids (task/step/container/scope)
+/// merged in. Fire-and-forget; the walk never waits on it.
+pub(crate) fn emit_span_out_signal(trigger: &str, budget: u32, r: &SpanOutResult, extra: serde_json::Value) {
+    let mut frame = serde_json::json!({
+        "trigger": trigger,
+        "budget": budget,
+        "tokens": r.tokens,
+        "fetched": r.fetched,
+        "budget_filled": r.budget_filled,
+        "fetch_cap_hit": r.fetch_cap_hit,
+        "frontier_left": r.frontier_left,
+        "items": r.items,
+    });
+    if let (Some(dst), Some(src)) = (frame.as_object_mut(), extra.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    crate::orchestration_events::emit_signal("span_out", frame);
+}
+
 impl super::PromptOrchestrator {
     /// Span out from everything THIS RUN already captured about the step — the AMT
     /// container, the prompt / chunk / attached-file / modality graphs, the blueprint
@@ -621,24 +643,12 @@ impl super::PromptOrchestrator {
             frontier_left = r.frontier_left,
             "span-out for step: context spanned out along captured relationships"
         );
-        // E1 (2026-12-15, EDITED, not compiled): the same real result as one wire frame (items WITHOUT their text), so the Fan-out Lens plays the
-        // true order/scores instead of polling. Fire-and-forget.
-        crate::orchestration_events::emit_signal(
-            "span_out",
-            serde_json::json!({
-                "task_id": state.task_id,
-                "step_index": step.step_index,
-                "trigger": "step",
-                "project_id": state.request.project_id,
-                "workspace_id": state.request.workspace_id,
-                "budget": budget,
-                "tokens": r.tokens,
-                "fetched": r.fetched,
-                "budget_filled": r.budget_filled,
-                "fetch_cap_hit": r.fetch_cap_hit,
-                "frontier_left": r.frontier_left,
-                "items": r.items,
-            }),
+        // E1 (2026-12-15, EDITED, not compiled): the same real result as one wire frame
+        emit_span_out_signal(
+            "step",
+            budget,
+            &r,
+            serde_json::json!({"task_id": state.task_id, "step_index": step.step_index, "project_id": state.request.project_id, "workspace_id": state.request.workspace_id}),
         );
         r
     }

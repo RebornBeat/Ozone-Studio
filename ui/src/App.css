@@ -7744,3 +7744,29 @@ button.gnw-ind-chip:hover, .gnw-ind-chip.on { background: rgba(79,195,247,.1); b
 .walk-amt-new { animation: walk-violet 1.6s ease-out; }
 @keyframes walk-violet { from { background: rgba(176,128,255,.45); } }
 @media (prefers-reduced-motion: reduce) { .walk-item, .walk-forge-node, .walk-amt-new, .walk-step { animation: none !important; } }
+.walk-await-note.human { color: #ffd678; font-weight: 600; }
+.walk-done-note { color: #8fe38f; font-size: 11px; }
+.walk-fail-note { color: #ff6b6b; font-size: 11px; }
+.walk-trig-i_loop .walk-item { border-left-color: #b080ff; }
+.walk-trig-amt_reexpansion .walk-item { border-left-color: #ffb95f; }
+.walk-arches { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.walk-arch { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; padding: 2px 8px 2px 4px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.walk-arch-top { width: 16px; height: 9px; border: 2px solid currentColor; border-bottom: 0; border-radius: 9px 9px 0 0; }
+.walk-arch.pass { color: #8fe38f; }
+.walk-arch.warn { color: #ffb95f; }
+.walk-arch.refused { color: #ff6b6b; }
+.walk-arch.held { color: #ffd678; box-shadow: inset 0 0 0 1px #ffd678; }
+.walk-tree { display: block; margin: 4px 0; }
+.walk-twig { stroke: rgba(255,255,255,.3); stroke-width: 1.2; }
+.walk-twig.fresh { stroke: #b080ff; stroke-dasharray: 40; animation: walk-grow .6s ease-out; }
+.walk-bud { fill: #8fe38f; }
+.walk-bud.fresh { fill: #b080ff; animation: walk-violet-dot 1.6s ease-out; }
+@keyframes walk-grow { from { stroke-dashoffset: 40; } }
+@keyframes walk-violet-dot { from { r: 0; } }
+@media (prefers-reduced-motion: reduce) { .walk-twig.fresh, .walk-bud.fresh { animation: none !important; } }
+/* per-engine fan-out choreography (hooks/useFanoutLit.ts): entries white-gold, then the sequence ignites in the host's order */
+.fanout-lit { animation: fanout-ignite .5s ease-out backwards; border-left: 2px solid #5fb3ff; padding-left: 4px; }
+.fanout-lit.fanout-entry { border-left-color: #ffd678; background: rgba(255,214,120,.14); }
+.fanout-lit.walk-static { animation: none; }
+@keyframes fanout-ignite { from { background: rgba(95,179,255,.55); } }
+@media (prefers-reduced-motion: reduce) { .fanout-lit { animation: none !important; } }

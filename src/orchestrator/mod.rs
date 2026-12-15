@@ -2642,6 +2642,7 @@ impl PromptOrchestrator {
                 let budget = (state.model_context_limit / 8).max(256);
                 let scope = span_out::SpanScope { project_id: state.request.project_id, workspace_id: state.request.workspace_id };
                 let r = span_out::span_out_scoped(&self.store, &self.data_dir, seeds, budget, Some(scope)).await;
+                span_out::emit_span_out_signal("methodology_gather", budget, &r, serde_json::json!({"task_id": state.task_id, "project_id": state.request.project_id, "workspace_id": state.request.workspace_id}));
                 tracing::info!(stage = 3, reached = r.items.len(), "methodology gather: graph-first span-out from the run's captured graphs");
                 r.items.iter().filter(|i| i.container_type.eq_ignore_ascii_case("Methodology")).map(|i| i.id).collect()
             }

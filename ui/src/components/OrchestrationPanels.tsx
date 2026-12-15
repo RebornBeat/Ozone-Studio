@@ -38,7 +38,7 @@ export function OrchestrationPanels({ isRunning, scope }: OrchestrationPanelsPro
     <>
       <OrchestrationStatusPanel isRunning={isRunning} scope={scope ? { projectId: scope.projectId ?? null, workspaceId: scope.workspaceId } : undefined} />
       <DiscoveryEffects isRunning={isRunning} />
-      <WalkAnimations />
+      <WalkAnimations scope={scope ? { projectId: scope.projectId ?? null, workspaceId: scope.workspaceId ?? null } : undefined} />
       <McpActivityIndicator isRunning={isRunning} />
     </>
   );

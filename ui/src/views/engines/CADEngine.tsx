@@ -37,6 +37,7 @@ import React, { useMemo, useState, useEffect } from "react";
 import { loadGraphData } from "../../graphViewData";
 import { GraphViewNode, GraphViewEdge, GraphViewStatus } from "../../graphViewTypes";
 import { navigateTo } from "../../navigation";
+import { useFanoutLit, useLitProps } from "../../hooks/useFanoutLit";
 
 const C_TEXT = "var(--color-text)";
 const C_BODY = "var(--color-text-secondary)";
@@ -134,6 +135,7 @@ const TreeRow: React.FC<{
   expanded: Set<string>;
   toggle: (id: string) => void;
 }> = ({ entry, depth, selectedId, onSelect, expanded, toggle }) => {
+  const litProps = useLitProps(useFanoutLit("CAD"));
   const r = rawCad(entry.node);
   const isOpen = expanded.has(entry.node.id);
   const hasChildren = entry.children.length > 0;
@@ -168,7 +170,7 @@ const TreeRow: React.FC<{
         ) : (
           <span style={{ width: 10, display: "inline-block" }} />
         )}
-        <span style={{ color: entry.node.id === selectedId ? C_ACCENT : C_BODY, fontSize: 12 }}>
+        <span {...litProps(entry.node.label)} style={{ color: entry.node.id === selectedId ? C_ACCENT : C_BODY, fontSize: 12, ...litProps(entry.node.label).style }}>
           {r.node_type ?? entry.node.nodeType} — {entry.node.label}
         </span>
         {r.is_suppressed && <span style={{ color: C_MUTED, fontSize: 10.5, fontStyle: "italic" }}>suppressed</span>}

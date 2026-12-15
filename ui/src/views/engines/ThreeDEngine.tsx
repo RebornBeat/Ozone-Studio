@@ -55,6 +55,7 @@ import React, { useMemo, useState, useEffect, useRef } from "react";
 import { loadGraphData } from "../../graphViewData";
 import { GraphViewNode, GraphViewEdge, GraphViewStatus } from "../../graphViewTypes";
 import { navigateTo } from "../../navigation";
+import { useFanoutLit, useLitProps } from "../../hooks/useFanoutLit";
 import { getGraphEventClient, NodeEventFrame } from "../../graphEventClient";
 
 const C_TEXT = "var(--color-text)";
@@ -142,6 +143,7 @@ const TreeRow: React.FC<{
   toggle: (id: string) => void;
   justTouched: Set<string>;
 }> = ({ entry, depth, selectedId, onSelect, expanded, toggle, justTouched }) => {
+  const litProps = useLitProps(useFanoutLit("3D"));
   const r = raw3d(entry.node);
   const isOpen = expanded.has(entry.node.id);
   const hasChildren = entry.children.length > 0;
@@ -180,7 +182,7 @@ const TreeRow: React.FC<{
         ) : (
           <span style={{ width: 10, display: "inline-block" }} />
         )}
-        <span style={{ color: entry.node.id === selectedId ? C_ACCENT : C_BODY, fontSize: 12 }}>
+        <span {...litProps(entry.node.label)} style={{ color: entry.node.id === selectedId ? C_ACCENT : C_BODY, fontSize: 12, ...litProps(entry.node.label).style }}>
           {r.node_type ?? entry.node.nodeType} — {entry.node.label}
         </span>
         {formatVec3(r.location) && <span style={{ color: C_MUTED, fontSize: 11 }}>{formatVec3(r.location)}</span>}

@@ -754,6 +754,7 @@ async fn try_reexpand_one(
             .unwrap_or(8192);
         let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
         let spanned = crate::orchestrator::span_out::span_out(store, &data_dir, seeds, (window / 8).max(1024)).await;
+        crate::orchestrator::span_out::emit_span_out_signal("amt_reexpansion", (window / 8).max(1024), &spanned, serde_json::json!({"amt_container_id": container_id}));
         if spanned.text.trim().is_empty() {
             related_block
         } else {
@@ -905,10 +906,23 @@ If nothing substantive can be added, return: {{"details": []}}"#,
         return Ok(false);
     }
 
+    let ids_before = amt_node_ids(&amt);
     if !add_children_to_unverified(&mut amt, &target_content, &substantive) {
         tracing::warn!(container_id, target = %target_content, "AMT expansion: target branch not found (tree changed since detection)");
         return Ok(false);
     }
+
+    // E5 (2026-12-15, EDITED, not compiled): the nodes this deepening really added, by diffing the tree's ids before/after, each with its parent and
+    // depth. One `amt_growth` frame per new node, so the UI grows a twig exactly where the host grew one.
+    let added_nodes = amt_added_nodes(&ids_before, &amt);
+    let emit_added = |added: &[(u64, u64, u32)]| {
+      for (node_id, parent_id, depth) in added.iter().copied() {
+        crate::orchestration_events::emit_signal(
+            "amt_growth",
+            serde_json::json!({"amt_container_id": container_id, "change": "branch_added", "source": "reexpansion_candidate", "node_id": node_id, "parent_node_id": parent_id, "depth": depth}),
+        );
+      }
+    };
 
     // Overwrite the content file in place — the container's own record
     // (created_at/metadata) is left untouched; content-file-backed
@@ -918,6 +932,8 @@ If nothing substantive can be added, return: {{"details": []}}"#,
     let updated = serde_json::to_string_pretty(&amt).map_err(|e| e.to_string())?;
     std::fs::write(&full_path, updated).map_err(|e| e.to_string())?;
     tracing::info!(container_id, path = %full_path, "AMT expansion: branch deepened and persisted");
+    // emitted only after the tree is really on disk
+    emit_added(&added_nodes);
 
     Ok(true)
 }
@@ -2015,4 +2031,31 @@ pub fn spawn_network_hook_bridge(
             }
         }
     });
+}
+
+/// Every node id in an AMT tree (E5: used to find what a deepening added).
+fn amt_node_ids(root: &AMTNode) -> std::collections::HashSet<u64> {
+    let mut out = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        out.insert(n.id);
+        stack.extend(n.children.iter());
+    }
+    out
+}
+
+/// (node id, parent id, depth) of each node in `root` whose id is not in `before`, parents first.
+fn amt_added_nodes(before: &std::collections::HashSet<u64>, root: &AMTNode) -> Vec<(u64, u64, u32)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        for c in &n.children {
+            if !before.contains(&c.id) {
+                out.push((c.id, n.id, c.depth));
+            }
+            stack.push(c);
+        }
+    }
+    out.sort_by_key(|(id, _, depth)| (*depth, *id));
+    out
 }

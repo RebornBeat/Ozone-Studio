@@ -6098,6 +6098,36 @@ async fn handle_websocket(mut socket: WebSocket, state: Arc<AppState>) {
         });
     }
 
+    // PIPELINE LOCATION (E7, 2026-12-15, EDITED, not compiled): the file/object a running pipeline subprocess reports touching, forwarded as emitted.
+    {
+        let tx = tx.clone();
+        let mut loc_rx = crate::orchestration_events::PipelineLocationEventHub::global().subscribe();
+        tokio::spawn(async move {
+            loop {
+                match loc_rx.recv().await {
+                    Ok(evt) => {
+                        let wire = serde_json::json!({
+                            "action": "pipeline_location",
+                            "execution_id": evt.execution_id,
+                            "task_id": evt.task_id,
+                            "file_path": evt.file_path,
+                            "operation": evt.operation,
+                            "timestamp": evt.timestamp,
+                            "trace_id": evt.trace_id,
+                        });
+                        if tx.send(serde_json::to_string(&wire).unwrap_or_default()).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        let _ = tx.send(format!("{{\"action\":\"pipeline_location\",\"lagged\":{n}}}")).await;
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
     // WALK SIGNALS (2026-12-15, EDITED, not compiled): span_out / run_state / amt_growth frames, forwarded exactly as emitted.
     {
         let tx = tx.clone();

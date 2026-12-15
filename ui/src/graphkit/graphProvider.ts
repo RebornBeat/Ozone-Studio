@@ -341,6 +341,8 @@ function applySubstrate(result: Substrate, emptyWhy: string) {
 }
 
 const PULSE_WINDOW_MS = 10_000;
+/** visual speed of one span-out hop in the world (a display choice; the hop ORDER is the host's) */
+const WAVE_HOP_MS = 350;
 
 export const useGraphKit = create<GraphKitState>((set, get) => ({
   projectId: null,
@@ -473,6 +475,29 @@ export const useGraphKit = create<GraphKitState>((set, get) => ({
             return { pulses: merged };
           });
         }, 250);
+      }),
+    );
+    // FAN-OUT WAVE (2026-12-15, EDITED, not compiled): a span_out frame for this project plays across the world as staggered pulses — an item ignites
+    // at hops × WAVE_HOP_MS after the frame arrives, so the packed context visibly spreads outward from its seeds in the host's real hop order.
+    // Only items the host really packed are pulsed; a key the world does not draw is ignored by the renderer. Reduced motion: no wave (the tray
+    // in WalkAnimations shows the final state).
+    releaseHandlers.push(
+      client.onWalkSignal((frame) => {
+        if (frame.action !== "span_out") return;
+        if (frame.project_id != null && frame.project_id !== projectId) return;
+        if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+        const base = Date.now();
+        const wave: Record<string, number> = {};
+        frame.items.forEach((it, i) => {
+          const at = base + it.hops * WAVE_HOP_MS + Math.min(i, 200) * 6;
+          for (const key of [`hub:${it.id}`, `container:${it.id}`, `file:${it.id}`]) wave[key] = at;
+        });
+        set((st) => {
+          const cutoff = Date.now() - PULSE_WINDOW_MS;
+          const merged: Record<string, number> = {};
+          for (const [k, t] of Object.entries(st.pulses)) if (t >= cutoff) merged[k] = t;
+          return { pulses: { ...merged, ...wave }, lastEventAt: base };
+        });
       }),
     );
   },

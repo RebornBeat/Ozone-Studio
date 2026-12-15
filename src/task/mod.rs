@@ -1055,6 +1055,9 @@ Ok(task_id)
         }
         self.remove_from_queue(task_id).await;
 
+        // E3 (2026-12-15): the run reached its end
+        crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": task_id, "state": "completed"}));
+
         // Add log
         self.add_log(task_id, LogLevel::Info, "Task completed".to_string())
             .await?;
@@ -1300,6 +1303,9 @@ Ok(task_id)
         if let Some(t) = self.tasks.read().await.get(&task_id) {
             emit_task_ripple("updated", task_id, t.workspace_id, t.project_id);
         }
+
+        // E3 (2026-12-15): the run failed, with the real error
+        crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": task_id, "state": "failed", "error": error}));
 
         // Add log
         self.add_log(task_id, LogLevel::Error, format!("Task failed: {}", error))
@@ -1624,7 +1630,7 @@ Ok(task_id)
         };
         if ok {
             // E3 (2026-12-15): parked awaiting a gate; the resolver (meta vs a person) is read from the awaiting item, not guessed here
-            crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": *task_id, "state": "awaiting", "await_id": await_id}));
+            crate::orchestration_events::emit_signal("run_state", serde_json::json!({"task_id": *task_id, "state": "awaiting", "await_id": await_id, "resolver": awaiting_resolver(await_id), "reason_kind": awaiting_kind(await_id)}));
             let _ = self.save_to_disk().await;
             if let Some(t) = self.tasks.read().await.get(task_id) {
                 emit_task_ripple("updated", *task_id, t.workspace_id, t.project_id);
@@ -2903,4 +2909,15 @@ mod tests {
         let task = manager.get_task(coord_task_id).await.unwrap();
         assert_eq!(task.status, "completed");
     }
+}
+
+// ── walk-signal helpers (2026-12-15, EDITED, not compiled): who resolves an awaiting item, read from the ONE awaiting store (same rule as the Order view:
+// only jurisdiction_confirm waits on a person; every gate kind is meta's). None when the item is not found — never guessed. ──
+fn awaiting_kind(await_id: &str) -> Option<String> {
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    crate::orchestrator::awaiting::get(&data_dir, await_id).map(|i| i.kind)
+}
+
+fn awaiting_resolver(await_id: &str) -> Option<&'static str> {
+    awaiting_kind(await_id).map(|k| if k == crate::orchestrator::awaiting::KIND_JURISDICTION_CONFIRM { "human" } else { "meta" })
 }

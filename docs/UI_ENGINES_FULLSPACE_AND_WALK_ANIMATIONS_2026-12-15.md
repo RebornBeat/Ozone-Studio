@@ -22,13 +22,25 @@ Host (src/) — one new fire-and-forget `SignalHub` + `emit_signal(action, paylo
 
 UI: `graphEventClient.ts` (types, `onWalkSignal`), `hooks/useWalkFeed.ts` (the one honest feed: real frame counts, socket state, frozen last state when offline), `components/WalkAnimations.tsx` (**FanoutLens** replay + tray + budget gauge + frontier, **StepWave** with amber pause ring / blue awaiting ripple, **BlueprintForge** gather→tools→AMT→blueprint with the finale only on a successful stage 6, **AmtGrowth**), mounted collapsed in `OrchestrationPanels.tsx`; styles at the end of `App.css`.
 
-## 3. NOT done (named, not hidden)
-- Fan-out Lens is a 2D tray/replay; the GraphWorld3D instanced wave (per-instance `appearAt`, edge `uProgress`) and per-engine choreography (Code → CAD → 3D → kinematics) are not built.
-- `run_state` has no `completed`/`failed` emitter and no jurisdiction-arch visual; the awaiting resolver kind (meta vs person) is not in the frame.
-- E1 only for trigger `step`; `amt_reexpansion`, `i_loop`, `ripple` triggers not emitted. `amt_growth` for the stage-5 build and `branch_added` with node ids not emitted.
-- E6 (modality pipelines posting `node_event` per typed edge) and E7 (`pipeline_location` forwarding) not done.
-- Scope filtering still uses the hard-coded user/device ids; frames are shown unfiltered by project.
-- Open design questions (replay vs incremental fetch frames, AMT per step) remain the operator's.
+## 3. Second pass (same day): what was "not done" is now edited
+Host (all EDITED, not compiled):
+- **E3 complete:** `run_state` also `completed` (`task/mod.rs` `after_completion`) and `failed` (`fail_task`, with the error); `awaiting` now carries `resolver` ("human" only for `jurisdiction_confirm`, else "meta") and `reason_kind`, read from the awaiting store (`awaiting::get`), absent if the item is not found.
+- **E1 all callers:** `span_out::emit_span_out_signal(trigger, budget, result, extra)`; triggers `step`, `methodology_gather` (`orchestrator/mod.rs`), `amt_reexpansion` (with `amt_container_id`, `amt_loop.rs`), `i_loop` (`i_loop.rs`). There is no separate "ripple" span-out caller in the host; the I-Loop's signalled-container span-out is the ripple-anchored one and is labelled `i_loop`.
+- **E5 complete:** `built` (stage 5, whole persisted tree: every node id/parent/depth, `amt.rs`), `branch_added` per new node with `node_id`, `parent_node_id`, `depth` (diff of the tree's ids before/after, emitted only after the file is written, `amt_loop.rs`), plus the container-level `deepened`.
+- **E6 for every modality, no per-pipeline edit:** `graph_fanout::emit_graph_construction` reads the stored `graphs/<modality>_<id>.json` when a walk creates a modality graph (`graphs.rs`, spawned off the walk) and publishes each node (`node_created`) and edge (`edge_added`) on the node-event hub, in stored order, with the trace id. This covers `code` and `uidocument`, which post no events themselves. Read-only; a missing file emits nothing and logs why.
+- **E7:** `pipeline_location` forwarded on `/ws` (`grpc/mod.rs`); the UI client has `onPipelineLocation`; a running step's tooltip names the file it is touching.
+UI (type-check exit 0):
+- Fan-out in the 3D world: `graphProvider.ts` turns a project's `span_out` frame into staggered pulses (`hops x 350 ms`) on the items' hubs/containers (none under reduced motion).
+- Per-engine choreography: `hooks/useFanoutLit.ts` marks the entries then the sequence (host order) in `CodeCallGraph` (call chain), `CADEngine` (feature tree) and `ThreeDEngine` (scene tree). Nothing is lit when no frame fanned out that modality.
+- Living AMT tree (`WalkAnimations.tsx`): built tree from the `built` frame, each `branch_added` grows a twig under its real parent.
+- Jurisdiction gate arch from stage 0/14 summaries (pass / warnings / refused) and a "held - waiting on you" arch for a human-resolver awaiting; step wave shows completed/failed and meta vs you.
+- Scope: stage and span_out frames filtered by project/workspace; steps and run_state filtered by a task scope learned from span_out frames, shown when never stated.
+
+## 3b. Still NOT done (named)
+- No dedicated kinematics/geospatial/other engine choreography (they fall back to the generic world wave and the tray); the Fan-out Lens in the world is pulses, not travelling edge pulses with a budget ring around a focused graph.
+- `amt_growth`, `pipeline_location` and `pipeline_progress` carry no project id on the wire (scope is learned/unfiltered as above); adding it needs the task manager in those emitters.
+- Replay vs incremental fetch frames, and AMT growth per step (new host behaviour), remain the operator's design questions.
+- Live checks outstanding: E6 emits one hub event per node and edge, so a very large graph relies on the 128-event yield; confirm the UI does not lag on a real large code graph.
 
 ## 4. Rebuild and live checks (operator says when)
 `cargo build --release` (host) → restart from the repo root → `cd ui && npm run build`. Then: `cargo test --lib graph_events` (wire test), run a walk and watch the panel counters (`frames: … span-out, run-state`), pause a step and see the amber ring.

@@ -261,6 +261,22 @@ impl PromptOrchestrator {
                 match self.persist_amt_container(state, &amt).await {
                     Ok(id) => {
                         state.amt_container_id = Some(id);
+                        // E5 (2026-12-15, EDITED, not compiled): the built tree as one growth frame — every node with its parent and depth, as persisted
+                        {
+                            let mut nodes: Vec<serde_json::Value> = Vec::new();
+                            let mut stack: Vec<(&crate::orchestrator::AMTNode, Option<u64>)> = vec![(&amt, None)];
+                            while let Some((n, parent)) = stack.pop() {
+                                nodes.push(serde_json::json!({"id": n.id, "parent": parent, "depth": n.depth}));
+                                for c in &n.children {
+                                    stack.push((c, Some(n.id)));
+                                }
+                            }
+                            nodes.sort_by_key(|v| (v["depth"].as_u64().unwrap_or(0), v["id"].as_u64().unwrap_or(0)));
+                            crate::orchestration_events::emit_signal(
+                                "amt_growth",
+                                serde_json::json!({"amt_container_id": id, "change": "built", "source": "build", "task_id": state.task_id, "nodes": nodes}),
+                            );
+                        }
                         // Real, observable re-expansion trigger: this
                         // specific persisted AMT still has a node with no
                         // source provenance behind it. Only meaningful for

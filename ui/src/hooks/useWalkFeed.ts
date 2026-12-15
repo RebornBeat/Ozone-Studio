@@ -15,6 +15,7 @@ import {
   getGraphEventClient,
   GraphSocketState,
   OrchestrationStageFrame,
+  PipelineLocationFrame,
   PipelineProgressFrame,
   RunStateFrame,
   SpanOutFrame,
@@ -35,6 +36,10 @@ export interface WalkFeed {
   runStates: Record<number, RunStateFrame>;
   amtGrowth: AmtGrowthFrame[];
   steps: StepLight[];
+  /** the latest file/object each running pipeline execution reported touching (E7), newest last */
+  locations: PipelineLocationFrame[];
+  /** which project/workspace a task belongs to, learned ONLY from frames that state both (span_out carries task_id + project_id + workspace_id) */
+  taskScope: Record<number, { projectId: number | null; workspaceId: number | null }>;
   /** frames really received, by kind, since this page loaded — the "is this feed live" evidence */
   received: { stage: number; span_out: number; run_state: number; amt_growth: number; step: number };
 }
@@ -46,6 +51,8 @@ const EMPTY: WalkFeed = {
   runStates: {},
   amtGrowth: [],
   steps: [],
+  locations: [],
+  taskScope: {},
   received: { stage: 0, span_out: 0, run_state: 0, amt_growth: 0, step: 0 },
 };
 
@@ -86,9 +93,16 @@ function wire() {
       received: { ...feed.received, step: feed.received.step + 1 },
     });
   });
+  c.onPipelineLocation((f) => {
+    const rest = feed.locations.filter((l) => l.execution_id !== f.execution_id);
+    set({ ...feed, locations: [...rest, f].slice(-20) });
+  });
   c.onWalkSignal((f) => {
     if (f.action === "span_out") {
-      set({ ...feed, spanOuts: [...feed.spanOuts, f].slice(-40), received: { ...feed.received, span_out: feed.received.span_out + 1 } });
+      const ts = f.task_id != null && (f.project_id != null || f.workspace_id != null)
+        ? { ...feed.taskScope, [f.task_id]: { projectId: f.project_id ?? null, workspaceId: f.workspace_id ?? null } }
+        : feed.taskScope;
+      set({ ...feed, taskScope: ts, spanOuts: [...feed.spanOuts, f].slice(-40), received: { ...feed.received, span_out: feed.received.span_out + 1 } });
     } else if (f.action === "run_state") {
       set({ ...feed, runStates: { ...feed.runStates, [f.task_id]: f }, received: { ...feed.received, run_state: feed.received.run_state + 1 } });
     } else if (f.action === "amt_growth") {
@@ -105,11 +119,46 @@ function subscribe(l: () => void) {
   };
 }
 
-export function useWalkFeed(): WalkFeed {
+/** The project/workspace a panel is scoped to. Stage and span_out frames carry project_id/workspace_id and are filtered by it; step and run_state
+ * frames are filtered by a task scope learned from span_out frames, and shown when the task's scope was never stated; amt_growth and location frames
+ * carry no project id and are shown for every project (the panels say so). null/undefined = global view. */
+export interface WalkScope {
+  projectId?: number | null;
+  workspaceId?: number | null;
+}
+
+function inScope(p: number | null | undefined, w: number | null | undefined, scope?: WalkScope): boolean {
+  if (!scope || (scope.projectId == null && scope.workspaceId == null)) return true;
+  // a frame from the global chat (both null) is visible everywhere, same rule as graphEventVisibleTo's global scope
+  if (p == null && w == null) return true;
+  return (scope.projectId != null && p === scope.projectId) || (scope.workspaceId != null && w === scope.workspaceId);
+}
+
+const scoped = new WeakMap<WalkFeed, Map<string, WalkFeed>>();
+
+export function useWalkFeed(scope?: WalkScope): WalkFeed {
   useEffect(() => {
     wire();
   }, []);
-  return useSyncExternalStore(subscribe, () => feed, () => EMPTY);
+  const snap = useSyncExternalStore(subscribe, () => feed, () => EMPTY);
+  if (!scope || (scope.projectId == null && scope.workspaceId == null)) return snap;
+  // memoised per (snapshot, scope) so the returned object is stable between renders
+  const key = `${scope.projectId ?? ""}:${scope.workspaceId ?? ""}`;
+  let m = scoped.get(snap);
+  if (!m) scoped.set(snap, (m = new Map()));
+  let out = m.get(key);
+  if (!out) {
+    out = {
+      ...snap,
+      stages: snap.stages.filter((s) => inScope(s.project_id, s.workspace_id, scope)),
+      spanOuts: snap.spanOuts.filter((s) => inScope(s.project_id, s.workspace_id, scope)),
+      // a task whose scope was learned is filtered by it; a task whose scope was never stated stays visible (stated in the panel)
+      steps: snap.steps.filter((s) => { const t = snap.taskScope[s.taskId]; return !t || inScope(t.projectId, t.workspaceId, scope); }),
+      runStates: Object.fromEntries(Object.entries(snap.runStates).filter(([id]) => { const t = snap.taskScope[Number(id)]; return !t || inScope(t.projectId, t.workspaceId, scope); })),
+    };
+    m.set(key, out);
+  }
+  return out;
 }
 
 /** true when the OS asks for reduced motion — the panels then show the final state at once (no travelling pulses) */
