@@ -52,3 +52,6 @@ eeg Band / Epoch / Connectivity (320 band powers measured); geospatial Topology 
 
 ## Also to capture in chemistry (beyond what is built)
 stereocentres and double-bond geometry (stated by the input); donors and acceptors per atom; resonance / tautomer candidates (rule nominates, judge confirms); partial charges as edges to the atoms; reaction centres; pharmacophore features; similarity edges (SimilarTo, judged); the 3D conformer of the same molecule as a cross-modal link; spectra (NMR / MS) linked to the atoms they assign.
+
+## Text grammar types (checked 2026-12-15)
+The 146 grammar types the catalogue counts as "never built" in text are built dynamically: `json_to_grammar_node` (text/main.rs ~8613) converts the model's `node_type` string to `GrammarNodeType` through serde, and the span-containment check keeps children inside parents. They have no static construction site by design; whether each appears is a property of a real host run's grammar_tree output, to be counted in pass 2. After typed lists for code exports, depth registrations, proteomics alignments and the thermal emissivity map, the catalogue reads 605 declared / 188 never built, of which 146 are text's model-built grammar types.
