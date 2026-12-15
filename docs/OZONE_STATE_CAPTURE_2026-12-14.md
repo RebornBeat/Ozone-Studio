@@ -118,3 +118,9 @@ G. After A–F: docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md.
 - Cause: about 20 places read OZONE_ZSEI_PATH, the rest OZONE_ZSEI_DATA_DIR. The host exports neither from its configured folder; host tests isolate only the second. To fix: export every variable at boot; isolate both in tests. Harmless while the host runs from the repo root with the default folder.
 - Measuring scripts are isolated now (tools/calibration/isolate.py).
 - CORRECTION to §10: a host DID run after 2026-12-01: from target/release on 2026-12-12/13 (log ends 12-13 10:09). Because data_dir = "zsei_data" is relative, it made a SECOND store, target/release/zsei_data (930 MB, with chats, methodologies, blueprints), beside ./zsei_data (5.2 GB). Two of its helper servers (p2p-bridge-mcp, security-mcp) were still running on 2026-12-14. Nothing touched. Later: run the host from the repo root; decide what to merge; resolve a relative data_dir against the config file, not the working directory.
+
+## 11. Re-measurement on rebuilt programs (2026-12-14 night), first part
+- Differences left, all explained: DNA genes at later starts (listed as alternative starts); pI (EMBOSS vs Bjellqvist); IPFIX (reference fails on 7 messages; all 3566 it decodes are in ours); quagga_bgp (reference reads a type-1 route distinguisher as two 32-bit numbers; ours is RFC 4364); pre-1.0 mzML level (reference reads none).
+- Now confirmed: SigMF 28/28 after the DC fix; EEG GDF 1.25/1.99/2.x; haptic CSV 51 trials after the merge.
+- Still to read: KML / OSM / GeoPackage counts against OGR; radar, motion, sound, uidocument, video, voice, sonar, unmixing (running).
+- Reviews written: CROSS_MODAL_AND_DUPLICATE_CAPABILITY_REVIEW, MODALITY_ACTION_INVENTORY, CALL_SITE_EXPANSION_REVIEW rows 140–160; tools/calibration/review_removed.py (13 files had removals: confidence fields and canned values only).
