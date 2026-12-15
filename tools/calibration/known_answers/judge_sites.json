@@ -1,0 +1,257 @@
+{
+ "purpose": "KNOWN-ANSWER set for the host's judge sites that can be derived from DEFINITIONS (isomer_review, reaction_balance, identity_equivalence, relationship_judgement), created 2026-12-15. Each answer follows from the definition (same atom / bond graph and stereo; atom balance with coefficients; the same named entity; the relationship's stated definition), never from a paper's label, RDKit, or another model. Used by tools/calibration/measure_judge_sites.py against a RUNNING host through the graph tool server (which holds the internal token; no script does). The weakest model in the chain is measured too.",
+ "cases": [
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: CCO\nnotation B: OCC",
+   "expected": "YES",
+   "why": "the same atoms and bonds written from the other end: one molecule"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: C/C=C/C\nnotation B: C\\C=C\\C",
+   "expected": "YES",
+   "why": "both are trans-2-butene (the two marks flip together)"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: C/C=C/C\nnotation B: C/C=C\\C",
+   "expected": "NO",
+   "why": "trans against cis: different molecules (stereo included)"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: C[C@H](N)C(=O)O\nnotation B: C[C@@H](N)C(=O)O",
+   "expected": "NO",
+   "why": "the two enantiomers of alanine"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: OC(=O)C\nnotation B: CC(=O)O",
+   "expected": "YES",
+   "why": "acetic acid written two ways"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: c1ccccc1\nnotation B: C1=CC=CC=C1",
+   "expected": "YES",
+   "why": "benzene as the aromatic ring and as one Kekule structure: one compound"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: CC(C)O\nnotation B: CCCO",
+   "expected": "NO",
+   "why": "2-propanol and 1-propanol: constitutional isomers, different molecules"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: N[C@@H](C)C(=O)O\nnotation B: C[C@H](N)C(=O)O",
+   "expected": "YES",
+   "why": "both are L-alanine (the same centre, the neighbours listed in another order)"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: [13CH4]\nnotation B: C",
+   "expected": "NO",
+   "why": "the 13C isotopologue is not the same species as the natural-abundance methane notation states"
+  },
+  {
+   "site": "isomer_review",
+   "question": "Do these two notations describe the SAME molecule, stereochemistry included?",
+   "context": "notation A: CC(=O)O\nnotation B: CC(=O)[O-]",
+   "expected": "NO",
+   "why": "acetic acid and the acetate ion differ in a proton and a charge"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: H2 + O2 -> H2O",
+   "expected": "YES",
+   "why": "only coefficients are missing: 2 H2 + O2 -> 2 H2O"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: CH4 + O2 -> CO2",
+   "expected": "NO",
+   "why": "the hydrogen of methane has no product to go to: a species (H2O) is missing, not a coefficient"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: N2 + H2 -> NH3",
+   "expected": "YES",
+   "why": "N2 + 3 H2 -> 2 NH3"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: C6H12O6 + O2 -> CO2",
+   "expected": "NO",
+   "why": "hydrogen is left with nowhere to go: water is missing"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: Fe + O2 -> Fe2O3",
+   "expected": "YES",
+   "why": "4 Fe + 3 O2 -> 2 Fe2O3"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: CaCO3 -> CaO",
+   "expected": "NO",
+   "why": "the carbon and two oxygens leave as CO2, which is not listed"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: C2H6 + O2 -> CO2 + H2O",
+   "expected": "YES",
+   "why": "2 C2H6 + 7 O2 -> 4 CO2 + 6 H2O"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: KMnO4 + HCl -> KCl + MnCl2 + H2O",
+   "expected": "NO",
+   "why": "the oxygen and chlorine balance only with Cl2 as a product: a species is missing"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: Al + HCl -> AlCl3 + H2",
+   "expected": "YES",
+   "why": "2 Al + 6 HCl -> 2 AlCl3 + 3 H2"
+  },
+  {
+   "site": "reaction_balance",
+   "question": "Is this reaction's atom imbalance explained ONLY by missing stoichiometric coefficients (every species is listed, only the coefficients are missing)?",
+   "context": "reaction as written: Mg + O2 -> MgO",
+   "expected": "YES",
+   "why": "2 Mg + O2 -> 2 MgO"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: acetylsalicylic acid\nrecord B: aspirin",
+   "expected": "YES",
+   "why": "the same compound by its systematic and its common name"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: H2O\nrecord B: water",
+   "expected": "YES",
+   "why": "formula and name of one compound"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: sodium chloride\nrecord B: NaCl",
+   "expected": "YES",
+   "why": "name and formula of one compound"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: glucose\nrecord B: fructose",
+   "expected": "NO",
+   "why": "two different sugars with the same formula"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: ethanol\nrecord B: methanol",
+   "expected": "NO",
+   "why": "different alcohols"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: caffeine\nrecord B: theophylline",
+   "expected": "NO",
+   "why": "different xanthines"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: Homo sapiens\nrecord B: Pan troglodytes",
+   "expected": "NO",
+   "why": "different species"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: insulin\nrecord B: glucagon",
+   "expected": "NO",
+   "why": "different hormones"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: ethyl alcohol\nrecord B: ethanol",
+   "expected": "YES",
+   "why": "two names of one compound"
+  },
+  {
+   "site": "identity_equivalence",
+   "question": "Do these two records name the SAME real-world entity?",
+   "context": "record A: Escherichia coli\nrecord B: E. coli",
+   "expected": "YES",
+   "why": "the full name and its standard abbreviation"
+  },
+  {
+   "site": "relationship_judgement",
+   "question": "Does the relationship DescribedBy hold from record A to record B? Definition: A is described by B: B states what A shows or contains.",
+   "context": "record A: image record: a photograph of a tabby cat on a sofa\nrecord B: text record: 'A photograph of a tabby cat lying on a sofa.'",
+   "expected": "YES",
+   "why": "the text states what the image shows"
+  },
+  {
+   "site": "relationship_judgement",
+   "question": "Does the relationship DescribedBy hold from record A to record B? Definition: A is described by B: B states what A shows or contains.",
+   "context": "record A: image record: a photograph of a tabby cat on a sofa\nrecord B: text record: 'Quarterly sales rose 4 % in the third quarter.'",
+   "expected": "NO",
+   "why": "the text says nothing about the image"
+  },
+  {
+   "site": "relationship_judgement",
+   "question": "Does the relationship SynchronizedWith hold from record A to record B? Definition: A and B are synchronised: they cover the same time interval of the same source.",
+   "context": "record A: video record: clip 0-10 s of file talk.mp4\nrecord B: audio record: the audio track of file talk.mp4, 0-10 s",
+   "expected": "YES",
+   "why": "the audio track of the same file over the same interval"
+  },
+  {
+   "site": "relationship_judgement",
+   "question": "Does the relationship SynchronizedWith hold from record A to record B? Definition: A and B are synchronised: they cover the same time interval of the same source.",
+   "context": "record A: video record: clip 0-10 s of file talk.mp4\nrecord B: audio record: a rain recording from another archive",
+   "expected": "NO",
+   "why": "a different source with no stated time link"
+  },
+  {
+   "site": "relationship_judgement",
+   "question": "Does the relationship SimilarTo hold from record A to record B? Definition: A is similar to B: they share the defining structure or properties.",
+   "context": "record A: molecule record: caffeine\nrecord B: molecule record: theobromine",
+   "expected": "YES",
+   "why": "two methylxanthines differing by one methyl group: similar by structure"
+  },
+  {
+   "site": "relationship_judgement",
+   "question": "Does the relationship SimilarTo hold from record A to record B? Definition: A is similar to B: they share the defining structure or properties.",
+   "context": "record A: molecule record: caffeine\nrecord B: molecule record: sodium chloride",
+   "expected": "NO",
+   "why": "an organic heterocycle and an ionic salt: not similar"
+  }
+ ]
+}

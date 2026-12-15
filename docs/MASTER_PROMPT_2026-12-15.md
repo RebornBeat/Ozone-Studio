@@ -122,6 +122,8 @@ Operator-only: choosing the base store for the merge; the host runs from the REP
 - docs/ZSEI_STORE_MERGE_FINDINGS_2026-12-15.md: the two stores, why files cannot be copied between them, the merge plan AND its verified result
 - src/store_import.rs, tools/sync/import_side_data.py: the importer and the side-data import
 - docs/CHEMISTRY_CAPTURE_2026-12-15.md: chemistry in one place (built and measured, every judge site, relations, node types, open items and how each is settled, reusable lessons)
+- tools/calibration/known_answers/judge_sites.json + tools/calibration/measure_judge_sites.py: the definition-derived known answers for isomer_review, reaction_balance, identity_equivalence, relationship_judgement (36 cases) and the runner that measures each site through the graph tool server on a running host (no script holds the token); NOT yet run
+- docs/NODE_TYPE_DECISIONS_2026-12-15.md: the decision for every declared node type with no construction site
 - docs/MASTER_PROMPT_2026-12-15.md: this file
 - Data held outside the repo (never committed): ~/ozone-data/real (the real test data, 12 GB), ~/ozone-data/real/proteomics/PepXMLFile_test.pepxml (pepXML, 27,908 bytes, OpenMS test data), ~/ozone-data/real/chem/openbabel_logp.txt (Open Babel logP table, 4,358 bytes), ~/ozone-data/refenv (the reference Python environment: RDKit, echopype, scipy, shapely, flyr), ~/ozone-models/bitnet (the local BitNet model).
 - Working method of this stretch (operator, 2026-12-15, usage is limited): batch the work, queue long steps (builds, sweeps, tests) as background scripts that write one result file, read the result once, fix, and report in few prompts; capture first, then act; keep every fix committed so a re-test needs nothing else.
