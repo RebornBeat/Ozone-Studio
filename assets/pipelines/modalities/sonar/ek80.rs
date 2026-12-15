@@ -1,6 +1,8 @@
 //! Native Simrad EK80 `.raw` reader (datagrams XML0 / FIL1 / RAW3). Complex samples are pulse-compressed against the transmit replica (the
 //! tapered chirp of each ping's Parameter datagram, passed through the file's own two filter stages) and turned into received electrical
-//! power. Absolute Sv / target strength need the gain calibration and absorption and are NOT computed: absent, not approximated.
+//! power. Calibrated Sv and target strength (2026-12-14) follow Simrad's complex-sample relations as echopype states them: the file's own gain, equivalent beam angle,
+//! transmit power, absorption (Francois & Garrison 1982 from the stated temperature, salinity, depth and acidity), effective pulse length. A channel the file
+//! does not fully calibrate keeps received power only.
 //! Read datagram by datagram: memory does not grow with the file.
 
 use std::collections::BTreeMap;
@@ -12,6 +14,60 @@ fn base_rate(transceiver: &str) -> f64 {
 }
 
 type C = (f64, f64);
+
+/// What the file's Configuration states about one channel's transducer.
+#[derive(Clone, Debug, Default)]
+struct Cal { nominal_hz: f64, psi_db: f64, gains: Vec<f64>, sa: Vec<f64>, pulses: Vec<f64>, bw: Option<(f64, f64)>, offset: Option<(f64, f64)> }
+
+fn list(s: &str, name: &str) -> Vec<f64> { attr(s, name).map(|v| v.split(';').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default() }
+
+/// Sound absorption, dB per metre (Francois & Garrison 1982), f in Hz, depth in m taken as pressure in dbar (as echopype's EK80 path does).
+pub fn absorption_fg(f_hz: f64, t: f64, s: f64, depth: f64, ph: f64, c: f64) -> f64 {
+    let f = f_hz / 1000.0;
+    let a1 = 8.86 / c * 10f64.powf(0.78 * ph - 5.0);
+    let f1 = 2.8 * (s / 35.0).sqrt() * 10f64.powf(4.0 - 1245.0 / (t + 273.0));
+    let a2 = 21.44 * s / c * (1.0 + 0.025 * t);
+    let p2 = 1.0 - 1.37e-4 * depth + 6.2e-9 * depth * depth;
+    let f2 = 8.17 * 10f64.powf(8.0 - 1990.0 / (t + 273.0)) / (1.0 + 0.0018 * (s - 35.0));
+    let p3 = 1.0 - 3.83e-5 * depth + 4.9e-10 * depth * depth;
+    let a3 = if t < 20.0 { 4.937e-4 - 2.59e-5 * t + 9.11e-7 * t * t - 1.5e-8 * t.powi(3) } else { 3.964e-4 - 1.146e-5 * t + 1.45e-7 * t * t - 6.5e-10 * t.powi(3) };
+    (a1 * f1 * f * f / (f * f + f1 * f1) + a2 * p2 * f2 * f * f / (f * f + f2 * f2) + a3 * p3 * f * f) / 1000.0
+}
+
+/// Effective pulse length of a pulse-compressed transmit signal: the energy of its normalised autocorrelation over its peak, in seconds (`interval` = sample spacing).
+fn tau_effective(y: &[C], interval: f64) -> Option<f64> {
+    if y.is_empty() { return None; }
+    let norm: f64 = y.iter().map(|v| v.0 * v.0 + v.1 * v.1).sum();
+    if norm <= 0.0 { return None; }
+    let flipped: Vec<C> = y.iter().rev().map(|v| (v.0, -v.1)).collect();
+    let ac = convolve(y, &flipped);
+    let p: Vec<f64> = ac.iter().map(|v| (v.0 * v.0 + v.1 * v.1) / (norm * norm)).collect();
+    let top = p.iter().cloned().fold(0.0, f64::max);
+    (top > 0.0).then(|| p.iter().sum::<f64>() / (top * (1.0 / interval)))
+}
+
+/// Calibrated (Sv, TS) in dB of one echo, or None when the file does not state what it needs. `r` is the range in metres, `p_db` the received power in dB re 1 W.
+fn calibrate(cal: &Cal, pulse: &Pulse, tau_eff: Option<f64>, c: f64, env: (f64, f64, f64, f64), r: f64, p_db: f64) -> Option<(f64, f64, String)> {
+    let (t, s, depth, ph) = env;
+    let fc = (pulse.f0 + pulse.f1) / 2.0;
+    if cal.gains.is_empty() || cal.pulses.is_empty() || !(fc > 0.0) || !(pulse.power > 0.0) || !(r > 0.0) { return None; }
+    let near = cal.pulses.iter().enumerate().min_by(|a, b| (a.1 - pulse.tau).abs().total_cmp(&(b.1 - pulse.tau).abs()))?.0;
+    let broadband = pulse.form == 1;
+    // transducer gain at the pulse length; a broadband signal also loses what the beam pattern takes off axis (zero on axis)
+    let b = match (broadband, cal.bw, cal.offset) { (true, Some((bw1, bw2)), Some((o1, o2))) => { let (a1, a2) = ((o1 / (bw1 / 2.0)).powi(2), (o2 / (bw2 / 2.0)).powi(2)); 0.5 * 6.0206 * (a1 + a2 - 0.18 * a1 * a2) } _ => 0.0 };
+    let gain = *cal.gains.get(near)? - b;
+    let psi = if broadband { cal.psi_db + 20.0 * (cal.nominal_hz / fc).log10() } else { cal.psi_db };
+    let wavelength = c / fc;
+    let alpha = absorption_fg(fc, t, s, depth, ph, c);
+    let tau = if broadband { tau_eff? } else { pulse.tau };
+    // the range the time-varied gain is applied at: the echo range less a quarter pulse (EK80 hardware)
+    let rt = r - c * pulse.tau / 4.0;
+    if !(rt > 0.0) { return None; }
+    let sa = if broadband { 0.0 } else { *cal.sa.get(near).unwrap_or(&0.0) };
+    let sv = p_db + 20.0 * rt.log10() + 2.0 * alpha * rt - 10.0 * (wavelength * wavelength * pulse.power * c / (32.0 * std::f64::consts::PI.powi(2))).log10() - 2.0 * gain - 10.0 * tau.log10() - psi - 2.0 * sa;
+    let ts = p_db + 40.0 * rt.log10() + 2.0 * alpha * rt - 10.0 * (wavelength * wavelength * pulse.power / (16.0 * std::f64::consts::PI.powi(2))).log10() - 2.0 * gain;
+    Some((sv, ts, format!("gain {gain} dB, equivalent beam angle {psi:.4} dB, absorption {alpha:.6} dB/m, effective pulse {tau:.4e} s, transmit power {} W, wavelength {wavelength:.6} m", pulse.power)))
+}
 
 /// Attribute `name` of the first element whose text is `s`.
 fn attr<'a>(s: &'a str, name: &str) -> Option<&'a str> {
@@ -53,8 +109,8 @@ fn replica(p: &Pulse, f: &Filters, fs: f64) -> Vec<C> {
     s
 }
 
-pub struct Echo { pub ping: u32, pub time_s: f64, pub range_m: f64, pub travel_ms: f64, pub power_db: f64, pub phase_rad: f64 }
-pub struct Channel { pub id: String, pub echoes: Vec<Echo>, pub pings: u32, pub samples_per_ping: usize, pub sectors: usize, pub frequency_hz: (f64, f64), pub pulse_s: f64, pub transmit_power_w: f64, pub pulse_compressed: bool }
+pub struct Echo { pub ping: u32, pub time_s: f64, pub range_m: f64, pub travel_ms: f64, pub power_db: f64, pub phase_rad: f64, pub sv_db: Option<f64>, pub ts_db: Option<f64> }
+pub struct Channel { pub calibration: Option<String>, pub id: String, pub echoes: Vec<Echo>, pub pings: u32, pub samples_per_ping: usize, pub sectors: usize, pub frequency_hz: (f64, f64), pub pulse_s: f64, pub transmit_power_w: f64, pub pulse_compressed: bool }
 pub struct Recording { pub channels: Vec<Channel>, pub sound_speed_ms: f64, pub temperature_c: Option<f64>, pub salinity: Option<f64>, pub datagrams: BTreeMap<String, u64>, pub not_read: Vec<String> }
 
 pub fn read(path: &str) -> Result<Recording, String> {
@@ -62,7 +118,8 @@ pub fn read(path: &str) -> Result<Recording, String> {
     let (mut transceivers, mut pulses, mut filters) = (BTreeMap::<String, (String, f64)>::new(), BTreeMap::<String, Pulse>::new(), BTreeMap::<String, Filters>::new());
     let mut replicas: BTreeMap<String, (Pulse, Vec<C>)> = BTreeMap::new();
     let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
-    let (mut sound, mut temperature, mut salinity) = (None, None, None);
+    let (mut sound, mut temperature, mut salinity, mut acidity, mut depth) = (None, None, None, None, None);
+    let mut cals: BTreeMap<String, Cal> = BTreeMap::new();
     let mut datagrams: BTreeMap<String, u64> = BTreeMap::new();
     let mut not_read: BTreeMap<String, u64> = BTreeMap::new();
     let mut offset = 0u64;
@@ -83,6 +140,13 @@ pub fn read(path: &str) -> Result<Recording, String> {
             "XML0" => {
                 let x = String::from_utf8_lossy(body);
                 if x.contains("<Configuration") {
+                    for c in x.split("<Channel ").skip(1) {
+                        let c = format!(" {c}");
+                        let Some(id) = attr(&c, "ChannelID") else { continue };
+                        let Some(nominal) = num(&c, "Frequency") else { continue };
+                        cals.insert(id.to_string(), Cal { nominal_hz: nominal, psi_db: num(&c, "EquivalentBeamAngle").unwrap_or(f64::NAN), gains: list(&c, "Gain"), sa: list(&c, "SaCorrection"), pulses: list(&c, "PulseDuration"),
+                            bw: num(&c, "BeamWidthAlongship").zip(num(&c, "BeamWidthAthwartship")), offset: num(&c, "AngleOffsetAlongship").zip(num(&c, "AngleOffsetAthwartship")) });
+                    }
                     for t in x.split("<Transceiver ").skip(1) {
                         let t = format!(" {t}");   // the lookup needs the space the split removed
                         let t = t.as_str();
@@ -94,6 +158,8 @@ pub fn read(path: &str) -> Result<Recording, String> {
                     sound = num(&e, "SoundSpeed").or(sound);
                     temperature = num(&e, "Temperature").or(temperature);
                     salinity = num(&e, "Salinity").or(salinity);
+                    acidity = num(&e, "Acidity").or(acidity);
+                    depth = num(&e, "Depth").or(depth);
                 } else if x.contains("<Parameter") {
                     for c in x.split("<Channel ").skip(1) {
                         let c = format!(" {c}");
@@ -145,11 +211,15 @@ pub fn read(path: &str) -> Result<Recording, String> {
                 let power = |v: C| sectors as f64 * (v.0 * v.0 + v.1 * v.1) / 8.0 * ((z_rx + z_td) / z_rx).powi(2) / z_td;
                 // the transmit leakage lasts one pulse, and the matched filter spreads it over one more: the strongest echo is sought beyond both
                 let first = (2.0 * pulse.tau / pulse.interval).ceil() as usize;
-                let ch = channels.entry(id.clone()).or_insert_with(|| Channel { id: id.clone(), echoes: Vec::new(), pings: 0, samples_per_ping: count, sectors, frequency_hz: (pulse.f0, pulse.f1), pulse_s: pulse.tau, transmit_power_w: pulse.power, pulse_compressed: compress });
+                let ch = channels.entry(id.clone()).or_insert_with(|| Channel { calibration: None, id: id.clone(), echoes: Vec::new(), pings: 0, samples_per_ping: count, sectors, frequency_hz: (pulse.f0, pulse.f1), pulse_s: pulse.tau, transmit_power_w: pulse.power, pulse_compressed: compress });
                 ch.samples_per_ping = ch.samples_per_ping.max(count);
                 if let Some((k, p)) = out.iter().enumerate().skip(first).map(|(k, &v)| (k, power(v))).max_by(|a, b| a.1.total_cmp(&b.1)).filter(|x| x.1 > 0.0) {
                     let t = k as f64 * pulse.interval;
-                    ch.echoes.push(Echo { ping: ch.pings, time_s, range_m: t * c / 2.0, travel_ms: t * 1000.0, power_db: 10.0 * p.log10(), phase_rad: out[k].1.atan2(out[k].0) });
+                    let range = t * c / 2.0;
+                    let tau_eff = replicas.get(&id).filter(|_| compress).and_then(|r| tau_effective(&r.1, pulse.interval));
+                    let cal = cals.get(&id).filter(|k| k.psi_db.is_finite()).zip(temperature.zip(salinity)).zip(acidity).and_then(|((k, (te, sa)), ph)| calibrate(k, &pulse, tau_eff, c, (te, sa, depth.unwrap_or(0.0), ph), range, 10.0 * p.log10()));
+                    ch.echoes.push(Echo { ping: ch.pings, time_s, range_m: range, travel_ms: t * 1000.0, power_db: 10.0 * p.log10(), phase_rad: out[k].1.atan2(out[k].0), sv_db: cal.as_ref().map(|x| x.0), ts_db: cal.as_ref().map(|x| x.1) });
+                    if ch.calibration.is_none() { ch.calibration = cal.map(|x| x.2); }
                 }
                 ch.pings += 1;
             }

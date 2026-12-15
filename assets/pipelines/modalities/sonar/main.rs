@@ -399,6 +399,9 @@ pub struct SonarEcho {
     pub timestamp: f64,
     pub frequency_hz: f32,
     pub target_strength_db: Option<f32>,    // TS = EL - SL + 2*TL
+    /// calibrated volume backscattering strength of the sample the echo was found in (dB re 1 m-1), where the file states the calibration
+    #[serde(default)]
+    pub volume_backscatter_db: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2410,15 +2413,15 @@ fn ek80_analysis(id: u64, path: &str, r: ek80::Recording) -> SonarAnalysisResult
     let mut described = Vec::new();
     for c in &r.channels {
         let mid = (c.frequency_hz.0 + c.frequency_hz.1) / 2.0;
-        described.push(format!("{}: {} pings, {} samples, {} sectors, {:.0}–{:.0} Hz, pulse {} s, {} W, {}", c.id, c.pings, c.samples_per_ping, c.sectors, c.frequency_hz.0, c.frequency_hz.1, c.pulse_s, c.transmit_power_w, if c.pulse_compressed { "pulse-compressed" } else { "not compressed (narrow band)" }));
+        described.push(format!("{}: calibration [{}]; {} pings, {} samples, {} sectors, {:.0}–{:.0} Hz, pulse {} s, {} W, {}", c.id, c.calibration.as_deref().unwrap_or("not stated in the file"), c.pings, c.samples_per_ping, c.sectors, c.frequency_hz.0, c.frequency_hz.1, c.pulse_s, c.transmit_power_w, if c.pulse_compressed { "pulse-compressed" } else { "not compressed (narrow band)" }));
         for e in &c.echoes {
             echoes.push(SonarEcho { echo_id: echoes.len() as u64 + 1, range_m: e.range_m as f32, bearing_deg: None, depth_m: None, echo_strength_db: e.power_db as f32, phase_rad: e.phase_rad as f32,
-                two_way_travel_time_ms: e.travel_ms as f32, pulse_index: e.ping, timestamp: e.time_s, frequency_hz: mid as f32, target_strength_db: None });
+                two_way_travel_time_ms: e.travel_ms as f32, pulse_index: e.ping, timestamp: e.time_s, frequency_hz: mid as f32, target_strength_db: e.ts_db.map(|v| v as f32), volume_backscatter_db: e.sv_db.map(|v| v as f32) });
         }
     }
     SonarAnalysisResult {
         analysis_id: id,
-        source_description: format!("EK80 {path}: {}; datagrams {:?}; temperature {:?} °C, salinity {:?}; echo_strength_db is received electrical power (dB re 1 W) of each ping's strongest echo, not Sv or target strength{}", described.join(" | "), r.datagrams, r.temperature_c, r.salinity, if r.not_read.is_empty() { String::new() } else { format!("; not read: {}", r.not_read.join(", ")) }),
+        source_description: format!("EK80 {path}: {}; datagrams {:?}; temperature {:?} °C, salinity {:?}; echo_strength_db is received electrical power (dB re 1 W) of each ping's strongest echo; target_strength_db and volume_backscatter_db are the calibrated values where the file states its calibration (terms listed per channel){}", described.join(" | "), r.datagrams, r.temperature_c, r.salinity, if r.not_read.is_empty() { String::new() } else { format!("; not read: {}", r.not_read.join(", ")) }),
         primary_frequency_hz: r.channels.first().map(|c| ((c.frequency_hz.0 + c.frequency_hz.1) / 2.0) as f32).unwrap_or_default(),
         mean_sound_speed_ms: r.sound_speed_ms as f32,
         echo_returns: echoes,

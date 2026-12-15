@@ -43,12 +43,14 @@ for f in sorted(os.listdir(f"{R}/sonar")):
         alpha = float(np.nanmedian(np.asarray(A)))   # a channel's slots at the other channel's ping times are empty
         nominal = float(np.asarray(sv["frequency_nominal"].sel(channel=ch)))
         echoes = [e for e in a["echo_returns"] if abs(e["frequency_hz"] - nominal) / nominal < 0.2]
-        res = []
+        res = []; olds = []
         for e in echoes:
             i = int(round(e["two_way_travel_time_ms"] / 1000 / 8e-6))
             j = int(np.argmin(np.abs(times - e["timestamp"])))      # by time: the channels' pings are interleaved
             if i >= S.shape[1] or not np.isfinite(S[j, i]): continue
             x = rng[j, i]
-            res.append(S[j, i] - (e["echo_strength_db"] + 20 * np.log10(x) + 2 * alpha * x))
+            old = S[j, i] - (e["echo_strength_db"] + 20 * np.log10(x) + 2 * alpha * x)     # the constant that was missing (2026-12-13/14: 29.3 and 37.5 dB)
+            if e.get("volume_backscatter_db") is not None: res.append(S[j, i] - e["volume_backscatter_db"])
+            else: res.append(np.nan); olds.append(old)
         res = np.array(res)
         print(f"{f[:24]:24} {ch[-20:]:20} echoes {len(echoes)} compared {len(res)} | offset {np.median(res):.3f} dB, spread (p5..p95) {np.percentile(res,5):.3f}..{np.percentile(res,95):.3f} | range median {np.median([e['range_m'] for e in echoes]):.3f} m")

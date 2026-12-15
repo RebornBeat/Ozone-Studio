@@ -54,3 +54,8 @@ link length when several child joints / mesh / box; DNA GC window and k; DNS / g
 | test data fetched | GSM8K, miniF2F, ENCODE ChIP + ATAC peaks, MetaboLights MTBLS1, uiautomator dump, 4 GeoPackages, FSDKaggle2018 82 labelled clips (2 per label, by name order) |
 
 Still without a measurement against a label: FSD clips (the sound pipeline names species and events by its own rules; a judged event class is the call site), miniF2F proofs (AnalyzeProof not yet run on them).
+
+## Sonar level calibration CLOSED (2026-12-15)
+The open finding (EK80 level offset 29.3 dB and 37.5 dB against echopype) was the missing calibration. The reader now computes Sv and TS from the file's own gain, equivalent beam angle (frequency-scaled for FM), transmit power, wavelength, effective pulse length (from the transmit autocorrelation), and Francois-Garrison absorption from the stated temperature, salinity, depth and acidity, with the EK80 quarter-pulse range correction and the beam-pattern term.
+Against echopype's complex-sample Sv (tools/calibration/sweep_sonar.py, refenv python, no -I): CAL 200 kHz channel 195 echoes offset 0.000 dB spread 0.000; ES120 channel 50 echoes 0.000 / 0.000; ES200 channel in the mixed-sector file 50 echoes 1.249 dB constant = 10 log10(4/3): echopype counts sectors from the padded dimension of the whole file (4) where this 3-sector transducer has 3. Ours uses the channel's own count; the single-channel file with the same transducer agrees at 0.000.
+Left: CW (power / complex-CW) channels follow the formula but are not measured (no CW file held); TS is the point-target form of the same relation; the 500 x 500 clamp on the electromagnetic coverage grid is a cap to replace by chunking (to register).
