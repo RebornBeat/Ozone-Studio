@@ -2716,13 +2716,31 @@ async fn parse_expression(
 async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, expression: &str, judge_on: bool) {
     fn collect(n: &MathNode, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         let unknown_command = matches!(n.node_type, MathNodeType::Function | MathNodeType::Symbol) && n.value.as_deref().map_or(false, |v| v.starts_with('\\')) && n.type_annotation.is_none();
-        if n.node_type == MathNodeType::Undefined || unknown_command { out.push(path.clone()); }
+        let ambiguous = n.type_annotation.as_deref().map_or(false, |a| a.starts_with("ambiguous:"));
+        if n.node_type == MathNodeType::Undefined || unknown_command || ambiguous { out.push(path.clone()); }
         for (i, c) in n.children.iter().enumerate() { path.push(i); collect(c, path, out); path.pop(); }
     }
     fn at_mut<'a>(n: &'a mut MathNode, path: &[usize]) -> &'a mut MathNode { match path.split_first() { None => n, Some((i, rest)) => at_mut(&mut n.children[*i], rest) } }
     let mut paths = Vec::new();
     collect(ast, &mut Vec::new(), &mut paths);
     for path in paths {
+        // an AMBIGUOUS reading (call site 168): the rule chose one; the judge confirms it, else the other reading is taken. Never refused, always marked.
+        let ambiguity = at_mut(ast, &path).type_annotation.clone().filter(|a| a.starts_with("ambiguous:"));
+        if let Some(kind) = ambiguity {
+            let (arrow, shown) = (kind.ends_with("arrow"), { let n = at_mut(ast, &path); n.value.clone().unwrap_or_default() });
+            if !judge_on { at_mut(ast, &path).type_annotation = Some(format!("{kind}; the rule's reading kept; not judged")); continue; }
+            let q = if arrow { format!("In the mathematical expression `{expression}`, the arrow `\\{shown}` joins two parts. Is it a LOGICAL IMPLICATION between two statements (and not a function arrow, a map, or a limit's 'tends to')?") }
+                else { format!("In the mathematical expression `{expression}`, a single bar `|` joins two parts. Does it mean DIVIDES (a | b), and not the bar of an absolute value or a set-builder?") };
+            let yes = judge::confirm(move |p: String| async move {
+                let input = serde_json::json!({ "call_site": "math:ambiguous_reading", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
+                executor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+            }, &q, true).await;
+            let _ = judge::verdict_record("math:ambiguous_reading", "the parser read the symbol one way", &q, yes);
+            let n = at_mut(ast, &path);
+            if !yes && arrow { n.node_type = MathNodeType::Relation; n.value = Some("→".into()); }
+            n.type_annotation = Some(format!("{kind}; judged {} (strength {})", if yes { "as the rule read it" } else { "the other reading" }, k_validation::configured_strength()));
+            continue;
+        }
         let (fragment, args) = { let n = at_mut(ast, &path); (n.value.clone().unwrap_or_default(), n.children.len()) };
         if fragment.is_empty() { at_mut(ast, &path).type_annotation = Some("empty fragment (the text ends where a value was expected)".into()); continue; }
         if !judge_on { at_mut(ast, &path).type_annotation = Some("not read by the rule; kept; not judged".into()); continue; }

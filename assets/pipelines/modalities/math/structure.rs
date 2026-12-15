@@ -55,7 +55,7 @@ fn lex(src: &str) -> Vec<Tok> {
     out
 }
 
-struct P { t: Vec<Tok>, i: usize, in_integral: u32, abs_depth: u32, norm_depth: u32, gaps: Vec<String> }
+struct P { t: Vec<Tok>, i: usize, in_integral: u32, abs_depth: u32, norm_depth: u32, gaps: Vec<String>, bar_nominated: bool }
 
 type R = Result<MathNode, String>;
 
@@ -90,6 +90,9 @@ impl P {
             let op = if let Tok::Cmd(c) = self.next() { c } else { unreachable!() };
             let right = self.relation_chain()?;
             left = node(T::Connective, Some(&op), vec![left, right]);
+            // `\to` / `\rightarrow` is an implication in logic, a map in `f : A \to B`, "tends to" in a limit: the rule NOMINATES the implication reading and marks the
+            // node, so the judge step (judge_fragments: "ambiguous: arrow") can confirm it or turn it into the map / tends-to relation
+            if matches!(op.as_str(), "to" | "rightarrow") { left.type_annotation = Some("ambiguous: arrow".into()); }
         }
         Ok(left)
     }
@@ -103,7 +106,7 @@ impl P {
         match self.peek().clone() {
             Tok::Sym(c @ ('=' | '<' | '>')) => { self.i += 1; Some(c.to_string()) }
             Tok::Sym(':') if self.abs_depth == 0 => { self.i += 1; Some(":".to_string()) }
-            Tok::Sym('|') if self.abs_depth == 0 && !self.abs_pairs_ahead() => { self.i += 1; Some("mid".to_string()) }
+            Tok::Sym('|') if self.abs_depth == 0 && !self.abs_pairs_ahead() => { self.i += 1; self.bar_nominated = true; Some("mid".to_string()) }
             Tok::Cmd(c) if c == "parallel" && self.norm_depth > 0 => None,
             Tok::Cmd(c) if RELATIONS.contains(&c.as_str()) => { self.i += 1; Some(c) }
             _ => None,
@@ -113,10 +116,13 @@ impl P {
     fn relation(&mut self) -> R {
         let mut left = self.set_expr()?;
         while let Some(op) = self.relation_op() {
+            let was_bar = std::mem::take(&mut self.bar_nominated);
             let mut right = self.set_expr()?;
             // `f : A \to B` : the arrow belongs to the typing, it is a map and not an implication
             if op == ":" { while self.cmd("to") || self.cmd("rightarrow") { let target = self.set_expr()?; right = node(T::Relation, Some("→"), vec![right, target]); } }
             left = node(T::Relation, Some(&op), vec![left, right]);
+            // a single `|` between two expressions: "divides" (a | b) is the nominated reading; the other is the absolute-value bar whose partner was not found
+            if was_bar { left.type_annotation = Some("ambiguous: bar".into()); }
         }
         Ok(left)
     }
@@ -398,7 +404,7 @@ pub fn parse(src: &str) -> (MathNode, Vec<String>) {
     let mut toks = lex(src);
     // trailing sentence punctuation is not mathematics
     while toks.len() > 1 && matches!(toks[toks.len() - 2], Tok::Sym('.' | ',' | ';')) { toks.remove(toks.len() - 2); }
-    let mut p = P { t: toks, i: 0, in_integral: 0, abs_depth: 0, norm_depth: 0, gaps: Vec::new() };
+    let mut p = P { t: toks, i: 0, in_integral: 0, abs_depth: 0, norm_depth: 0, gaps: Vec::new(), bar_nominated: false };
     let mut parts = Vec::new();
     while !matches!(p.peek(), Tok::Eof) {
         let before = p.i;
