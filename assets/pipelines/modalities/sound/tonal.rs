@@ -97,3 +97,55 @@ mod tests {
         assert!((c[0].start_s - 1.0).abs() < 0.03 && (c[0].end_s - 1.6).abs() < 0.03);
     }
 }
+
+/// HARMONIC PAIRS (2026-12-15): contour `i` is NOMINATED as a harmonic (an integer multiple k >= 2) of contour `j` when, over the time they share, the ratio of their frequencies sits at k.
+/// DEFINITION: partials of one source lie at f_k = k f_0. The frames are aligned by TIME using the contours' own frame spacing (the median gap between a contour's consecutive points: no
+/// resolution is assumed); the pair needs at least 3 aligned frames and at least half of the shorter contour; the MEDIAN ratio r must satisfy |r - k| <= TOL * k for k = round(r) >= 2, and every
+/// aligned frame ratio must round to the same k. TOL = 3 % is the rule's stated nominating threshold: the relation is a NOMINATION (a judge confirms it: CALL_SITE_EXPANSION_REVIEW row 180).
+pub const HARMONIC_TOL: f64 = 0.03;
+pub fn harmonic_pairs(c: &[Contour]) -> Vec<(usize, usize, u32, f64, usize)> {
+    let gap = |k: &Contour| -> f64 { let mut d: Vec<f64> = k.points.windows(2).map(|w| w[1].0 - w[0].0).filter(|x| *x > 0.0).collect(); d.sort_by(|a, b| a.total_cmp(b)); if d.is_empty() { f64::INFINITY } else { d[d.len() / 2] } };
+    let at = |k: &Contour, t: f64, tol: f64| -> Option<f64> {
+        let mut best: Option<(f64, f64)> = None;
+        for &(pt, pf) in &k.points { let dt = (pt - t).abs(); if dt <= tol && best.map_or(true, |(b, _)| dt < b) { best = Some((dt, pf)); } }
+        best.map(|b| b.1)
+    };
+    let mut out = Vec::new();
+    for i in 0..c.len() { for j in 0..c.len() {
+        if i == j { continue; }
+        let (a, b) = (&c[i], &c[j]);                                    // a = the candidate harmonic, b = the candidate fundamental
+        if a.low_hz <= b.high_hz * 1.5 && a.high_hz < b.low_hz * 1.5 { continue; }   // a lies wholly near or below b: cannot be its multiple
+        let lo = a.start_s.max(b.start_s); let hi = a.end_s.min(b.end_s);
+        if hi <= lo { continue; }
+        let tol_t = gap(b).min(gap(a));
+        if !tol_t.is_finite() { continue; }
+        let mut ratios: Vec<f64> = Vec::new();
+        for &(t, fa) in &a.points { if t < lo || t > hi { continue; } if let Some(fb) = at(b, t, tol_t) { if fb > 0.0 { ratios.push(fa / fb); } } }
+        let shorter = a.points.len().min(b.points.len());
+        if ratios.len() < 3 || ratios.len() * 2 < shorter { continue; }
+        let mut sorted = ratios.clone(); sorted.sort_by(|x, y| x.total_cmp(y)); let r = sorted[sorted.len() / 2];
+        let k = r.round(); if k < 2.0 || (r - k).abs() > HARMONIC_TOL * k { continue; }
+        if ratios.iter().any(|x| x.round() != k) { continue; }
+        out.push((i, j, k as u32, r, ratios.len()));
+    } }
+    out
+}
+
+#[cfg(test)]
+mod harmonic_tests {
+    use super::*;
+    fn ctr(start: f64, end: f64, f: impl Fn(f64) -> f64) -> Contour { let pts: Vec<(f64, f64)> = (0..=((end - start) / 0.01).round() as usize).map(|n| { let t = start + n as f64 * 0.01; (t, f(t)) }).collect(); let lo = pts.iter().map(|p| p.1).fold(f64::MAX, f64::min); let hi = pts.iter().map(|p| p.1).fold(0.0, f64::max); Contour { start_s: start, end_s: end, low_hz: lo, high_hz: hi, points: pts } }
+    #[test] fn a_partial_at_twice_the_frequency_over_the_same_time_is_a_harmonic() {
+        let f0 = ctr(1.0, 1.5, |t| 5000.0 + 2000.0 * (t - 1.0)); let f2 = ctr(1.0, 1.5, |t| 2.0 * (5000.0 + 2000.0 * (t - 1.0)));
+        let p = harmonic_pairs(&[f0, f2]); assert_eq!(p.len(), 1); assert_eq!((p[0].0, p[0].1, p[0].2), (1, 0, 2));
+    }
+    #[test] fn a_ratio_of_one_and_a_half_is_not_a_harmonic() {
+        let a = ctr(1.0, 1.5, |_| 6000.0); let b = ctr(1.0, 1.5, |_| 9000.0); assert!(harmonic_pairs(&[a, b]).is_empty());
+    }
+    #[test] fn contours_that_do_not_overlap_in_time_are_not_related() {
+        let a = ctr(1.0, 1.4, |_| 5000.0); let b = ctr(2.0, 2.4, |_| 10000.0); assert!(harmonic_pairs(&[a, b]).is_empty());
+    }
+    #[test] fn a_third_partial_is_found_with_its_own_multiple() {
+        let a = ctr(0.0, 0.5, |_| 4000.0); let b = ctr(0.0, 0.5, |_| 12000.0); let p = harmonic_pairs(&[a, b]); assert_eq!(p.len(), 1); assert_eq!(p[0].2, 3);
+    }
+}

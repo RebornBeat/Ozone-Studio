@@ -1796,6 +1796,31 @@ async fn create_graph(
         node_id += 1;
     }
 
+    // ── TONAL CONTOURS (2026-12-15) ── the contours the tracker measured were only a field of the analysis and never reached the graph. Each is a SoundEventNode (a measured tonal element:
+    // its time span, frequency range and duration), and HarmonicOf is NOMINATED between contours whose frequencies stand in an integer ratio over the time they share (tonal::harmonic_pairs).
+    let mut contour_nid: Vec<u64> = Vec::new();
+    for (ci, ct) in analysis.tonal_contours.iter().enumerate() {
+        let cid = node_id;
+        nodes.push(SoundGraphNode {
+            node_id: cid, node_type: SoundNodeType::SoundEventNode,
+            content: format!("Tonal contour {}: {:.3}-{:.3} s, {:.0}-{:.0} Hz, {} frames", ci, ct.start_s, ct.end_s, ct.low_hz, ct.high_hz, ct.points.len()),
+            start_sec: Some(ct.start_s as f32), end_sec: Some(ct.end_s as f32), duration_ms: Some(((ct.end_s - ct.start_s) * 1000.0) as f32),
+            freq_min_hz: Some(ct.low_hz as f32), freq_max_hz: Some(ct.high_hz as f32), call_type: Some("tonal contour".to_string()),
+            materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Contour/{}", project_id, graph_id, ci)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+            keywords: vec!["tonal".into(), "contour".into(), "whistle".into()], hotness_score: 0.0, ..Default::default()
+        });
+        contour_nid.push(cid);
+        edges.push(SoundGraphEdge { edge_id, from_node: root_id, to_node: cid, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+        edge_id += 1; node_id += 1;
+    }
+    for (i, j, k, r, frames) in tonal::harmonic_pairs(&analysis.tonal_contours) {
+        let mut props = HashMap::new();
+        props.insert("basis".to_string(), serde_json::json!({ "multiple": k, "median_ratio": r, "aligned_frames": frames, "rule": "nominated: median ratio within 3 % of an integer >= 2 over the shared time, every aligned frame rounding to the same integer; a judge confirms (call site 180)", "judged": false }));
+        edges.push(SoundGraphEdge { edge_id, from_node: contour_nid[i], to_node: contour_nid[j], edge_type: SoundEdgeType::HarmonicOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: props, ..Default::default() });
+        edge_id += 1;
+    }
+
     // ── VOCALIZATION NODES ──
     let mut voc_node_ids: HashMap<u64, u64> = HashMap::new();
     for voc in &analysis.vocalizations {
