@@ -18,6 +18,7 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Electromagnetic/
 
+mod emfeatures; // 2026-12-14: measured duration / flatness / AM index / FM deviation of a detected signal
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -409,13 +410,14 @@ pub struct DetectedSignal {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SignalFeatures {
-    pub spectral_kurtosis: f32,
+    /// not measured by any rule here: absent (2026-12-14: these were zero by default, which states a measurement that was never made)
+    pub spectral_kurtosis: Option<f32>,
     pub cyclostationary_freq_hz: Option<f64>,
     pub am_index: Option<f32>,
     pub fm_deviation_hz: Option<f64>,
-    pub phase_continuity: f32,         // 0=discontinuous, 1=continuous
-    pub instantaneous_bandwidth_hz: f64,
-    pub spectral_flatness: f32,
+    pub phase_continuity: Option<f32>,         // 0=discontinuous, 1=continuous
+    pub instantaneous_bandwidth_hz: Option<f64>,
+    pub spectral_flatness: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2237,16 +2239,21 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             let bin_hz = sample_rate_hz / n as f64;
             let freq = |k: usize| center_freq_hz - sample_rate_hz / 2.0 + k as f64 * bin_hz;
             let (noise_floor, runs) = runs_above_median(&psd, threshold_db);
+            let block = emfeatures::Block::new(&iq_data);
             let signals: Vec<DetectedSignal> = runs.into_iter().map(|(start, end)| {
                 let peak = (start..end).max_by(|&a, &b| psd[a].total_cmp(&psd[b])).unwrap_or(start);
                 let bandwidth = (end - start) as f64 * bin_hz;
+                let measured = emfeatures::measure(&block, sample_rate_hz, &psd, start, end);
                 DetectedSignal {
                     signal_id: executor.generate_id(),
                     center_freq_hz: (freq(start) + freq(end - 1)) / 2.0, bandwidth_hz: bandwidth,
                     power_dbm: psd[peak], snr_db: psd[peak] - noise_floor,
                     burst_type: BurstType::Continuous, modulation: ModulationType::Unknown,
                     occupied_bandwidth_hz: bandwidth, peak_freq_hz: freq(peak),
-                    timestamp_utc: 0.0, ..Default::default()
+                    timestamp_utc: 0.0,
+                    duration_sec: measured.duration_sec.map(|d| d as f32),
+                    features: SignalFeatures { spectral_flatness: measured.spectral_flatness, am_index: measured.am_index, fm_deviation_hz: measured.fm_deviation_hz, ..Default::default() },
+                    ..Default::default()
                 }
             }).collect();
             let basis = serde_json::json!({ "method": "Hann-windowed FFT periodogram of the whole block", "fft_size": n, "bin_hz": bin_hz, "noise_floor_db": noise_floor, "noise_floor_rule": "median bin power",
