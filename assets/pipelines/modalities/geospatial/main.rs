@@ -23,6 +23,7 @@ mod source_graph; // 2026-12-13: edit the file on the graph
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/xml.rs"]
 mod xml;   // 2026-11-26: shared native XML reader (GPX / KML)
+mod roadnet;   // 2026-12-15: road network (junctions and stretches) from the stated routes
 mod geodesy;   // 2026-11-25: native geodesy + GeoJSON validity (replaces pyproj/shapely in autotool_geo)
 use std::env;
 
@@ -2116,6 +2117,35 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                 edges.push(GeoGraphEdge { edge_id, from_node: ends[i].0, to_node: ends[j].0, edge_type: GeoEdgeType::ConnectsTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() }); edge_id += 1;
             }
         } }
+    }
+
+    // ROAD NETWORK (2026-12-15): NetworkNodeGeo at every junction (a vertex routes share exactly, or a route's end) and NetworkEdgeGeo for every stretch of a route between two junctions, with its geodesic
+    // length. Built from the routes' own vertices (roadnet.rs: the definition and its tests); a crossing without a shared vertex is not a junction; nothing is snapped.
+    {
+        let input: Vec<(u64, Vec<[f64; 2]>)> = analysis.routes.iter().map(|r| (r.route_id, r.geometry.points.iter().map(|p| [p.lon, p.lat]).collect())).collect();
+        let (junctions, stretches) = roadnet::build(&input);
+        let mut jnid: Vec<u64> = Vec::new();
+        for (ji, j) in junctions.iter().enumerate() {
+            let id = node_id; node_id += 1; jnid.push(id);
+            nodes.push(GeoGraphNode { node_id: id, node_type: GeoNodeType::NetworkNodeGeo,
+                content: format!("Junction ({:.6}, {:.6}): {} route(s), {} stretch end(s)", j.point[0], j.point[1], j.routes.len(), j.stretch_ends),
+                point: Some(GeoPoint { lon: j.point[0], lat: j.point[1], alt_m: None, crs: None }),
+                materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Junction/{}", project_id, graph_id, ji)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["junction".into(), "network".into()], hotness_score: 0.0,
+                attributes: HashMap::from([("route_ids".to_string(), serde_json::json!(j.routes)), ("stretch_ends".to_string(), serde_json::json!(j.stretch_ends))]), ..Default::default() });
+            edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: id, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        }
+        for (si, st) in stretches.iter().enumerate() {
+            let id = node_id; node_id += 1;
+            nodes.push(GeoGraphNode { node_id: id, node_type: GeoNodeType::NetworkEdgeGeo,
+                content: format!("Stretch {} of route {}: {:.1} m over {} vertices", si, st.route_id, st.length_m, st.vertices),
+                length_m: Some(st.length_m),
+                materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Stretch/{}", project_id, graph_id, si)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stretch".into(), "network".into()], hotness_score: 0.0,
+                attributes: HashMap::from([("route_id".to_string(), serde_json::json!(st.route_id)), ("vertices".to_string(), serde_json::json!(st.vertices))]), ..Default::default() });
+            if let Some(&(_, rn)) = route_node_ids.iter().find(|(rid, _)| *rid == st.route_id) { edges.push(GeoGraphEdge { edge_id, from_node: rn, to_node: id, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            for end in [st.from, st.to] { edges.push(GeoGraphEdge { edge_id, from_node: id, to_node: jnid[end], edge_type: GeoEdgeType::ConnectsTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; if st.from == st.to { break; } }
+        }
     }
 
     // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PRODUCT STEP — `elevation_profiles` are in the analysis but were never graphed: one ElevationProfileNode each (length, min/max elevation, cumulative gain/loss, sample count) and `HasElevationProfile` route → profile when `profile.route_id` matches a route node (exact id). A profile with no route id stays linked only to the root.
