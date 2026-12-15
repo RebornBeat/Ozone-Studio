@@ -11,7 +11,7 @@ def analyze(path, kind, tonal=False):
     src = {"HydrophoneFile": {"file_path": path, "hydrophone_sensitivity_dbv_upa": 0.0, "depth_m": 0.0}} if kind == "hydrophone" else {"AudioFile": {"file_path": path, "channel": "Mono"}}
     return run("sound", {"type": "Analyze", "data": src, "detect_vocalizations": tonal, "identify_species": False, "decompose_units": False, "reconstruct_scene": False, "extract_signatures": False})
 
-for stem in ("SCW6070_20210709_113600", "SCW6070_20210709_113700"):
+for stem in ("SCW1807_20200713_064500", "SCW6070_20210709_113600", "SCW6070_20210709_113700"):   # SCW1807 is the whole minute; the others are short in the archive
     ann = json.load(open(f"{A}dolphin/whistles/{stem}-contours.json"))
     r = analyze(f"{A}dolphin/{stem}.wav", "hydrophone", True)
     if not r.get("success"): print(stem, r.get("error")); continue
@@ -38,7 +38,7 @@ def score(a, ann):
     for l in out: print(l)
     print(f"   contours {len(C)} | on an annotated whistle {len(used)} | elsewhere {len(C)-len(used)} (not annotated: not necessarily wrong)")
 
-for stem in ("SCW6070_20210709_113600", "SCW6070_20210709_113700"):
+for stem in ("SCW1807_20200713_064500", "SCW6070_20210709_113600", "SCW6070_20210709_113700"):   # SCW1807 is the whole minute; the others are short in the archive
     r = analyze(f"{A}dolphin/{stem}.wav", "hydrophone", True)
     if r.get("success"): print(stem); score(r["analysis"], json.load(open(f"{A}dolphin/whistles/{stem}-contours.json")))
 

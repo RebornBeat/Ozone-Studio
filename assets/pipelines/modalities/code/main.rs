@@ -2774,6 +2774,10 @@ impl CodeModalityPipeline {
         } else {
             (self.extract_functions(code, &language), self.extract_classes(code, &language), self.extract_imports(code, &language))
         };
+        // imports from the tokens: the line pattern saw only one-line `{…} from` / `name from`, and also matched inside strings
+        let imports = if language == "javascript" || language == "typescript" {
+            jsflow::imports(code).into_iter().map(|(module, line, items)| ImportDef { is_external: !module.starts_with('.'), module, items, line }).collect()
+        } else { imports };
         // DATA FLOW for JavaScript / TypeScript (2026-12-02, spec §8): attached to the functions the extractor already found (same name, same first line) — nothing is replaced,
         // so there is no switch; a function the extractor does not find (arrow function, class method) gets none.
         let mut functions = functions;

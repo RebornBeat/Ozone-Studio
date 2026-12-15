@@ -16,7 +16,7 @@ pub struct JFlow { pub from: String, pub to: String, pub flow_type: String, pub 
 pub struct JFn { pub name: String, pub line: usize, pub flows: Vec<JFlow> }
 
 #[derive(Debug, Clone)]
-enum K { Name(String), Num, Str, Regex, Tmpl(Vec<Tok>), P(&'static str) }
+enum K { Name(String), Num, Str(String), Regex, Tmpl(Vec<Tok>), P(&'static str) }
 #[derive(Debug, Clone)]
 struct Tok { k: K, line: usize, nl_before: bool }
 
@@ -61,9 +61,11 @@ fn lex(c: &[char], mut i: usize, line: &mut usize, in_interpolation: bool) -> (V
         let at = *line;
         let k = if ch == '"' || ch == '\'' {
             i += 1;
+            let start_of_string = i;
             while i < c.len() && c[i] != ch && c[i] != '\n' { if c[i] == '\\' { if c.get(i + 1) == Some(&'\n') { *line += 1; } i += 1; } i += 1; }
+            let text: String = c[start_of_string..i.min(c.len())].iter().collect();
             i += 1;
-            K::Str
+            K::Str(text)
         } else if ch == '`' {
             i += 1;
             let mut inner: Vec<Tok> = Vec::new();
@@ -131,7 +133,7 @@ pub fn identifiers(code: &str) -> Vec<String> {
         while k < t.len() {
             if t[k].name() == Some("import") && !t.get(k + 1).map(|n| n.is("(")).unwrap_or(false) {
                 // skip to the module string that ends the statement
-                while k < t.len() && !matches!(t[k].k, K::Str) && !t[k].is(";") { k += 1; }
+                while k < t.len() && !matches!(t[k].k, K::Str(_)) && !t[k].is(";") { k += 1; }
                 k += 1;
                 continue;
             }
@@ -452,6 +454,34 @@ fn body_at(t: &[Tok], b: usize, params: Vec<String>) -> (Vec<JFlow>, usize) {
 
 /// `const|let|var NAME [: type] = [async] (…) => …`, `… = [async] x => …`, `… = [async] function (…) {…}`, and the methods of `class NAME { … }` bodies
 /// (`[static] [async] [get|set] [*] name(…) {…}`). Anything else (object-literal methods, callbacks passed as arguments) is not a named definition and is not listed.
+/// `import` statements from the tokens (so none inside a string or comment, and any number of lines): module, first line, the names bound
+/// (`a`, `a as b`, `* as ns`; none for `import 'x'`).
+pub fn imports(code: &str) -> Vec<(String, usize, Vec<String>)> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut line = 1usize;
+    let (t, _) = lex(&chars, 0, &mut line, false);
+    let mut out = Vec::new();
+    for i in 0..t.len() {
+        if t[i].name() != Some("import") || (i > 0 && t[i - 1].is(".")) || t.get(i + 1).is_some_and(|n| n.is("(") || n.is(".")) { continue; }
+        let (mut items, mut item): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for x in &t[i + 1..] {
+            match &x.k {
+                K::Str(module) => {
+                    if !item.is_empty() { items.push(item.join(" ")); }
+                    out.push((module.clone(), t[i].line, items));
+                    break;
+                }
+                K::Name(n) if n == "from" => {}
+                K::Name(n) => item.push(n.clone()),
+                K::P("*") => item.push("*".to_string()),
+                K::P(",") | K::P("{") | K::P("}") => { if !item.is_empty() { items.push(item.join(" ")); item.clear(); } }
+                _ => break,
+            }
+        }
+    }
+    out
+}
+
 pub fn declared(code: &str) -> std::collections::HashSet<(String, usize)> {
     let chars: Vec<char> = code.chars().collect();
     let mut line = 1usize;
@@ -630,5 +660,17 @@ mod tests {
         let ids = super::identifiers(src);
         assert_eq!(ids.iter().filter(|i| i.as_str() == "a").count(), 1, "only the template expression uses `a`");
         assert_eq!(ids.iter().filter(|i| i.as_str() == "b").count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    #[test]
+    fn imports_from_tokens() {
+        let got = super::imports("import {\n  a, b as c,\n} from './x.js';\nimport * as ns from \"y\";\nimport 'z';\nimport d, { e } from 'w';\nconst s = `import no from 'no'`;\nawait import('dyn');\n'é import q from \"r\"';\n");
+        assert_eq!(got.iter().map(|g| (g.0.as_str(), g.1)).collect::<Vec<_>>(), [("./x.js", 1), ("y", 4), ("z", 5), ("w", 6)]);
+        assert_eq!(got[0].2, ["a", "b as c"]);
+        assert_eq!(got[1].2, ["* as ns"]);
+        assert_eq!(got[3].2, ["d", "e"]);
     }
 }
