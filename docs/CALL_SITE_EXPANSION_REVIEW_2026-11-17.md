@@ -181,3 +181,8 @@ Still to do for rows 122–124 (guide §6): drift tests; a live observation of e
 | 158 | whistle tracker thresholds (sound/tonal.rs) | constants, unproven | calibrate on whole annotated minutes | OPEN |
 | 159 | video shot threshold (median + 4 MAD), transition grouping | rule | rule NOMINATES; judge "is this a cut / transition?" | OPEN |
 | 160 | code complexity for Java / Go / Kotlin; nominators (email, URL, phone, date) | rules | exact counts stay rules; nominations need a judge before entity edges | OPEN |
+| 161 | kinematics link length with several child joints / a mesh or box shape | left empty, candidates recorded | candidates NOMINATED (child distances, shape dimensions); judge "is this link's length X?" | OPEN |
+| 162 | DNA GC-skew window size and k-mer k when none is supplied | field left empty | nominate windows / k from the sequence length and type; judge which to compute (several may pass) | OPEN |
+| 163 | network host identity behind a shared MAC / a gateway | rule: MAC with one IP is the host's, shared is tagged | judge "is this address the gateway?" with the capture's evidence | OPEN |
+| 164 | geospatial feature-level value (population) on a multi-part feature | rule: largest part | judge or a feature node owning its parts (preferred: graph) | OPEN |
+| 165 | thermal region typing (what a hot component is) | untyped region | nominate from shape / temperature; judge | OPEN |
