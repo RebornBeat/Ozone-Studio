@@ -1,0 +1,21 @@
+{
+  "purpose": "KNOWN-ANSWER set for the ring-aromaticity judge (call site 171) and for the Hueckel nominator. Each answer is DERIVED by counting pi electrons in the ring (Hueckel: planar, fully conjugated, 4n+2) under ONE stated convention for a ring atom with an exocyclic C=O: the carbonyl carbon contributes 0 pi electrons to the ring (its pi pair sits on oxygen). The labels are not taken from RDKit or a paper; where the convention decides the answer it is marked, because that is exactly the assumption the judge is there to review. Created 2026-12-15; used by pass 2 on a running host (and by the nominator unit tests).",
+  "convention": "exocyclic C=O ring carbon: 0 pi electrons; ring heteroatom with lone pair in conjugation (pyrrole N-H, furan O, pyridone N-H): 2; ring C=C: 2 per double bond; pyridine-type N (=N-): 1 per atom in a double bond (counted inside the C=N bond's 2)",
+  "cases": [
+    {"smiles": "c1ccccc1", "aromatic": true, "pi": 6, "why": "benzene: three C=C, 6 pi, planar"},
+    {"smiles": "c1ccncc1", "aromatic": true, "pi": 6, "why": "pyridine: three C=C/C=N, 6 pi; the N lone pair is in the plane, not counted"},
+    {"smiles": "c1cc[nH]c1", "aromatic": true, "pi": 6, "why": "pyrrole: two C=C (4) + N lone pair (2)"},
+    {"smiles": "c1ccoc1", "aromatic": true, "pi": 6, "why": "furan: two C=C (4) + one O lone pair (2)"},
+    {"smiles": "c1ccc2ccccc2c1", "aromatic": true, "pi": 10, "why": "naphthalene: 10 pi over the fused periphery (4n+2, n=2)"},
+    {"smiles": "C1=CC=CC=CC=C1", "aromatic": false, "pi": 8, "why": "cyclooctatetraene: 8 pi (4n) and non-planar (tub): anti / non-aromatic"},
+    {"smiles": "C1=CC=C1", "aromatic": false, "pi": 4, "why": "cyclobutadiene: 4 pi (4n): anti-aromatic"},
+    {"smiles": "[cH-]1cccc1", "aromatic": true, "pi": 6, "why": "cyclopentadienyl anion: two C=C (4) + the carbanion pair (2)"},
+    {"smiles": "[CH+]1C=CC=CC=C1", "aromatic": true, "pi": 6, "why": "tropylium: three C=C (6) over seven centres, the cationic carbon contributes 0"},
+    {"smiles": "O=C1C=CC(=O)C=C1", "aromatic": false, "pi": 4, "why": "p-benzoquinone: two C=C (4); both carbonyl ring carbons contribute 0 (convention) -> 4 pi, cross-conjugated: not aromatic"},
+    {"smiles": "O=c1cccc[nH]1", "aromatic": true, "pi": 6, "why": "2-pyridone: two C=C (4) + N-H lone pair (2) + C=O carbon 0 (convention) -> 6 pi", "depends_on_convention": true},
+    {"smiles": "O=c1ccocc1", "aromatic": true, "pi": 6, "why": "4-pyranone: two C=C (4) + ring O lone pair (2) + C=O carbon 0 (convention) -> 6 pi", "depends_on_convention": true},
+    {"smiles": "O=C1C=CC=CC=C1", "aromatic": true, "pi": 6, "why": "tropone: three C=C (6) + C=O carbon 0 (convention) -> 6 pi over 7 centres (aromatic by this count; the literature debates it)", "depends_on_convention": true},
+    {"smiles": "O=C1C=CC=C1", "aromatic": false, "pi": 4, "why": "cyclopentadienone: two C=C (4) + C=O carbon 0 -> 4 pi: anti-aromatic, not aromatic"}
+  ],
+  "unresolved_family": "the 11 NCI quinoid dyes where ours and RDKit disagree (fluorescein / eosin-type xanthenes, isoalloxazines such as lumichrome, a benzazulene): decide each ring by the same count, with the convention above stated; they are not copied from RDKit."
+}
