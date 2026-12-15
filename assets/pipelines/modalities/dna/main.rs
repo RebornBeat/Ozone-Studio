@@ -1263,18 +1263,12 @@ fn one_record(fasta: &str) -> Result<(), String> {
 fn genbank_as_fasta(text: &str) -> Result<String, String> {
     let records = text.lines().filter(|l| l.starts_with("LOCUS")).count();
     if records != 1 { return Err(format!("GenBank text with {records} LOCUS records: send exactly one")); }
-    let locus = text.lines().find(|l| l.starts_with("LOCUS")).unwrap_or("");
-    let mut words = locus.split_whitespace().skip(1);
-    let name = words.next().unwrap_or("unnamed");
-    let topology = if words.any(|w| w.eq_ignore_ascii_case("circular")) { "circular" } else { "linear" };
-    let mut seq = String::new();
-    let mut inside = false;
-    for l in text.lines() {
-        if l.starts_with("ORIGIN") { inside = true; continue; }
-        if l.starts_with("//") { break; }
-        if inside { seq.extend(l.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase())); }
-    }
-    if seq.is_empty() { return Err("GenBank record has no ORIGIN sequence".into()); }
+    // the one GenBank reader (genbank.rs: locus, topology, features, ORIGIN) reads the record; this only hands its sequence on
+    let r = genbank::parse(text);
+    if r.sequence.is_empty() { return Err(format!("GenBank record has no ORIGIN sequence{}", r.notes.first().map(|n| format!(" ({n})")).unwrap_or_default())); }
+    let name = if r.locus.is_empty() { "unnamed".to_string() } else { r.locus };
+    let topology = if r.topology.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("circular")) { "circular" } else { "linear" };
+    let seq = r.sequence;
     Ok(format!(">{name} {topology}\n{seq}"))
 }
 
