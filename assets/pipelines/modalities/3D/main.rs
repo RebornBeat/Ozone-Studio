@@ -1915,7 +1915,7 @@ async fn create_graph(
 ) -> ThreeDModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("curves", "Curve"), ("spatial_relationships", "SpatialRelationshipNode"), ("compositor_trees", "CompositorNodeTree"), ("id_properties", "IDProperty")]);
-    let supplied = supplied_records::records(&analysis, &["compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "speakers", "surfaces", "tracking_markers", "volumes", "unit_system"]);
+    let supplied = supplied_records::records(&analysis, &["compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "surfaces", "tracking_markers", "volumes", "unit_system"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThreeDGraphNode> = Vec::new();
@@ -2407,6 +2407,35 @@ async fn create_graph(
             edge_id += 1;
         }
         node_id += 1;
+    }
+
+    // ── SPEAKERS and their SOUNDS (2026-12-15): a speaker was only a supplied record; now a Speaker node on its object, and a Sound node ONLY where the file states a sound path ──
+    for sp in &analysis.speakers {
+        let sid = node_id;
+        nodes.push(ThreeDGraphNode {
+            node_id: sid, node_type: ThreeDNodeType::Speaker,
+            content: format!("Speaker {}: volume {:.2} pitch {:.2} distance {:.1}..{:.1} attenuation {:.2}", sp.name, sp.volume, sp.pitch, sp.min_distance, sp.max_distance, sp.attenuation),
+            materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/Speaker/{}", project_id, graph_id, sp.speaker_id)),
+            provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+            keywords: vec!["speaker".into(), "audio".into()], hotness_score: 0.0, ..Default::default()
+        });
+        match obj_id_to_nid.get(&sp.object_id) {
+            Some(&obj_nid) => { edges.push(ThreeDGraphEdge { edge_id, from_node: obj_nid, to_node: sid, edge_type: ThreeDEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            None => { edges.push(ThreeDGraphEdge { edge_id, from_node: root_id, to_node: sid, edge_type: ThreeDEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+        }
+        node_id += 1;
+        if let Some(path) = sp.sound_path.as_ref().filter(|p| !p.trim().is_empty()) {
+            let snd = node_id;
+            nodes.push(ThreeDGraphNode {
+                node_id: snd, node_type: ThreeDNodeType::Sound,
+                content: format!("Sound {} played by speaker {}", path, sp.name),
+                materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/Sound/{}", project_id, graph_id, sp.speaker_id)),
+                provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                keywords: vec!["sound".into(), "audio".into()], hotness_score: 0.0, ..Default::default()
+            });
+            edges.push(ThreeDGraphEdge { edge_id, from_node: sid, to_node: snd, edge_type: ThreeDEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1; node_id += 1;
+        }
     }
 
     // ── WORLD ──

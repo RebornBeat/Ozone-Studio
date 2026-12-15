@@ -4613,8 +4613,10 @@ async fn build_graph_nodes_edges(
         for id in ids { *counts.entry(id).or_insert(0) += 1; }
         Some(counts)
     });
+    let mut import_nodes: Vec<(u64, String, bool)> = Vec::new();   // (import node, module it names, external?) for the Module nodes below
     for import in &analysis.imports {
         let import_node_id = node_id;
+        import_nodes.push((import_node_id, import.module.clone(), import.is_external));
         nodes.push(CodeGraphNode {
             node_id: import_node_id,
             node_type: CodeNodeType::Import,
@@ -4704,6 +4706,22 @@ async fn build_graph_nodes_edges(
         }
 
         node_id += 1;
+    }
+    // MODULE nodes (2026-12-15): the module an import NAMES is its own node (one per distinct module name in this file), reached from every import statement that names it; whether it is
+    // external is the extractor's stated flag. Before, only the Import statement existed and the module it points at was a string.
+    {
+        let mut module_nid: HashMap<String, u64> = HashMap::new();
+        for (imp_nid, module, external) in &import_nodes {
+            let mid = match module_nid.get(module) {
+                Some(m) => *m,
+                None => {
+                    let m = node_id; node_id += 1;
+                    nodes.push(CodeGraphNode { node_id: m, node_type: CodeNodeType::Module, name: module.clone(), position: None, properties: { let mut p = HashMap::new(); p.insert("is_external".to_string(), serde_json::json!(external)); p } });
+                    module_nid.insert(module.clone(), m); m
+                }
+            };
+            edges.push(CodeGraphEdge { from_node: *imp_nid, to_node: mid, edge_type: CodeEdgeType::References, weight: 1.0, properties: HashMap::new() });
+        }
     }
 
     // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): PRODUCT STEP — `variables` and `type_definitions` are in the analysis but were never graphed: one Variable node and one Type node each (Contains from the file). Then, by EXACT names only: `TypeOf` variable → the Type node whose name equals the variable's declared `var_type` (no fuzzy matching; an undeclared or external type gets no edge), and `Exports` file → every graphed symbol (function / class / type / variable) whose name equals an `exports` entry. DependsOn / References / Tests need cross-file or test-discovery products (the cross-file sidecar) — triage.

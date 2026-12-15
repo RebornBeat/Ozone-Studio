@@ -21,14 +21,15 @@ RULE: a node exists because a stated or computed value implies it. A time series
 | radar | RangeDopplerCell / SARImagePatch / BeamPattern / InterferenceSource | cells of a range-Doppler map are a grid (an attribute of the map node); SAR patch needs an image tile definition; beam pattern and interference need stated antenna / spectrum data the analysis does not hold: NOT built, data absent |
 | sonar | SideScanStripe / SASImagePatch / GeographicLocation | stripes and patches need the image tiling; location needs stated navigation: NOT built, data absent unless the file states it |
 | sound | TemporalContextNode / GeographicLocationNode | need a stated recording time of day / site coordinates (metadata); geographic_range_note is free text: NOT built until a stated value exists |
-| thermal | GeographicLocationNode | EXIF GPS when the file states it (exif.rs): to build; NOT yet written |
+| thermal | GeographicLocationNode | BUILT 2026-12-15 (edited, compiling): the stated EXIF GPS (shared exif.rs now reads it) as a zero-area geo_extent; absent when the file states none |
 | haptic | SensorGeometryNode | needs the stated sensor description, not contact geometry: NOT built, data absent |
 | electromagnetic | FrequencyAllocationNode | a regulatory allocation lookup (a table of band owners), not measured occupancy: needs a vetted source: NOT built |
 | IMU | MagneticFieldNode | needs stated magnetometer channels in the analysis: NOT built, data absent |
 | CAD | JointGeometryNode | abstracted joint for kinematics: needs the CAD-to-kinematics link (cross-modal): NOT built |
 | chemistry | Bond / Property | bonds are EDGES and properties are node attributes: the declared types are duplicates; decide in pass 2 (never deleted: legacy) |
-| code | Module / Block | Module needs the project's module structure (one per file / crate), Block the AST block: NOT yet built |
+| code | Module | BUILT 2026-12-15 (edited, to test): one Module node per distinct module an import names, reached from the Import node (References); is_external as the extractor states |
+| code | Block | an AST block would be one node per `{}` of every function: explodes the graph without a question it answers; decide in pass 2 (the call graph and AST edges already hold control structure): NOT built |
 | eeg | ERP | ERP(ERPResult) needs the epoched event-related average: NOT built |
-| 3D | Sound | needs a stated sound object in the scene (sound_path): NOT yet written |
-| image | Quality | quality metrics (sharpness, noise) would be computed: NOT yet written |
+| 3D | Sound | BUILT 2026-12-15 (edited, to test): a Speaker node on its object (before only a generic supplied record) and a Sound node only where the file states the sound path |
+| image | Quality | BUILT 2026-12-15 (edited, compiling): the measured brightness, contrast, saturation and sharpness (edge density) as a node, ONLY when pixel statistics were computed; noise level, blur amount, overall score and issues named as not computed (never 0.0) |
 | math | Superscript | the structure parser represents powers as its own typed nodes; the older declared type is a duplicate to decide in pass 2 |
