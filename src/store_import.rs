@@ -45,10 +45,10 @@ fn marker(k: &str) -> Option<(&str, u64)> {
     n.parse::<u64>().ok().map(|n| (if p == "ws" { "ws" } else { "proj" }, n))
 }
 
-pub struct Opts { pub from: PathBuf, pub into: PathBuf, pub dry_run: bool, pub verify_only: bool }
+pub struct Opts { pub from: PathBuf, pub into: PathBuf, pub dry_run: bool, pub verify_only: bool, pub merge_deduped: bool }
 
 pub fn cli(args: &[String]) -> Result<(), String> {
-    let mut o = Opts { from: PathBuf::new(), into: PathBuf::new(), dry_run: false, verify_only: false };
+    let mut o = Opts { from: PathBuf::new(), into: PathBuf::new(), dry_run: false, verify_only: false, merge_deduped: false };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -56,6 +56,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
             "--into" => { o.into = PathBuf::from(args.get(i + 1).ok_or("--into needs a directory")?); i += 2; }
             "--dry-run" => { o.dry_run = true; i += 1; }
             "--verify-only" => { o.verify_only = true; i += 1; }
+            "--merge-deduped" => { o.merge_deduped = true; i += 1; }
             other => return Err(format!("unknown argument {other}; usage: store-import --from <dir> --into <dir> [--dry-run] [--verify-only]")),
         }
     }
@@ -83,6 +84,7 @@ pub fn run(o: Opts) -> Result<(), String> {
     let mut src_ids = src.all_ids(); src_ids.sort_unstable();
     let mut sc: HashMap<ContainerID, Container> = HashMap::new();
     for id in &src_ids { if let Some(c) = src.load(*id).map_err(|e| format!("load source {id}: {e}"))? { sc.insert(*id, c); } }
+    if o.merge_deduped { return merge_deduped(&mut tgt, &o, &sc); }
     let tgt_ids = tgt.all_ids();
     let before = tgt_ids.len();
     let mut by_identity: HashMap<(String, String), ContainerID> = HashMap::new();
@@ -234,4 +236,60 @@ fn verify(tgt: &mut ContainerStorage, o: &Opts, sc: &HashMap<ContainerID, Contai
     println!("VERIFY: {} checked ok of {} source containers, {} problems", ok, src_ids.len(), bad.len());
     for b in bad.iter().take(40) { println!("  PROBLEM {b}"); }
     if bad.is_empty() { Ok(()) } else { Err(format!("{} problems", bad.len())) }
+}
+
+/// ADDITIVE MERGE into the containers an earlier import did NOT duplicate (2026-12-15). store-import maps a container that is the same thing in both stores (an anchor, or an identity type with
+/// the same name) onto the target's own container: correct for identity, but the second store may hold MORE about it (relationships to containers that were imported, categories, methodologies,
+/// keywords and their provenance, a different body file). Found by auditing the first run: 71 of 152 deduplicated rule sets and providers had relationships the live container lacked, and 8
+/// of 20 provider bodies differed. This pass ADDS what is missing and never removes or overwrites anything: a relationship (target mapped through the ledger, same relation type) the target does
+/// not have, a category / methodology id (mapped) it does not list, a keyword it does not have (with its keyword_meta entry when the target has none), and a differing body file is COPIED
+/// beside (imported_from_second_store/objects_differing/<path>), never over the target's. Idempotent: a second run adds nothing. A reference that cannot be mapped is listed, never dropped.
+fn merge_deduped(tgt: &mut ContainerStorage, o: &Opts, sc: &HashMap<ContainerID, Container>) -> Result<(), String> {
+    let lp = o.into.join("store_import_ledger.json");
+    let l: Value = serde_json::from_slice(&std::fs::read(&lp).map_err(|e| format!("no ledger at {}: {e}", lp.display()))?).map_err(|e| e.to_string())?;
+    let mut map: HashMap<ContainerID, ContainerID> = HashMap::new(); let mut todo: Vec<(ContainerID, ContainerID, String)> = Vec::new();
+    for e in l["entries"].as_array().ok_or("ledger has no entries")? {
+        let (Some(old), Some(new)) = (e["old"].as_u64(), e["new"].as_u64()) else { continue };
+        map.insert(old, new);
+        if matches!(e["action"].as_str(), Some("deduped") | Some("anchor")) { todo.push((old, new, e["type"].as_str().unwrap_or("").to_string())); }
+    }
+    let (mut touched, mut rel, mut cat, mut meth, mut kw, mut bodies) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut unmapped: Vec<Value> = Vec::new(); let mut log: Vec<Value> = Vec::new();
+    for (old, new, t) in &todo {
+        let (Some(src), Some(mut tc)) = (sc.get(old), tgt.load(*new).map_err(|e| e.to_string())?) else { continue };
+        let (mut r_add, mut c_add, mut m_add, mut k_add) = (0usize, 0usize, 0usize, 0usize);
+        let cx = &mut tc.local_state.context;
+        for r in &src.local_state.context.relationships {
+            match map.get(&r.target_id) {
+                Some(&nt) => { if !cx.relationships.iter().any(|x| x.target_id == nt && format!("{:?}", x.relation_type) == format!("{:?}", r.relation_type)) { let mut r2 = r.clone(); r2.target_id = nt; cx.relationships.push(r2); r_add += 1; } }
+                None => unmapped.push(json!({"old": old, "field": "context.relationships.target_id", "value": r.target_id})),
+            }
+        }
+        for c in &src.local_state.context.categories { match map.get(c) { Some(&n) => { if !cx.categories.contains(&n) { cx.categories.push(n); c_add += 1; } } None => unmapped.push(json!({"old": old, "field": "context.categories", "value": c})) } }
+        for m in &src.local_state.context.methodologies { match map.get(m) { Some(&n) => { if !cx.methodologies.contains(&n) { cx.methodologies.push(n); m_add += 1; } } None => unmapped.push(json!({"old": old, "field": "context.methodologies", "value": m})) } }
+        for k in &src.local_state.context.keywords {
+            if !cx.keywords.contains(k) { cx.keywords.push(k.clone()); k_add += 1; if let (Some(meta), false) = (src.local_state.context.keyword_meta.get(k), cx.keyword_meta.contains_key(k)) { cx.keyword_meta.insert(k.clone(), meta.clone()); } }
+        }
+        // a differing body file is copied beside, never over the target's
+        let (sp, tp) = (src.local_state.storage.object_store_path.clone(), tc.local_state.storage.object_store_path.clone());
+        if let (Some(sp), Some(tp)) = (sp, tp) {
+            let (sf, tf) = (o.from.join(&sp), o.into.join(&tp));
+            if sf.is_file() && tf.is_file() && std::fs::read(&sf).ok() != std::fs::read(&tf).ok() {
+                bodies += 1; let df = o.into.join("imported_from_second_store").join("objects_differing").join(&sp);
+                if !o.dry_run && !df.exists() { if let Some(d) = df.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; } std::fs::copy(&sf, &df).map_err(|e| e.to_string())?; }
+            }
+        }
+        if r_add + c_add + m_add + k_add > 0 {
+            touched += 1; rel += r_add; cat += c_add; meth += m_add; kw += k_add;
+            log.push(json!({"old": old, "new": new, "type": t, "name": name(&tc), "relationships_added": r_add, "categories_added": c_add, "methodologies_added": m_add, "keywords_added": k_add}));
+            if !o.dry_run { tgt.store(&tc).map_err(|e| format!("store {new}: {e}"))?; }
+        }
+    }
+    println!("merge-deduped: {} deduplicated / anchored containers looked at | {} gained something | relationships +{rel}, categories +{cat}, methodologies +{meth}, keywords +{kw} | differing body files set aside: {bodies} | unmapped references listed: {}", todo.len(), touched, unmapped.len());
+    let rep = json!({"made": "2026-12-15", "dry_run": o.dry_run, "looked_at": todo.len(), "gained": touched, "relationships_added": rel, "categories_added": cat, "methodologies_added": meth, "keywords_added": kw, "differing_body_files_set_aside": bodies, "log": log, "unmapped_references": unmapped});
+    let rp = if o.dry_run { std::env::temp_dir().join("store_merge_additions_dryrun.json") } else { o.into.join("store_merge_additions.json") };
+    std::fs::write(&rp, serde_json::to_vec_pretty(&rep).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    println!("report: {}", rp.display());
+    if !o.dry_run { tgt.sync().map_err(|e| format!("sync: {e}"))?; drain_local_writes(Duration::from_secs(900)).map_err(|e| format!("drain: {e}"))?; }
+    Ok(())
 }
