@@ -16,6 +16,8 @@
 //! - Nodes: Molecule, Atom, Bond, FunctionalGroup, Reaction
 //! - Edges: Contains, BondedTo, ReactsWith, Produces, CatalyzedBy
 
+mod smarts;       // 2026-12-15: native SMARTS subset (atoms, bonds, branches; no ring closures, no recursion)
+mod crippen;      // 2026-12-15: Wildman-Crippen logP and molar refractivity from the published table
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -1457,7 +1459,12 @@ fn analysis_from_parsed(
         };
         // TPSA is a sum of tabulated polar-fragment contributions (Ertl 2000): computed where every polar atom's environment is in the table, otherwise absent with the reason
         let tpsa = match molparse::tpsa(mol) { Ok(v) => Some(v), Err(why) => { notes.push(format!("tpsa not computed: {why}")); None } };
-        notes.push("log_p (needs the Wildman-Crippen atom typing: a SMARTS engine that is not native yet), pKa, solubility, melting / boiling point, molar refractivity and complexity are not computed by this pipeline".to_string());
+        // logP and molar refractivity: Wildman-Crippen, a sum of tabulated atom contributions typed by SMARTS (2026-12-15); an atom the table does not type is named
+        let (log_p, molar_refractivity) = match crippen::compute(mol) {
+            Ok(c) => { if !c.unmatched.is_empty() { notes.push(format!("Crippen: {} atom(s) matched no table pattern and contribute nothing (indices {:?})", c.unmatched.len(), c.unmatched)); } (Some(c.log_p), Some(c.molar_refractivity)) }
+            Err(why) => { notes.push(format!("log_p / molar_refractivity not computed: {why}")); (None, None) }
+        };
+        notes.push("pKa, solubility, melting / boiling point and complexity are experimental or model quantities and are not computed by this pipeline".to_string());
         MolecularProperties {
             h_bond_donors: hbd,
             h_bond_acceptors: hba,
@@ -1465,6 +1472,8 @@ fn analysis_from_parsed(
             heavy_atom_count: heavy_atoms,
             total_charge,
             tpsa,
+            log_p,
+            molar_refractivity,
             ..MolecularProperties::default()
         }
     } else {
