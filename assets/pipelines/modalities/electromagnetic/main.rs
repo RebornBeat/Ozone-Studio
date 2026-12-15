@@ -1646,7 +1646,7 @@ mod periodogram_tests {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64, run_judge: bool) -> EMModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "detected_signals", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals"]);
+    let supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<EMGraphNode> = Vec::new();
@@ -1713,9 +1713,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let sid = node_id;
         nodes.push(EMGraphNode {
             node_id: sid, node_type: EMNodeType::DetectedSignalNode,
-            content: format!("Signal: {:.2}MHz bw={:.0}kHz pwr={:.1}dBm snr={:.1}dB mod={:?} proto={:?}",
+            content: format!("Signal: {:.2}MHz bw={:.0}kHz pwr={:.1}dBm snr={:.1}dB mod={:?} proto={:?}{}{}{}{}{}",
                 sig.center_freq_hz / 1e6, sig.bandwidth_hz / 1e3, sig.power_dbm,
-                sig.snr_db, sig.modulation, sig.protocol_hint.as_deref().unwrap_or("?")),
+                sig.snr_db, sig.modulation, sig.protocol_hint.as_deref().unwrap_or("?"),
+                sig.duration_sec.map(|d| format!(" duration={d:.4}s")).unwrap_or_default(),
+                sig.features.spectral_flatness.map(|v| format!(" flatness={v:.3}")).unwrap_or_default(),
+                sig.features.am_index.map(|v| format!(" am_index={v:.3}")).unwrap_or_default(),
+                sig.features.fm_deviation_hz.map(|v| format!(" fm_deviation={v:.1}Hz")).unwrap_or_default(),
+                format!(" peak={:.2}MHz occupied_bw={:.0}kHz", sig.peak_freq_hz / 1e6, sig.occupied_bandwidth_hz / 1e3)),
             freq_hz: Some(sig.center_freq_hz), bandwidth_hz: Some(sig.bandwidth_hz),
             power_dbm: Some(sig.power_dbm), snr_db: Some(sig.snr_db),
             timestamp_utc: Some(sig.timestamp_utc),

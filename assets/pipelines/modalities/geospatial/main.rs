@@ -1618,7 +1618,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: GeoAnalysisResult, 
 
 async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, run_judge: bool) -> GeoModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers", "topology"]);
+    let supplied = supplied_records::records(&analysis, &["acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<GeoGraphNode> = Vec::new();
@@ -1678,6 +1678,36 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         edge_id += 1; node_id += 1;
         (r.region_id, rid)
     }).collect();
+
+    // TOPOLOGY (2026-12-15; it was one loose record): a summary node with the counts, and one node per connected group of neighbouring regions (a continent, an island group)
+    // holding its member regions, grouped from the neighbour pairs the file's boundaries state
+    if let Some(topo) = analysis.topology.as_ref() {
+        let tid = node_id;
+        nodes.push(GeoGraphNode { node_id: tid, node_type: GeoNodeType::TopologyNode,
+            content: format!("Topology: {} regions, {} neighbour pairs, {} connected groups, cycles {}", topo.node_count, topo.edge_count, topo.connected_components, topo.has_cycles),
+            materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Topology", project_id, graph_id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["topology".into()], hotness_score: 0.0, ..Default::default() });
+        edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: tid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+        edge_id += 1; node_id += 1;
+        let ids: Vec<u64> = region_node_ids.iter().map(|(id, _)| *id).collect();
+        let mut parent: Vec<usize> = (0..ids.len()).collect();
+        fn root_of(p: &mut Vec<usize>, x: usize) -> usize { if p[x] != x { let r = root_of(p, p[x]); p[x] = r; } p[x] }
+        for (a, b) in &topo.adjacent {
+            if let (Some(i), Some(j)) = (ids.iter().position(|x| x == a), ids.iter().position(|x| x == b)) { let (ra, rb) = (root_of(&mut parent, i), root_of(&mut parent, j)); parent[ra] = rb; }
+        }
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for i in 0..ids.len() { let r = root_of(&mut parent, i); groups.entry(r).or_default().push(i); }
+        for (k, members) in groups.values().filter(|m| m.len() > 1).enumerate() {
+            let gid = node_id;
+            nodes.push(GeoGraphNode { node_id: gid, node_type: GeoNodeType::TopologyNode,
+                content: format!("Connected group {}: {} neighbouring regions", k + 1, members.len()),
+                materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Topology/Group/{}", project_id, graph_id, k + 1)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["topology".into(), "group".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(GeoGraphEdge { edge_id, from_node: tid, to_node: gid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1; node_id += 1;
+            for &m in members { if let Some(&(_, rn)) = region_node_ids.get(m) { edges.push(GeoGraphEdge { edge_id, from_node: rn, to_node: gid, edge_type: GeoEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; } }
+        }
+    }
 
     // Administrative hierarchy (inner regions inside outer)
     for i in 0..analysis.regions.len() {
