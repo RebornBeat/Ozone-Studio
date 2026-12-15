@@ -4,6 +4,32 @@
 
 ---
 
+## Download and run
+
+Releases are on [GitHub Releases](https://github.com/RebornBeat/Ozone-Studio/releases) (and mirrored on the project website). Verify with `sha256sum -c SHA256SUMS`.
+
+| you want | take | what it contains |
+|---|---|---|
+| a server / headless host (Ubuntu 22.04+, x64) | `ozone-studio-<version>-linux-x64.tar.gz` | the host + CLI, every pipeline (`pipelines/`), `assets/`, the tool servers' sources (`tools/`), `config.example.toml`, a systemd unit |
+| the desktop app (Linux x64) | `OzoneStudio-<version>-linux-x64.AppImage` (or `.deb`) | the same host and layout inside the app, plus the window; it starts its own host |
+
+**Server:** `sudo mkdir -p /opt/ozone-studio && sudo tar -xzf ozone-studio-<version>-linux-x64.tar.gz -C /opt/ozone-studio --strip-components=1`, copy `config.example.toml` to `config.toml` and set an **absolute** `data_dir` (a relative one resolves against the folder you start from), then `./ozone-studio doctor` (real checks: config, data folder, pipelines, port) and run it as a service (`ozone-studio.service`) or `./ozone-studio serve`. Full guide: [`docs/DEPLOY_WITH_OZONE_GUIDE.md`](docs/DEPLOY_WITH_OZONE_GUIDE.md).
+**Desktop:** `chmod +x OzoneStudio-*.AppImage && ./OzoneStudio-*.AppImage`. First run creates `config.toml` and the `zsei_data` data folder under your user data directory (absolute paths) and starts the host; your data stays there.
+Python environments and model weights for the optional tools (object detection, local models) are not in the downloads: set them up when you want them (guide section 1d). A fresh install finds peers on its local network and from the `bootstrap_peers` in its config; nothing is shared or downloaded without your approval (notify-and-gate).
+
+## Building from source
+
+```bash
+OZONE_BUILD_ALL=1 scripts/build-pipelines.sh     # every pipeline (the host build does not build them; without OZONE_BUILD_ALL a fresh clone builds nothing)
+cargo build --release                            # the host
+scripts/package-release.sh                       # dist/stage + dist/ozone-studio-<version>-linux-x64.tar.gz + SHA256SUMS
+scripts/release-check.sh dist/ozone-studio-*-linux-x64.tar.gz   # unpack to an empty folder, doctor, start, /health
+cd ui && npm ci && npm run electron:build:linux  # the desktop app (AppImage + .deb) carrying dist/stage
+```
+On a 7.6 GB machine build one job at a time (`tools/build_guarded.sh <dir> build --release` caps memory); tags `v*` build and publish all of this in CI (`.github/workflows/release.yml`).
+
+---
+
 ## Open work (2026-12-03 — read this first)
 
 Nothing written after commit `c34dee7` (30 November 2026) is known to compile. Everything left, and how to finish it, starts at [`docs/handoff/00_START_HERE.md`](docs/handoff/00_START_HERE.md).

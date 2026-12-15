@@ -4,6 +4,10 @@ This ships the host (HTTP API + orchestrator + CLI) as a single binary.
 Everything — routes, MCP supervisor, security MCP, CLI — is the same binary
 you run locally; `serve` is just the headless mode.
 
+> 2026-12-15: the release layout, the absolute data folder, `scripts/release-check.sh`, the desktop app's role, joining the network (bootstrap peers) and the
+> optional components are described in docs/DEPLOY_WITH_OZONE_GUIDE.md sections 1b-1d. The short version: one tarball = host + pipelines/ + assets/ + tools/ (tracked
+> sources) + config.example.toml; write an ABSOLUTE `data_dir`; run `ozone-studio doctor`; the AppImage / .deb are the same host with a window, not another deployment.
+
 ## 1. Transfer and unpack
 
 ```bash
@@ -25,7 +29,10 @@ Key settings for a VPS:
   (`ssh -L 50051:127.0.0.1:50051 user@vps`) or a reverse proxy. Only set
   `address = "0.0.0.0"` if you have firewall rules guarding it.
 - `[general] data_dir` — where graphs/registries/history live. Keep it on a
-  volume with real headroom (it grows).
+  volume with real headroom (it grows). Use an ABSOLUTE path (e.g. `/var/lib/ozone-studio/zsei_data`):
+  a relative one resolves against the folder the host is started from (two folders = two stores).
+- `[network] bootstrap_peers` — the initial hosts a new install dials once at start (libp2p multiaddrs with peer id);
+  pairing stays yours. See the guide, section 1c.
 
 ## 3. Run as a service
 

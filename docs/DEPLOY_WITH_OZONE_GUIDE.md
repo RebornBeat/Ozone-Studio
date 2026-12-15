@@ -54,6 +54,33 @@ port availability) and tells you exactly what is wrong. No guessing.
 
 ---
 
+### 1b. What the release contains (2026-12-15)
+One release = one layout, unpacked as `/opt/ozone-studio`:
+```
+ozone-studio            the host + the full CLI (one binary)
+pipelines/              every pipeline executable the host spawns (60 crates), found at <binary dir>/pipelines/<name> FIRST
+assets/                 modality rules, methodologies, the affinity table (modality_affinity/default.json), ...
+tools/                  the tool servers, TRACKED SOURCES ONLY (git ls-files tools = 510 files, 4.9 MB). Python environments, model weights and
+                        data are never packaged: the 14 GB under tools/ on a developer machine is .venv and data, set up on the machine
+config.example.toml     copy to config.toml; this file never contains a key
+ozone-studio.service    the systemd unit (User=ozone, WorkingDirectory=/opt/ozone-studio)
+VERSION, DEPLOY.md
+```
+`config.toml`, `zsei_data/` and any key are NEVER packaged (the packaging script refuses to). **Set an ABSOLUTE `data_dir`** in config.toml (for example `/var/lib/ozone-studio/zsei_data`): a relative one is resolved against the folder the host is started from, so starting it from two folders makes two data stores.
+**Check a release before you trust it** (also what CI does): `scripts/release-check.sh ozone-studio-<ver>-linux-x64.tar.gz` unpacks it into an empty folder, runs `doctor`, starts the host with p2p off and reaches `/health`.
+**Where the files come from**: GitHub Releases (and the project website, which mirrors them): the tarball for servers, the AppImage / .deb for desktops, `SHA256SUMS` to verify them (`sha256sum -c SHA256SUMS`). They are release assets only; they are not in git.
+**The desktop app (AppImage / .deb)** is the same host with a window: it carries the same layout in its resources, writes its config and data under the user's data folder on first run (absolute paths) and starts its own host. It is not a different deployment. Use the tarball on a server; use the app on a desktop.
+**Building from source**: `OZONE_BUILD_ALL=1 scripts/build-pipelines.sh` (every pipeline: the host build does NOT build them, they are separate workspace roots; without OZONE_BUILD_ALL a fresh clone builds nothing), `cargo build --release`, `scripts/package-release.sh` (writes `dist/stage` and the tarball), `scripts/release-check.sh dist/*.tar.gz`. Optional: `OZONE_BUILD_JOBS=2` where memory allows (default 1).
+
+### 1c. Joining the network (bootstrap peers)
+A fresh install finds peers on its own network by mDNS and by the addresses in `[network] bootstrap_peers` (libp2p multiaddrs, each with the peer id). The host DIALS them once at start (a failure is logged and never blocks startup); dialling only connects: **pairing / approval of a peer stays yours** (`/network/approve-peer`) and the marketplace stays notify-and-gate: both switches (`marketplace_publish`, `marketplace_accept_offers`) are on by default in the code, they announce manifests only (name, hash, keywords: no content), blueprints and user data are never published, and an item is downloaded only after you decide `download`.
+The project's initial hosts are NOT recorded in the repository, so `bootstrap_peers = []` ships with a TODO. To fill it, on each initial host: `curl -s http://127.0.0.1:50051/health` shows its `peer_id`; the address is `/ip4/<public ip>/tcp/<p2p_port>/p2p/<peer_id>` (`p2p_port` is 9090 unless changed; the port must be reachable from outside: firewall / security group). Put the addresses in `config.example.toml` before publishing a release, so every download carries them.
+
+### 1d. Optional components (not in any package)
+The visual tools (YOLO detection, depth) run from their own Python environment: `tools/visual-mcp/.venv` (torch + ultralytics, ~1.5 GB) with the weights in the same folder (`yolov8n*.pt` are tracked); the other Python tool servers use their own `.venv`. Create them with the tool's requirements file when you need that tool; the tool names its own interpreter (`OZONE_YOLO_PYTHON` overrides). Local model runtimes (BitNet, llama.cpp, model files) are likewise set up on the machine; the host works without them through the configured model chain.
+
+---
+
 ## 2. Connect to it securely
 
 The host binds to **127.0.0.1 only** by default — it is invisible to the

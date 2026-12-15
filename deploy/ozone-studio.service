@@ -13,6 +13,7 @@ Type=simple
 # Run as a dedicated user (create with: sudo useradd -r -s /usr/sbin/nologin ozone)
 User=ozone
 Group=ozone
+# WorkingDirectory is where a RELATIVE data_dir would resolve; the config should still state an ABSOLUTE data_dir (docs/DEPLOY_WITH_OZONE_GUIDE.md 1b).
 WorkingDirectory=/opt/ozone-studio
 # O1 (2026-12-01): glibc arena fragmentation grew the host to 4.7 GB in 8 min on a 4-core machine; 2 arenas held it near 1.6-2.0 GB (register O1, experiment B).
 Environment=MALLOC_ARENA_MAX=2
