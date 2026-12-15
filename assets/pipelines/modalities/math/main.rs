@@ -27,6 +27,7 @@
 //! - Nodes: Expression, ProofStep, Variable, Axiom, Theorem, Assumption, Definition
 //! - Edges: Uses, Derives, Requires, Implies, Defines, AssumesIn, DischargesIn
 
+mod structure; // 2026-12-15: LaTeX / ASCII structure (calculus, sums, limits, matrices, piecewise, quantifiers, sets)
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -357,6 +358,9 @@ pub enum MathAction {
         extract_variables: bool,
         #[serde(default)]
         simplify: bool,
+        /// judge the fragments the structure parser did not read (strength-N yes/no per nominated reading); the host sets it. Absent = they are kept and marked "not judged".
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Analyze complete mathematical proof
@@ -1495,9 +1499,11 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             format,
             extract_variables,
             simplify,
+            judge,
         } => {
-            let parse_result =
+            let mut parse_result =
                 parse_expression(&expression, format, extract_variables, simplify).await?;
+            judge_fragments(&SubprocessExecutor, &mut parse_result.ast, &expression, judge).await;
             ("ParseExpression", MathResult::Parse(parse_result))
         }
 
@@ -2571,7 +2577,39 @@ async fn parse_expression(
         });
     }
 
+    // STRUCTURE (2026-12-15): the text states calculus, a sum, a limit, a matrix, a set, a quantifier ...: read it as the tree it is. Nothing is refused: what the
+    // parser does not know stays in the tree (an `Undefined` node holding the text, or a node carrying an unknown command and its arguments) and is listed as a gap.
+    {
+        let (ast, gaps) = structure::parse(expression);
+        fn walk(n: &MathNode, vars: &mut Vec<String>, ops: &mut Vec<(String, String)>) {
+            if n.node_type == MathNodeType::Variable { if let Some(v) = &n.value { if !vars.contains(v) { vars.push(v.clone()); } } }
+            if !matches!(n.node_type, MathNodeType::Number | MathNodeType::Variable | MathNodeType::Constant | MathNodeType::Symbol | MathNodeType::Parenthesis | MathNodeType::Undefined) {
+                let key = (format!("{:?}", n.node_type), n.value.clone().unwrap_or_default()); if !ops.contains(&key) { ops.push(key); }
+            }
+            for c in &n.children { walk(c, vars, ops); }
+        }
+        let (mut vars, mut ops) = (Vec::new(), Vec::new());
+        walk(&ast, &mut vars, &mut ops);
+        let expression_type = match (&ast.node_type, ast.value.as_deref()) {
+            (MathNodeType::Relation, Some("=")) => ExpressionType::Equation,
+            (MathNodeType::Relation, Some("<" | ">" | "le" | "leq" | "ge" | "geq" | "ne" | "neq")) => ExpressionType::Inequality,
+            (MathNodeType::Relation, _) => ExpressionType::Relation,
+            (MathNodeType::Integral, _) => ExpressionType::Integral, (MathNodeType::Derivative, _) => ExpressionType::Derivative,
+            (MathNodeType::Sum, _) => ExpressionType::Sum, (MathNodeType::Product, _) => ExpressionType::Product, (MathNodeType::Limit, _) => ExpressionType::Limit,
+            (MathNodeType::Matrix | MathNodeType::Determinant, _) => ExpressionType::Matrix, (MathNodeType::Vector, _) => ExpressionType::Vector,
+            (MathNodeType::SetOp | MathNodeType::SetBuilder, _) => ExpressionType::Set,
+            (MathNodeType::Quantifier | MathNodeType::Connective, _) => ExpressionType::Logic,
+            (MathNodeType::Function, _) => ExpressionType::Function,
+            _ => ExpressionType::Statement,
+        };
+        let variables: Vec<Variable> = if extract_variables { vars.into_iter().map(|name| Variable { name, var_type: VariableType::Unknown, constraints: vec![], scope: None, quantifier: None, initial_value: None }).collect() } else { vec![] };
+        let operations: Vec<MathOperation> = ops.into_iter().map(|(kind, sym)| MathOperation { name: kind, symbol: sym, operand_types: vec![], result_type: String::new(), associativity: None, precedence: None }).collect();
+        let normalized = if gaps.is_empty() { expression.to_string() } else { format!("{expression} [{} gap(s) kept for review: {}]", gaps.len(), gaps.join("; ")) };
+        return Ok(ParseResult { ast, expression_type, variables, operations, content_keywords: extract_content_keywords(expression), constants: vec![], domain: None, range: None, properties: vec![], normalized: Some(normalized) });
+    }
+    #[allow(unreachable_code)]
     let mut variables = Vec::new();
+    #[allow(unreachable_code)]
     let mut operations = Vec::new();
 
     if extract_variables {
@@ -2669,6 +2707,47 @@ async fn parse_expression(
         properties: vec![],
         normalized: Some(expression.to_string()),
     })
+}
+
+/// FRAGMENTS THE RULE DID NOT READ (2026-12-15): the structure parser keeps them (an `Undefined` node with the text, or a node carrying an unknown command and its arguments).
+/// Here the rule NOMINATES the readings that fit the fragment's shape and, when judging is asked, each is put to the yes/no strength-N judge in turn: "is this a
+/// function applied to ...", "is this a relation sign", "is this an operator". The first confirmed reading becomes the node's type; none confirmed leaves the fragment as
+/// it was, marked. Every verdict is recorded as a labelled hit. Nothing is refused or dropped.
+async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, expression: &str, judge_on: bool) {
+    fn collect(n: &MathNode, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        let unknown_command = matches!(n.node_type, MathNodeType::Function | MathNodeType::Symbol) && n.value.as_deref().map_or(false, |v| v.starts_with('\\')) && n.type_annotation.is_none();
+        if n.node_type == MathNodeType::Undefined || unknown_command { out.push(path.clone()); }
+        for (i, c) in n.children.iter().enumerate() { path.push(i); collect(c, path, out); path.pop(); }
+    }
+    fn at_mut<'a>(n: &'a mut MathNode, path: &[usize]) -> &'a mut MathNode { match path.split_first() { None => n, Some((i, rest)) => at_mut(&mut n.children[*i], rest) } }
+    let mut paths = Vec::new();
+    collect(ast, &mut Vec::new(), &mut paths);
+    for path in paths {
+        let (fragment, args) = { let n = at_mut(ast, &path); (n.value.clone().unwrap_or_default(), n.children.len()) };
+        if fragment.is_empty() { at_mut(ast, &path).type_annotation = Some("empty fragment (the text ends where a value was expected)".into()); continue; }
+        if !judge_on { at_mut(ast, &path).type_annotation = Some("not read by the rule; kept; not judged".into()); continue; }
+        // the readings that fit the shape, most specific first
+        let candidates: Vec<(MathNodeType, &str)> = if args > 0 {
+            vec![(MathNodeType::Function, "a function or operator applied to its braced arguments"), (MathNodeType::UnaryOp, "a decoration (accent, style or mark) on its argument")]
+        } else {
+            vec![(MathNodeType::Symbol, "a named constant, set or symbol"), (MathNodeType::Relation, "a relation sign between two expressions"), (MathNodeType::BinaryOp, "a binary operator between two expressions"), (MathNodeType::Function, "a function name applied to what follows")]
+        };
+        let mut chosen: Option<(MathNodeType, &str)> = None;
+        for (kind, meaning) in candidates {
+            let q = format!("In the mathematical expression `{expression}`, a parser did not recognise the fragment `{fragment}`. Is it {meaning}?");
+            let yes = judge::confirm(move |p: String| async move {
+                let input = serde_json::json!({ "call_site": "math:unread_fragment", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
+                executor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+            }, &q, true).await;
+            let _ = judge::verdict_record("math:unread_fragment", "the parser kept the fragment unread", &q, yes);
+            if yes { chosen = Some((kind, meaning)); break; }
+        }
+        let n = at_mut(ast, &path);
+        match chosen {
+            Some((kind, meaning)) => { n.node_type = kind; n.type_annotation = Some(format!("judged: {meaning} (strength {})", k_validation::configured_strength())); }
+            None => n.type_annotation = Some("not read by the rule; no nominated reading confirmed; kept".into()),
+        }
+    }
 }
 
 async fn analyze_proof(
