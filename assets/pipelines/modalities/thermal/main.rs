@@ -1938,7 +1938,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let region_graph = analysis.region_graph.clone();
     supplied_records::typed(&[("emissivity_map", "EmissivityZoneNode"), ("geo_extent", "GeographicLocationNode")]);
-    let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram", "calibration_constants", "emissivity_map"]);
+    let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram", "calibration_constants", "emissivity_map", "temperature_log", "spatial_resolution_m", "std_temp_k", "median_temp_k", "atmospheric_correction_applied", "emissivity_correction_applied", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThermalGraphNode> = Vec::new();

@@ -1406,7 +1406,7 @@ async fn create_graph(
 ) -> SonarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("subsurface_features", "SubsurfaceFeatureNode")]);
-    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state"]);
+    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SonarGraphNode> = Vec::new();

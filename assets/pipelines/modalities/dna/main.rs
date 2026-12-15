@@ -2943,7 +2943,7 @@ async fn create_graph(
 ) -> Result<DNAGraph, String> {
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
     supplied_records::typed(&[("motifs", "Motif"), ("domains", "Domain")]);
-    let supplied = supplied_records::records(&analysis, &["metadata", "sequence", "sequence_id", "motifs", "domains"]);
+    let supplied = supplied_records::records(&analysis, &["metadata", "sequence", "sequence_id", "motifs", "domains", "quality_scores"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 

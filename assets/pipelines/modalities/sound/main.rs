@@ -1597,7 +1597,7 @@ async fn create_graph(
 ) -> SoundReconstructionOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("background_events", "BackgroundEventNode")]);
-    let supplied = supplied_records::records(&analysis, &["background_events"]);
+    let supplied = supplied_records::records(&analysis, &["background_events", "channel_count", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SoundGraphNode> = Vec::new();

@@ -1717,7 +1717,7 @@ async fn create_graph(
 ) -> ControlModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("zeros", "ZeroNode"), ("identified_models", "IdentifiedModelNode")]);
-    let supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models"]);
+    let supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ControlGraphNode> = Vec::new();

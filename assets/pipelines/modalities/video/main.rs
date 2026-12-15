@@ -1498,7 +1498,7 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<VideoGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["music_segments", "silence_segments", "speech_segments"]);
+    let supplied = supplied_records::records(&analysis, &["music_segments", "silence_segments", "speech_segments", "quality"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 

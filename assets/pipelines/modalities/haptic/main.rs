@@ -1931,7 +1931,7 @@ mod force_torque_tests {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool) -> HapticModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles"]);
+    let supplied = supplied_records::records(&analysis, &["compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles", "mean_contact_pressure_pa", "pressure_distribution", "mean_total_force_n"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<HapticGraphNode> = Vec::new();

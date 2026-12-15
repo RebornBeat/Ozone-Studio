@@ -1546,7 +1546,7 @@ async fn create_graph(
 ) -> RadarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("polarimetric_decompositions", "PolarimetricDecompositionNode")]);
-    let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz"]);
+    let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz", "vital_signs", "bandwidth_hz", "pulse_duration_us", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<RadarGraphNode> = Vec::new();

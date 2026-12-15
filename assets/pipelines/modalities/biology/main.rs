@@ -2657,7 +2657,7 @@ async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResult, project_id: u64) -> BiologyModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["histology_features", "metabolic_reactions", "pathway_interactions", "protein_interaction_network", "regulatory_elements", "spatial_domains"]);
+    let supplied = supplied_records::records(&analysis, &["histology_features", "metabolic_reactions", "pathway_interactions", "protein_interaction_network", "regulatory_elements", "spatial_domains", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<BiologyGraphNode> = Vec::new();

@@ -1615,7 +1615,7 @@ fn map_bci_edge_str(s: &str) -> BCIEdgeType {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64) -> BCIModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["electrode_labels", "impedances_kohm", "session_date", "subject_id"]);
+    let supplied = supplied_records::records(&analysis, &["electrode_labels", "impedances_kohm", "session_date", "subject_id", "command_accuracy", "information_transfer_rate_bpm", "closed_loop_latency_ms", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<BCIGraphNode> = Vec::new();

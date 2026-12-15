@@ -1842,7 +1842,7 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<ImageGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["depth_layers", "focal_points", "leading_lines"]);
+    let supplied = supplied_records::records(&analysis, &["depth_layers", "focal_points", "leading_lines", "composition"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
