@@ -1,0 +1,43 @@
+# Findings for presentation, and how each modality pass runs (2026-12-14, living document)
+
+## The direction (operator, verbatim)
+"we weill go through all modalities again do calibration again cross modaity all on graph and recalibrate seeing the full potential of all while we do this we update findins for presentation as well remeber we arent limiting ourselves to files we are to surpass all with graph and all capabilites downloadd anything missing for testing we are going to be redjuding all laels what we juded prior expanding etc and w are doing this 2-3x for new findings insights all taking all into account all [prior findings how all works span our fan out grasph search all we revieweed to bring back and was all ewdits captured edge links all etc judgments semantic capture expanding all capabilities statics vs call sites registrations all no omission"
+
+## One modality pass = these checks, in order (run 2-3 times; a later pass re-judges what an earlier one judged)
+1. Every value the source STATES is read (empty_fields.py, checked against the file).
+2. Every value that FOLLOWS from the data is computed.
+3. Every value that needs JUDGEMENT has a call site (static rule nominates, strength-N judges). A missing setting (window size, k) is a judgement, not a blank.
+4. Every part of the analysis reaches the GRAPH (graph_coverage.py), with typed nodes and relations.
+5. Beyond the file: what the graph can derive that the format never held (links, traversal, span-out, fan-out, AMT re-expansion, search, cross-modal edges).
+6. Calibrate against an independent reference or labels; recalibrate; record the number.
+7. Cross-modal: one owner per capability; the links this modality gives and takes.
+8. Re-judge prior labels and judgements; expand.
+9. Call-site and static registries, superseded ledger, removed-code asks re-checked.
+10. Download what testing still lacks (whole-file samples, size stated first).
+
+## Findings, pass 1 (measured today)
+The common fault was not wrong maths. Information was silently lost between the file, the analysis and the graph, while every step reported success.
+
+| modality | found | now |
+|---|---|---|
+| CAD | STEP header (system, date, author) empty; all 22 edge lengths empty; every edge typed "Other"; partial cylinders had no curvature | read / computed; 14 circles + 8 lines |
+| kinematics | 16/16 link materials dropped; end pose, manipulability, link length, mimic, gear ratio never filled; manipulability function returned a trace as a stand-in (unused) | filled from the file and the chain solvers |
+| CAD, kinematics | graph could not be built from the pipeline's own analysis (null not readable) | builds: 55 and 39 nodes |
+| proteomics | organism, taxon, gene in the FASTA header dropped | read |
+| geospatial | population for all 177 countries dropped | read, on the largest part |
+| network | MAC addresses and application protocol dropped | read; a MAC shared by several IPs is tagged as a next hop |
+| chemistry | stated partial charges dropped; molecules over 20,000 atoms refused | read; refusal removed |
+| thermal | camera and capture time dropped; graph was 1 node, records failed to attach and the error only printed; regions never drawn | 42 nodes (regions + records); failure is a save error |
+| sonar | 583 echo returns not in the graph | in the graph |
+| radar, audio, dna, code, IMU, network, proteomics, 3D, depth, eeg | parts of the analysis never reached the graph | all reach it |
+| IMU, haptic | overall vibration, dominant frequency, rise / fall time left empty beside the data | computed |
+| image (detector) | visual-mcp ran a Python without YOLO, weights by start folder, 120 s kill | runs; 68 % of reported correct, 53 % of labelled found (50 COCO images) |
+
+## Earlier measured results (2026-12-13/14) and open findings
+See OZONE_STATE_CAPTURE_2026-12-14.md. Open: radar rocking pulse error 35.7/min and movement gate 0/7; whistle tracker 0-66 % coverage with too many contours; EK80 level offset 29.3 / 37.5 dB; KML / OSM / GeoPackage counts differ from OGR.
+
+## Still empty after pass 1 (each needs the check in steps 1-3; not yet classified as truly absent)
+audio (speaker, genre, melody, transcription, quality scores); chemistry (TPSA, logP, refractivity, InChI, names: computable or from a source); electromagnetic (duration, AM / FM measures, symbol rate, cyclostationary: computable; DOA / emitter need an array); sonar (depth, bearing, target strength, type); sound (recording metadata from file tags, biotic judgement, direction); eeg (channel positions, psd naming); image; IMU (calibration, trajectory, stride); network (hostname / ASN / org need lookups); geospatial altitude (not in source); dna (GC windows, k-mers: judged settings); radar (range-Doppler map); 3D (volume); biology, hyperspectral (not audited: different reply shapes).
+
+## Call sites named today (to register, then judge)
+link length when several child joints / mesh / box; DNA GC window and k; DNS / gateway host identity; which population part; region typing for thermal components.
