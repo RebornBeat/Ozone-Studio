@@ -1,0 +1,40 @@
+# Public datasets fetched for testing and calibration (2026-12-15)
+
+The data lives OUTSIDE the repository (`~/ozone-data/real/`, about 10 GB; it is never committed). This file is the provenance of what was fetched, so anyone can fetch it again. Every file came through the download gate (`tools/security-mcp/download_check.mjs`; zip members: `tools/calibration/fetch_zip_members.py`; lists: `tools/calibration/fetch_data.mjs`); check what is held with `tools/calibration/audit_data.py`. Whole files only, never cropped; sizes were stated before fetching.
+`tools/calibration/data_manifest.tsv` is a copy of the data folder's own manifest (43 rows: path, bytes, sha256, license, source URL) for the first 2026-11-18 set.
+
+## Fetched 2026-12-15 (exact sources)
+| held as (under ~/ozone-data/real) | exact source | bytes | used for |
+|---|---|---:|---|
+| `math/gsm8k_test.jsonl` | https://raw.githubusercontent.com/openai/grade-school-math/HEAD/grade_school_math/data/test.jsonl | 749,738 | 4,282 worked calculations `<<expr=result>>` against the math engine (sweep_math_gsm.py): 4,282 / 4,282 equal |
+| `math/minif2f_valid.lean` | https://raw.githubusercontent.com/openai/miniF2F/HEAD/lean/src/valid.lean | 47,189 | proof statements (AnalyzeProof not yet measured on them) |
+| `math/proofnet_test.jsonl`, `math/proofnet_valid.jsonl` | https://raw.githubusercontent.com/zhangir-azerbayev/ProofNet/main/benchmark/test.jsonl and `.../valid.jsonl` | 279,916 and 259,368 | 1,427 LaTeX formulas of 371 textbook statements for the math structure parser (sweep_math_structure.py): 1,347 read with no gap |
+| `biology/encode_chip_ENCFF410ORL.bed.gz` | https://www.encodeproject.org/files/ENCFF410ORL/@@download/ENCFF410ORL.bed.gz | 236,665 | ChIP-seq narrowPeak: ReadPeaks (13,217 peaks, 8,005 overlapping pairs) |
+| `biology/encode_atac_ENCFF926KTI.bed.gz` | https://www.encodeproject.org/files/ENCFF926KTI/@@download/ENCFF926KTI.bed.gz | 1,268,446 | ATAC-seq peaks: ReadPeaks (55,575 peaks, 32,624 pairs) |
+| `biology/metabolights_MTBLS1_maf.tsv` | https://www.ebi.ac.uk/metabolights/ws/studies/MTBLS1/download?file=m_MTBLS1_metabolite_profiling_NMR_spectroscopy_v2_maf.tsv | 252,657 | metabolite assignment table: ReadMetabolites (220 / 220 rows) |
+| `ui/uiautomator_layout.xml` | https://raw.githubusercontent.com/xiaocong/uiautomator/HEAD/test/res/layout.xml | 4,360 | a real Android view-hierarchy dump: uidocument android-xml (12 / 12 elements) |
+| `geo/gpkg_countries_0.gpkg` | https://raw.githubusercontent.com/ngageoint/geopackage-js/HEAD/test/fixtures/countries_0.gpkg | 2,244,608 | GeoPackage layers (506 countries, 250 names, 7,895 lines) = the database |
+| `geo/gpkg_monuments.gpkg` | https://raw.githubusercontent.com/ngageoint/geopackage-js/HEAD/docs/examples/GoingOfflineWithGeoPackage/public/Monuments.gpkg | 2,146,304 | 7 monuments |
+| `geo/gpkg_gdal_3d.gpkg`, `geo/gpkg_gdal_domains.gpkg` | https://raw.githubusercontent.com/OSGeo/gdal/HEAD/autotest/ogr/data/gpkg/3d_envelope.gpkg and `.../domains.gpkg` | 98,304 and 122,880 | an "undefined geographic" reference system (refused today: candidate) and an empty layer |
+| `sound_events/fsdkaggle2018_meta.zip` | https://zenodo.org/records/2552860/files/FSDKaggle2018.meta.zip | 128,508 | labels (test_post_competition_scoring_clips.csv) |
+| `sound_events/fsd/*.wav` (82 clips) + `fsd/labels.json` | members of https://zenodo.org/records/2552860/files/FSDKaggle2018.audio_test.zip (523,294,304 B archive; clips fetched whole by HTTP range): the first two clips by file name of each of the 41 labels, listed with their label in `fsd/labels.json` | about 24 MB | labelled sound events (judged event class: call site, not yet measured) |
+
+## Fetched 2026-12-13 / 14
+| held as | source | used for |
+|---|---|---|
+| `vision/coco50/` (50 images + filtered `instances_val2017_50.json`) | COCO 2017 val (https://cocodataset.org, val2017 images and instance annotations), 50 images chosen by image id, labels filtered to them | the detector: 68 % reported correct, 53 % labelled found (sweep_detector.py) |
+| `vision/mot17/` (sequences 09 and 10, whole) | MOT Challenge MOT17 (https://motchallenge.net/data/MOT17/) | video tracking (not yet measured) |
+| `sound_events/` ESC-50 (2 clips per class, 100) | https://github.com/karolpiczak/ESC-50 | labelled sound events |
+| `bci/` PhysioNet EEG Motor Movement/Imagery, subjects 1-10 | https://physionet.org/content/eegmmidb/1.0.0/ | EEG / BCI readers and left/right, fists/feet (to re-measure) |
+| `radar/` S1-R04, R07, R10, R16, R27, R32, R33, R34, S2-R02 + reference sessions | Zenodo 10.5281/zenodo.23762780 (60 GHz FMCW, TI IWR6843AOP + finger PPG) | contactless pulse / breathing (sweep_radar.py) |
+| `animal/dolphin/` SCW1807 and SCW6070 whole minutes + `whistles/*-contours.json` | Zenodo 15681697 (DOLPHINFREE icListen recordings) and the annotation repository gitlab.lis-lab.fr/loic.lehnhoff | whistle tracker (sweep_whistle_thresholds.py) |
+| `sonar/` EK80 `.raw` (two files) | echopype / Simrad EK80 sample recordings (Zenodo records named in the file names z7501067, z8289718) | calibrated Sv / TS = echopype (sweep_sonar.py) |
+| `formats/` (55 entries: pcap, VCF, FASTQ, mzML, mzIdentML, PCD / PLY / OBJ, SigMF, E57, C3D, SEG-Y, XTF, KMALL, PD0, GDAL test files, MJCF, BVH ...) | the public libraries' own test data (wireshark samples, htslib, pwiz, HUPO-PSI mzIdentML examples, PCL, libE57, ezc3d, GDAL autotest, pyxtf / xtf_data_analyze, KMALL, dolfyn, ...) | one reader each; exact URLs are in docs/OZONE_DOWNLOADS_REMAINING_2026-12-14.md and the fork transcripts |
+| `bio/geo_GSE1297_series_matrix.txt`, `biology/` pbmc3k | NCBI GEO GSE1297; 10x PBMC 3k | expression matrices (readers not yet written for pbmc3k) |
+| `text/` WNUT17 | WNUT-17 emerging entities shared task | text nominators (not yet measured) |
+
+## Fetched earlier (2026-11-18 and before)
+See `docs/REAL_DATA_MANIFEST_2026-11-18.md` and `tools/calibration/data_manifest.tsv`: paintings, Stanford bunny, Spot, Duck.glb, Natural Earth, phiX174, hemoglobin alpha, caffeine, R2D2 URDF, karate club, Sintel trailer, Indian Pines (corrected + ground truth), three KiCad demo boards, the 608ZZ bearing, UCI HAR, and the LibriSpeech sets.
+
+## Not fetched (and why)
+FSD50K (too large), Android dumps beyond the single public one (needs a device), generation model weights (operator decisions first). Re-fetch the rest with `node tools/calibration/fetch_data.mjs <list.json>` (rows `{url, to, expected_sha256?}`).
