@@ -2033,6 +2033,22 @@ async fn create_graph(
             }
         }
         node_id += 1;
+        // SET POINT (2026-12-15): the reference this loop follows, only when the loop STATES one (an empty signal_type is absent, not a zero reference). It is its own node, linked SetPointFor the loop.
+        if !floop.reference_signal.signal_type.trim().is_empty() {
+            let sp = node_id;
+            nodes.push(ControlGraphNode {
+                node_id: sp, node_type: ControlNodeType::SetPointNode,
+                content: format!("Set point of loop {}: {} amplitude {} {} source {}", floop.name, floop.reference_signal.signal_type, floop.reference_signal.amplitude, floop.reference_signal.units, floop.reference_signal.source.as_deref().unwrap_or("not stated")),
+                materialized_path: Some(format!("/Modalities/ControlSystems/Project_{}/Graph_{}/SetPoint/{}", project_id, graph_id, floop.loop_id)),
+                provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                keywords: vec!["set-point".into(), floop.reference_signal.signal_type.to_lowercase()],
+                hotness_score: 0.0, ..Default::default()
+            });
+            edges.push(ControlGraphEdge { edge_id, from_node: root_id, to_node: sp, edge_type: ControlEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            edges.push(ControlGraphEdge { edge_id, from_node: sp, to_node: lid, edge_type: ControlEdgeType::SetPointFor, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1; node_id += 1;
+        }
     }
 
     // ── STABILITY ANALYSIS NODES ──
