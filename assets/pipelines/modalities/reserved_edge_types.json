@@ -1,459 +1,472 @@
 {
- "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`). 2026-12-01 CLEANUP: each declared-but-not-built-by-the-builder type is in EXACTLY ONE bucket (reserved with a reason | derived_by_rule | to_emit_next); entries of the 2026-11-25 to_emit_next list that the builders now emit, and those that also carry a reason or a rule, were removed. `summary_2026_12_01` holds the counts (checked against tools/relationship_audit). 2026-12-05 (ZCode): geospatial Adjacent is now EMITTED by the builder (the exact relation measures the shared boundary: above zero = Borders, a point contact = Adjacent), so it leaves `reserved`: 671 = 602 emitted + 62 reserved + 7 derived. The graph_derive engine now runs after every modality CreateGraph (src/pipeline/executor.rs), so the 7 derived-by-rule types appear without a manual POST /graph/derive.",
- "reserved": {
-  "audio": {
-   "TranscribedTo": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
-   "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
-   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
-   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
-   "RelatesTo": "generic; superseded by the typed relations"
+  "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`). 2026-12-01 CLEANUP: each declared-but-not-built-by-the-builder type is in EXACTLY ONE bucket (reserved with a reason | derived_by_rule | to_emit_next); entries of the 2026-11-25 to_emit_next list that the builders now emit, and those that also carry a reason or a rule, were removed. `summary_2026_12_01` holds the counts (checked against tools/relationship_audit). 2026-12-05 (ZCode): geospatial Adjacent is now EMITTED by the builder (the exact relation measures the shared boundary: above zero = Borders, a point contact = Adjacent), so it leaves `reserved`: 671 = 602 emitted + 62 reserved + 7 derived. The graph_derive engine now runs after every modality CreateGraph (src/pipeline/executor.rs), so the 7 derived-by-rule types appear without a manual POST /graph/derive.",
+  "reserved": {
+    "audio": {
+      "TranscribedTo": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+      "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
+      "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+      "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+      "RelatesTo": "generic; superseded by the typed relations"
+    },
+    "eeg": {
+      "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)"
+    },
+    "BCI": {
+      "ExtendedFromEEG": "superseded by ExtendedFromEEGGraph (emitted)",
+      "CommandsRobotJoint": "written by the cross-modal command pass as CommandsKinematicJoint"
+    },
+    "radar": {
+      "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
+      "PartOf": "membership is carried by Contains/TracksTarget",
+      "Performs": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Implies": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Contradicts": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Elaborates": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Summarizes": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Supports": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "CausedBy": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Enables": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "Prevents": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "FunctionalRole": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "InstanceOf": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+      "ForkedFrom": "no fork concept in a radar capture"
+    },
+    "sonar": {
+      "PartOf": "membership is carried by Contains",
+      "FormsImageOf": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+      "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+    },
+    "hyperspectral": {},
+    "kinematics": {},
+    "3D": {
+      "ExportsToMJCF": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+      "SoundDescribes": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+      "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+    },
+    "network": {
+      "AuthenticatedBy": "needs an authentication product from the traffic analysis"
+    },
+    "geospatial": {
+      "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+    },
+    "thermal": {
+      "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+      "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+      "CausesContraction": "model-proposed only: the thermal pipeline's relation path can emit it (name → edge row and prompt entry added 2026-12-03); no deterministic construction"
+    },
+    "depth": {
+      "DistanceTo": "computable, UNBUILT (2026-12-15): the Euclidean distance between two depth regions' centroids from the measured depth and the camera intrinsics; build as nominator + judge in pass 2; absent when the intrinsics are not stated"
+    },
+    "chemistry": {
+      "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+      "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+      "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
+    },
+    "dna": {
+      "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+      "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
+    },
+    "image": {
+      "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+      "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+      "Describes": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+      "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+      "Represents": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
+    },
+    "video": {
+      "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
+      "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+      "AppearsIn": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+      "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+      "TranscribedAs": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
+    },
+    "CAD": {},
+    "biology": {
+      "DrivesProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. pathway → biological process: judged",
+      "InhibitsProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+      "Differentiates": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. cell-type lineage: judged from the cluster markers",
+      "PathologyOf": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+      "RegulatesOrgan": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+      "CausesDisease": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged (causal claim) with evidence"
+    },
+    "code": {
+      "RelatesTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
+      "SimilarTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
+      "AlternativeTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
+      "Refactors": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph"
+    },
+    "control": {
+      "SetPointFor": "BUILT 2026-12-15 (edited, crate tests pass): a loop's STATED reference signal becomes a SetPointNode with this edge; absent when the loop states none"
+    },
+    "electromagnetic": {},
+    "math": {
+      "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+      "RepresentedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
+    },
+    "proteomics": {},
+    "sound": {
+      "ExpressesState": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. call → behavioural state: judged",
+      "SameIndividualAs": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. the sound-grouping site (E9) — emit its joined groups as edges",
+      "HarmonicOf": "computable, UNBUILT (2026-12-15): partial frequencies in integer ratio within the measured frequency resolution (f_k = k f_0); nominator + judge in pass 2",
+      "MaskingOf": "computable, UNBUILT (2026-12-15): temporal and spectral overlap of a quieter event under a louder one (the measured levels and bands); nominator + judge in pass 2"
+    },
+    "IMU": {
+      "ExperiencesForce": "computable, UNBUILT (2026-12-15): force on a body segment follows from the measured acceleration and the segment's mass (F = m a); build as nominator (acceleration above the stated noise floor) + judge in pass 2; absent when no mass is stated"
+    },
+    "haptic": {
+      "CausesVibration": "computable, UNBUILT (2026-12-15): a contact event followed within the sensor's response time by a vibration burst in the measured force / acceleration channel; nominator + judge in pass 2",
+      "ContactLocatedAt": "computable, UNBUILT (2026-12-15): the contact position from the stated sensor geometry (SensorGeometryNode, also unbuilt) and the measured force vector; absent when no geometry is stated"
+    }
   },
-  "eeg": {
-   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)"
+  "to_emit_next": {
+    "3D": [],
+    "CAD": [],
+    "biology": [],
+    "control": [],
+    "depth": [],
+    "dna": [],
+    "electromagnetic": [],
+    "geospatial": [],
+    "haptic": [],
+    "hyperspectral": [],
+    "kinematics": [],
+    "math": [],
+    "network": [],
+    "proteomics": [],
+    "radar": [],
+    "sonar": [],
+    "sound": [],
+    "thermal": []
   },
-  "BCI": {
-   "ExtendedFromEEG": "superseded by ExtendedFromEEGGraph (emitted)",
-   "CommandsRobotJoint": "written by the cross-modal command pass as CommandsKinematicJoint"
+  "to_emit_next_reasons": {
+    "3D": {},
+    "CAD": {},
+    "biology": {},
+    "control": {},
+    "depth": {},
+    "dna": {},
+    "electromagnetic": {},
+    "geospatial": {},
+    "haptic": {},
+    "hyperspectral": {},
+    "kinematics": {},
+    "math": {},
+    "network": {},
+    "proteomics": {},
+    "radar": {},
+    "sonar": {},
+    "sound": {},
+    "thermal": {}
   },
-  "radar": {
-   "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
-   "PartOf": "membership is carried by Contains/TracksTarget",
-   "Performs": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Implies": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Contradicts": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Elaborates": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Summarizes": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Supports": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "CausedBy": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Enables": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "Prevents": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "FunctionalRole": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "InstanceOf": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
-   "ForkedFrom": "no fork concept in a radar capture"
+  "derived_by_rule": {
+    "IMU": [
+      "ExperiencesForce"
+    ],
+    "control": [
+      "SetPointFor"
+    ],
+    "depth": [
+      "DistanceTo"
+    ],
+    "haptic": [
+      "CausesVibration",
+      "ContactLocatedAt"
+    ],
+    "sound": [
+      "MaskingOf",
+      "HarmonicOf"
+    ]
   },
-  "sonar": {
-   "PartOf": "membership is carried by Contains",
-   "FormsImageOf": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+  "built_in_builder_2026_12_01": {
+    "code": [
+      "DependsOn (external import → package, nominated)",
+      "Tests (test-named function → what it calls, nominated)",
+      "fan_in / fan_out / is_recursive on function nodes",
+      "References (function → same-file class / type named in a parameter or return type, with role; cross-file still open)"
+    ],
+    "radar": [
+      "LocatedAt (target → GeographicLocation node, only where the detection carries a measured geo position)"
+    ],
+    "biology_kgml_2026_12_02": [
+      "CatalyzedBy (ReadKgml: from KGML rows)",
+      "UpstreamOf (ReadKgml: from KGML rows)",
+      "DownstreamOf (ReadKgml: from KGML rows)",
+      "SubstrateOf (ReadKgml: from KGML rows)",
+      "ProductOf (ReadKgml: from KGML rows)",
+      "BoundTo (ReadKgml: from KGML rows)"
+    ],
+    "network_netconf_2026_12_02": [
+      "RoutedThrough (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
+      "ConnectedViaSwitch (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
+      "BlockedBy (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
+      "ResolvedBy (ReadNetworkConfig: resolv.conf / ip tunnel)",
+      "TunneledThrough (ReadNetworkConfig: resolv.conf / ip tunnel)"
+    ],
+    "dna_gff_2026_12_02": [
+      "TranscribesTo (ReadGff: the file's Parent links)"
+    ],
+    "kinematics_urdf_2026_12_02": [
+      "DrivesJoint (URDF <transmission>)"
+    ],
+    "proteomics_sif_2026_12_02": [
+      "Catalyzes (ReadInteractions: the list's interaction word)",
+      "Inhibits (ReadInteractions: the list's interaction word)",
+      "InhibitedBy (ReadInteractions: the list's interaction word)",
+      "ActivatedBy (ReadInteractions: the list's interaction word)",
+      "SubstrateOf (ReadInteractions: the list's interaction word)",
+      "DerivedFromGene (ReadInteractions: the list's interaction word)"
+    ],
+    "3D_gltf_2026_12_02": [
+      "BoundTo (glTF skins / animation channels)",
+      "Animates (glTF skins / animation channels)"
+    ],
+    "math_requires_2026_12_02": [
+      "Requires (labelled statement cites an earlier labelled statement)"
+    ],
+    "sound_2026_12_02": [
+      "PropagatesVia (path source_id → vocalization / event)"
+    ],
+    "biology_analysis_2026_12_02": [
+      "ExpressedIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+      "OccursIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+      "CommunicatesWith (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+      "LigandReceptorOf (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+      "LocatedIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+      "PhenotypeOf (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))"
+    ],
+    "CAD_analysis_2026_12_02": [
+      "ConstrainsComponent (assembly constraint component ids, GD&T applies_to_face_ids)",
+      "GDTAppliesTo (assembly constraint component ids, GD&T applies_to_face_ids)"
+    ],
+    "kinematics_stated_2026_12_03": [
+      "GearMatesTo (a Gear joint names its two links)"
+    ],
+    "math_stated_2026_12_03": [
+      "References (citation of a later labelled statement)"
+    ],
+    "network_stated_2026_12_03": [
+      "LoadBalancedBy (routing entries, flow hops, load balancer VIPs)",
+      "AdvertisesPrefix (routing entries, flow hops, load balancer VIPs)",
+      "ForwardedBy (routing entries, flow hops, load balancer VIPs)"
+    ],
+    "control_stated_2026_12_03": [
+      "Stabilizes (loop type, stability analysis of the named loop, noise channels)",
+      "FeedforwardTo (loop type, stability analysis of the named loop, noise channels)",
+      "NoisyFrom (loop type, stability analysis of the named loop, noise channels)"
+    ],
+    "geospatial_stated_2026_12_03": [
+      "ServedBy (POI inside coverage polygon (measured))"
+    ],
+    "electromagnetic_stated_2026_12_03": [
+      "ReflectsFrom (multipath component names its reflecting surface)"
+    ],
+    "haptic_stated_2026_12_03": [
+      "CharacterizesMaterial (only a judged-yes reference match)",
+      "IdentifiesMaterial (only a judged-yes reference match)"
+    ],
+    "hyperspectral_stated_2026_12_03": [
+      "ClassifiedAs (stated classification label)"
+    ],
+    "3D_stated_2026_12_03": [
+      "DrivenBy (shader node links, simulation cache paths, shape key drivers)",
+      "Drives (shader node links, simulation cache paths, shape key drivers)",
+      "CachedAs (shader node links, simulation cache paths, shape key drivers)",
+      "ShaderConnectsTo (shader node links, simulation cache paths, shape key drivers)"
+    ],
+    "CAD_stated_2026_12_03": [
+      "ParametricDrivesFeature (parametric relation names the driven feature)"
+    ],
+    "biology_stated2_2026_12_03": [
+      "Transcribes (transcription factor target genes)"
+    ],
+    "radar_stated2_2026_12_03": [
+      "DerivedFromPulse (range profile pulse index)"
+    ],
+    "sonar_stated2_2026_12_03": [
+      "PenetratesTo (sub-bottom layers)"
+    ],
+    "3D_judged_2026_12_03": [
+      "CollidesWith (judged: rigid-body boxes overlap)"
+    ],
+    "geospatial_judged_2026_12_03": [
+      "LocatedAt (judged: nearest route; name equals geocoded query)",
+      "OnRoute (judged: nearest route; name equals geocoded query)"
+    ],
+    "hyperspectral_judged_2026_12_03": [
+      "SimilarSpectralCurve (judged: nearest spectral angle)"
+    ],
+    "proteomics_judged_2026_12_03": [
+      "CoexpressedWith (judged: strongest correlate)"
+    ],
+    "radar_judged_2026_12_03": [
+      "InterferesWith (judged: target inside clutter region)"
+    ],
+    "code_flows_2026_12_03": [
+      "FlowsTo (new type 2026-12-03: name-level data flow inside a function)"
+    ],
+    "3D_stated_fields_2026_12_03": [
+      "KeyframeAt (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "UVLayerOf (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "CAD_stated_fields_2026_12_03": [
+      "ToleranceChain (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "DatumOf (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "RequiresMaterial (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "MatesWidth (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "biology_stated_fields_2026_12_03": [
+      "CorrelatesWith (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "control_stated_fields_2026_12_03": [
+      "OutputsTrajectory (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "depth_stated_fields_2026_12_03": [
+      "SurfaceGeometryOf (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "FillsVolume (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "ReconstructedFrom (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "RegisteredTo (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "dna_stated_fields_2026_12_03": [
+      "HomologousTo (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "electromagnetic_stated_fields_2026_12_03": [
+      "ObstructedBy (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "AntennaPatternOf (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "TemporallyCorrelatedWith (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "PropagationModelOf (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "haptic_stated_fields_2026_12_03": [
+      "CorrelatesWithNormal (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "SlidesOn (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "DeformsUnder (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "kinematics_stated_fields_2026_12_03": [
+      "BioKinematicToMecha (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "radar_stated_fields_2026_12_03": [
+      "DetectedAtRange (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "DerivedFrom (stated lineage)",
+      "VersionOf (stated lineage)",
+      "RefinesTo (stated lineage)"
+    ],
+    "sonar_stated_fields_2026_12_03": [
+      "DetectedAtRange (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "ReconstructsTo (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "MovingWithVelocity (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "BeamformedFrom (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "ShadowedBy (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "PropagatesThrough (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "ScatteredBy (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "RefractedBy (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "sound_stated_fields_2026_12_03": [
+      "ReconstructsTo (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "DerivedFromRawWaveform (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "thermal_stated_fields_2026_12_03": [
+      "ThermalBridgeTo (stated field; producer per TO_EMIT_NEXT_ALL)",
+      "HeatFluxThrough (stated field; producer per TO_EMIT_NEXT_ALL)"
+    ],
+    "eeg_from_reserved_2026_12_03": [
+      "RecordedBy (was reserved; see git history for the recorded reason)",
+      "CausesChange (was reserved; see git history for the recorded reason)",
+      "ConnectedTo (was reserved)"
+    ],
+    "BCI_from_reserved_2026_12_03": [
+      "PhysiologicallyConnects (was reserved; see git history for the recorded reason)",
+      "SpatialFilterOf (was reserved; see git history for the recorded reason)",
+      "EncodesTuning (was reserved; see git history for the recorded reason)",
+      "PhaseLockedTo (was reserved; see git history for the recorded reason)",
+      "SSVEPDetectedAt (was reserved; see git history for the recorded reason)",
+      "ErrorRelated (was reserved; see git history for the recorded reason)",
+      "CognitiveStateFrom (was reserved; see git history for the recorded reason)",
+      "DrivesMotorAction (was reserved; see git history for the recorded reason)"
+    ],
+    "radar_from_reserved_2026_12_03": [
+      "AssociatedWeather (was reserved; see git history for the recorded reason)",
+      "FormsImageOf (was reserved; see git history for the recorded reason)"
+    ],
+    "sonar_from_reserved_2026_12_03": [
+      "SpeciesSignature (was reserved; see git history for the recorded reason)"
+    ],
+    "hyperspectral_from_reserved_2026_12_03": [
+      "Precedes (was reserved; see git history for the recorded reason)",
+      "SpatiallyAdjacentTo (was reserved; see git history for the recorded reason)",
+      "VegetationIndexOf (was reserved; see git history for the recorded reason)",
+      "StressIndicatorOf (was reserved; see git history for the recorded reason)",
+      "TemporalChangeFrom (was reserved; see git history for the recorded reason)"
+    ],
+    "kinematics_from_reserved_2026_12_03": [
+      "TransmittedThrough (was reserved; see git history for the recorded reason)",
+      "GRFAppliesAt (was reserved; see git history for the recorded reason)"
+    ],
+    "3D_from_reserved_2026_12_03": [
+      "VertexGroupWeights (was reserved; see git history for the recorded reason)",
+      "TextureUses (was reserved; see git history for the recorded reason)",
+      "NLABlends (was reserved; see git history for the recorded reason)",
+      "ModifiesAnimation (was reserved; see git history for the recorded reason)",
+      "SimilarTo (was reserved; see git history for the recorded reason)"
+    ],
+    "network_from_reserved_2026_12_03": [
+      "EncapsulatedIn (was reserved; see git history for the recorded reason)",
+      "MirroredBy (was reserved; see git history for the recorded reason)",
+      "NAT_ted_To (was reserved; see git history for the recorded reason)"
+    ],
+    "geospatial_from_reserved_2026_12_03": [
+      "Intersects (was reserved; see git history for the recorded reason)",
+      "NeighborOf (was reserved; see git history for the recorded reason)",
+      "ChangedTo (was reserved; see git history for the recorded reason)",
+      "DerivedFromTerrain (was reserved; see git history for the recorded reason)"
+    ],
+    "thermal_from_reserved_2026_12_03": [
+      "AdjacentColdRegion (was reserved; see git history for the recorded reason)",
+      "GradientBetween (was reserved; see git history for the recorded reason)",
+      "IsothermEncloses (was reserved; see git history for the recorded reason)",
+      "EvolutionOf (was reserved; see git history for the recorded reason)"
+    ],
+    "depth_from_reserved_2026_12_03": [
+      "AbovePlane (was reserved; see git history for the recorded reason)",
+      "BelowPlane (was reserved; see git history for the recorded reason)",
+      "ScanCoverage (was reserved; see git history for the recorded reason)",
+      "NormalField (was reserved; see git history for the recorded reason)"
+    ],
+    "dna_from_reserved_2026_12_03": [
+      "RegulatedBy (was reserved; see git history for the recorded reason)",
+      "Regulates (was reserved; see git history for the recorded reason)",
+      "SimilarTo (was reserved; see git history for the recorded reason)"
+    ],
+    "CAD_from_reserved_2026_12_03": [
+      "ConstraintLimitsDeformation (was reserved; see git history for the recorded reason)",
+      "ToleranceAffectsAssemblyFit (was reserved; see git history for the recorded reason)"
+    ],
+    "control_from_reserved_2026_12_03": [
+      "OutputToZero (was reserved; see git history for the recorded reason)",
+      "GainScheduledBy (was reserved; see git history for the recorded reason)"
+    ],
+    "electromagnetic_from_reserved_2026_12_03": [
+      "DiffractsAround (was reserved; see git history for the recorded reason)",
+      "TDOALocalizes (was reserved; see git history for the recorded reason)"
+    ],
+    "math_from_reserved_2026_12_03": [
+      "Derives (was reserved; see git history for the recorded reason)",
+      "Implies (was reserved; see git history for the recorded reason)",
+      "Generalizes (was reserved; see git history for the recorded reason)",
+      "Specializes (was reserved; see git history for the recorded reason)",
+      "Contradicts (was reserved; see git history for the recorded reason)",
+      "SimilarTo (was reserved; see git history for the recorded reason)"
+    ],
+    "proteomics_from_reserved_2026_12_03": [
+      "ColocalizesWithProtein (was reserved; see git history for the recorded reason)"
+    ],
+    "sound_from_reserved_2026_12_03": [
+      "AmplitudeModulatedBy (was reserved; see git history for the recorded reason)"
+    ]
   },
-  "hyperspectral": {},
-  "kinematics": {},
-  "3D": {
-   "ExportsToMJCF": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "SoundDescribes": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
-  },
-  "network": {
-   "AuthenticatedBy": "needs an authentication product from the traffic analysis"
-  },
-  "geospatial": {
-   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
-  },
-  "thermal": {
-   "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "CausesContraction": "model-proposed only: the thermal pipeline's relation path can emit it (name → edge row and prompt entry added 2026-12-03); no deterministic construction"
-  },
-  "depth": {},
-  "chemistry": {
-   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
-   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
-   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
-  },
-  "dna": {
-   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
-   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
-  },
-  "image": {
-   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
-   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
-   "Describes": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
-   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
-   "Represents": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
-  },
-  "video": {
-   "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
-   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
-   "AppearsIn": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
-   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
-   "TranscribedAs": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
-  },
-  "CAD": {},
-  "biology": {
-   "DrivesProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. pathway → biological process: judged",
-   "InhibitsProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "Differentiates": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. cell-type lineage: judged from the cluster markers",
-   "PathologyOf": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "RegulatesOrgan": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "CausesDisease": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged (causal claim) with evidence"
-  },
-  "code": {
-   "RelatesTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
-   "SimilarTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
-   "AlternativeTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
-   "Refactors": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph"
-  },
-  "control": {},
-  "electromagnetic": {},
-  "math": {
-   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
-   "RepresentedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
-  },
-  "proteomics": {},
-  "sound": {
-   "ExpressesState": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. call → behavioural state: judged",
-   "SameIndividualAs": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. the sound-grouping site (E9) — emit its joined groups as edges"
+  "summary_2026_12_01": {
+    "declared": 671,
+    "emitted": 602,
+    "reserved_with_reason": 62,
+    "derived_by_rule": 7,
+    "to_emit_next": 0
   }
- },
- "to_emit_next": {
-  "3D": [],
-  "CAD": [],
-  "biology": [],
-  "control": [],
-  "depth": [],
-  "dna": [],
-  "electromagnetic": [],
-  "geospatial": [],
-  "haptic": [],
-  "hyperspectral": [],
-  "kinematics": [],
-  "math": [],
-  "network": [],
-  "proteomics": [],
-  "radar": [],
-  "sonar": [],
-  "sound": [],
-  "thermal": []
- },
- "to_emit_next_reasons": {
-  "3D": {},
-  "CAD": {},
-  "biology": {},
-  "control": {},
-  "depth": {},
-  "dna": {},
-  "electromagnetic": {},
-  "geospatial": {},
-  "haptic": {},
-  "hyperspectral": {},
-  "kinematics": {},
-  "math": {},
-  "network": {},
-  "proteomics": {},
-  "radar": {},
-  "sonar": {},
-  "sound": {},
-  "thermal": {}
- },
- "derived_by_rule": {
-  "IMU": [
-   "ExperiencesForce"
-  ],
-  "control": [
-   "SetPointFor"
-  ],
-  "depth": [
-   "DistanceTo"
-  ],
-  "haptic": [
-   "CausesVibration",
-   "ContactLocatedAt"
-  ],
-  "sound": [
-   "MaskingOf",
-   "HarmonicOf"
-  ]
- },
- "built_in_builder_2026_12_01": {
-  "code": [
-   "DependsOn (external import → package, nominated)",
-   "Tests (test-named function → what it calls, nominated)",
-   "fan_in / fan_out / is_recursive on function nodes",
-   "References (function → same-file class / type named in a parameter or return type, with role; cross-file still open)"
-  ],
-  "radar": [
-   "LocatedAt (target → GeographicLocation node, only where the detection carries a measured geo position)"
-  ],
-  "biology_kgml_2026_12_02": [
-   "CatalyzedBy (ReadKgml: from KGML rows)",
-   "UpstreamOf (ReadKgml: from KGML rows)",
-   "DownstreamOf (ReadKgml: from KGML rows)",
-   "SubstrateOf (ReadKgml: from KGML rows)",
-   "ProductOf (ReadKgml: from KGML rows)",
-   "BoundTo (ReadKgml: from KGML rows)"
-  ],
-  "network_netconf_2026_12_02": [
-   "RoutedThrough (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
-   "ConnectedViaSwitch (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
-   "BlockedBy (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
-   "ResolvedBy (ReadNetworkConfig: resolv.conf / ip tunnel)",
-   "TunneledThrough (ReadNetworkConfig: resolv.conf / ip tunnel)"
-  ],
-  "dna_gff_2026_12_02": [
-   "TranscribesTo (ReadGff: the file's Parent links)"
-  ],
-  "kinematics_urdf_2026_12_02": [
-   "DrivesJoint (URDF <transmission>)"
-  ],
-  "proteomics_sif_2026_12_02": [
-   "Catalyzes (ReadInteractions: the list's interaction word)",
-   "Inhibits (ReadInteractions: the list's interaction word)",
-   "InhibitedBy (ReadInteractions: the list's interaction word)",
-   "ActivatedBy (ReadInteractions: the list's interaction word)",
-   "SubstrateOf (ReadInteractions: the list's interaction word)",
-   "DerivedFromGene (ReadInteractions: the list's interaction word)"
-  ],
-  "3D_gltf_2026_12_02": [
-   "BoundTo (glTF skins / animation channels)",
-   "Animates (glTF skins / animation channels)"
-  ],
-  "math_requires_2026_12_02": [
-   "Requires (labelled statement cites an earlier labelled statement)"
-  ],
-  "sound_2026_12_02": [
-   "PropagatesVia (path source_id → vocalization / event)"
-  ],
-  "biology_analysis_2026_12_02": [
-   "ExpressedIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
-   "OccursIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
-   "CommunicatesWith (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
-   "LigandReceptorOf (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
-   "LocatedIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
-   "PhenotypeOf (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))"
-  ],
-  "CAD_analysis_2026_12_02": [
-   "ConstrainsComponent (assembly constraint component ids, GD&T applies_to_face_ids)",
-   "GDTAppliesTo (assembly constraint component ids, GD&T applies_to_face_ids)"
-  ],
-  "kinematics_stated_2026_12_03": [
-   "GearMatesTo (a Gear joint names its two links)"
-  ],
-  "math_stated_2026_12_03": [
-   "References (citation of a later labelled statement)"
-  ],
-  "network_stated_2026_12_03": [
-   "LoadBalancedBy (routing entries, flow hops, load balancer VIPs)",
-   "AdvertisesPrefix (routing entries, flow hops, load balancer VIPs)",
-   "ForwardedBy (routing entries, flow hops, load balancer VIPs)"
-  ],
-  "control_stated_2026_12_03": [
-   "Stabilizes (loop type, stability analysis of the named loop, noise channels)",
-   "FeedforwardTo (loop type, stability analysis of the named loop, noise channels)",
-   "NoisyFrom (loop type, stability analysis of the named loop, noise channels)"
-  ],
-  "geospatial_stated_2026_12_03": [
-   "ServedBy (POI inside coverage polygon (measured))"
-  ],
-  "electromagnetic_stated_2026_12_03": [
-   "ReflectsFrom (multipath component names its reflecting surface)"
-  ],
-  "haptic_stated_2026_12_03": [
-   "CharacterizesMaterial (only a judged-yes reference match)",
-   "IdentifiesMaterial (only a judged-yes reference match)"
-  ],
-  "hyperspectral_stated_2026_12_03": [
-   "ClassifiedAs (stated classification label)"
-  ],
-  "3D_stated_2026_12_03": [
-   "DrivenBy (shader node links, simulation cache paths, shape key drivers)",
-   "Drives (shader node links, simulation cache paths, shape key drivers)",
-   "CachedAs (shader node links, simulation cache paths, shape key drivers)",
-   "ShaderConnectsTo (shader node links, simulation cache paths, shape key drivers)"
-  ],
-  "CAD_stated_2026_12_03": [
-   "ParametricDrivesFeature (parametric relation names the driven feature)"
-  ],
-  "biology_stated2_2026_12_03": [
-   "Transcribes (transcription factor target genes)"
-  ],
-  "radar_stated2_2026_12_03": [
-   "DerivedFromPulse (range profile pulse index)"
-  ],
-  "sonar_stated2_2026_12_03": [
-   "PenetratesTo (sub-bottom layers)"
-  ],
-  "3D_judged_2026_12_03": [
-   "CollidesWith (judged: rigid-body boxes overlap)"
-  ],
-  "geospatial_judged_2026_12_03": [
-   "LocatedAt (judged: nearest route; name equals geocoded query)",
-   "OnRoute (judged: nearest route; name equals geocoded query)"
-  ],
-  "hyperspectral_judged_2026_12_03": [
-   "SimilarSpectralCurve (judged: nearest spectral angle)"
-  ],
-  "proteomics_judged_2026_12_03": [
-   "CoexpressedWith (judged: strongest correlate)"
-  ],
-  "radar_judged_2026_12_03": [
-   "InterferesWith (judged: target inside clutter region)"
-  ],
-  "code_flows_2026_12_03": [
-   "FlowsTo (new type 2026-12-03: name-level data flow inside a function)"
-  ],
-  "3D_stated_fields_2026_12_03": [
-   "KeyframeAt (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "UVLayerOf (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "CAD_stated_fields_2026_12_03": [
-   "ToleranceChain (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "DatumOf (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "RequiresMaterial (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "MatesWidth (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "biology_stated_fields_2026_12_03": [
-   "CorrelatesWith (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "control_stated_fields_2026_12_03": [
-   "OutputsTrajectory (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "depth_stated_fields_2026_12_03": [
-   "SurfaceGeometryOf (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "FillsVolume (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "ReconstructedFrom (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "RegisteredTo (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "dna_stated_fields_2026_12_03": [
-   "HomologousTo (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "electromagnetic_stated_fields_2026_12_03": [
-   "ObstructedBy (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "AntennaPatternOf (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "TemporallyCorrelatedWith (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "PropagationModelOf (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "haptic_stated_fields_2026_12_03": [
-   "CorrelatesWithNormal (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "SlidesOn (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "DeformsUnder (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "kinematics_stated_fields_2026_12_03": [
-   "BioKinematicToMecha (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "radar_stated_fields_2026_12_03": [
-   "DetectedAtRange (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "DerivedFrom (stated lineage)",
-   "VersionOf (stated lineage)",
-   "RefinesTo (stated lineage)"
-  ],
-  "sonar_stated_fields_2026_12_03": [
-   "DetectedAtRange (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "ReconstructsTo (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "MovingWithVelocity (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "BeamformedFrom (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "ShadowedBy (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "PropagatesThrough (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "ScatteredBy (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "RefractedBy (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "sound_stated_fields_2026_12_03": [
-   "ReconstructsTo (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "DerivedFromRawWaveform (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "thermal_stated_fields_2026_12_03": [
-   "ThermalBridgeTo (stated field; producer per TO_EMIT_NEXT_ALL)",
-   "HeatFluxThrough (stated field; producer per TO_EMIT_NEXT_ALL)"
-  ],
-  "eeg_from_reserved_2026_12_03": [
-   "RecordedBy (was reserved; see git history for the recorded reason)",
-   "CausesChange (was reserved; see git history for the recorded reason)",
-   "ConnectedTo (was reserved)"
-  ],
-  "BCI_from_reserved_2026_12_03": [
-   "PhysiologicallyConnects (was reserved; see git history for the recorded reason)",
-   "SpatialFilterOf (was reserved; see git history for the recorded reason)",
-   "EncodesTuning (was reserved; see git history for the recorded reason)",
-   "PhaseLockedTo (was reserved; see git history for the recorded reason)",
-   "SSVEPDetectedAt (was reserved; see git history for the recorded reason)",
-   "ErrorRelated (was reserved; see git history for the recorded reason)",
-   "CognitiveStateFrom (was reserved; see git history for the recorded reason)",
-   "DrivesMotorAction (was reserved; see git history for the recorded reason)"
-  ],
-  "radar_from_reserved_2026_12_03": [
-   "AssociatedWeather (was reserved; see git history for the recorded reason)",
-   "FormsImageOf (was reserved; see git history for the recorded reason)"
-  ],
-  "sonar_from_reserved_2026_12_03": [
-   "SpeciesSignature (was reserved; see git history for the recorded reason)"
-  ],
-  "hyperspectral_from_reserved_2026_12_03": [
-   "Precedes (was reserved; see git history for the recorded reason)",
-   "SpatiallyAdjacentTo (was reserved; see git history for the recorded reason)",
-   "VegetationIndexOf (was reserved; see git history for the recorded reason)",
-   "StressIndicatorOf (was reserved; see git history for the recorded reason)",
-   "TemporalChangeFrom (was reserved; see git history for the recorded reason)"
-  ],
-  "kinematics_from_reserved_2026_12_03": [
-   "TransmittedThrough (was reserved; see git history for the recorded reason)",
-   "GRFAppliesAt (was reserved; see git history for the recorded reason)"
-  ],
-  "3D_from_reserved_2026_12_03": [
-   "VertexGroupWeights (was reserved; see git history for the recorded reason)",
-   "TextureUses (was reserved; see git history for the recorded reason)",
-   "NLABlends (was reserved; see git history for the recorded reason)",
-   "ModifiesAnimation (was reserved; see git history for the recorded reason)",
-   "SimilarTo (was reserved; see git history for the recorded reason)"
-  ],
-  "network_from_reserved_2026_12_03": [
-   "EncapsulatedIn (was reserved; see git history for the recorded reason)",
-   "MirroredBy (was reserved; see git history for the recorded reason)",
-   "NAT_ted_To (was reserved; see git history for the recorded reason)"
-  ],
-  "geospatial_from_reserved_2026_12_03": [
-   "Intersects (was reserved; see git history for the recorded reason)",
-   "NeighborOf (was reserved; see git history for the recorded reason)",
-   "ChangedTo (was reserved; see git history for the recorded reason)",
-   "DerivedFromTerrain (was reserved; see git history for the recorded reason)"
-  ],
-  "thermal_from_reserved_2026_12_03": [
-   "AdjacentColdRegion (was reserved; see git history for the recorded reason)",
-   "GradientBetween (was reserved; see git history for the recorded reason)",
-   "IsothermEncloses (was reserved; see git history for the recorded reason)",
-   "EvolutionOf (was reserved; see git history for the recorded reason)"
-  ],
-  "depth_from_reserved_2026_12_03": [
-   "AbovePlane (was reserved; see git history for the recorded reason)",
-   "BelowPlane (was reserved; see git history for the recorded reason)",
-   "ScanCoverage (was reserved; see git history for the recorded reason)",
-   "NormalField (was reserved; see git history for the recorded reason)"
-  ],
-  "dna_from_reserved_2026_12_03": [
-   "RegulatedBy (was reserved; see git history for the recorded reason)",
-   "Regulates (was reserved; see git history for the recorded reason)",
-   "SimilarTo (was reserved; see git history for the recorded reason)"
-  ],
-  "CAD_from_reserved_2026_12_03": [
-   "ConstraintLimitsDeformation (was reserved; see git history for the recorded reason)",
-   "ToleranceAffectsAssemblyFit (was reserved; see git history for the recorded reason)"
-  ],
-  "control_from_reserved_2026_12_03": [
-   "OutputToZero (was reserved; see git history for the recorded reason)",
-   "GainScheduledBy (was reserved; see git history for the recorded reason)"
-  ],
-  "electromagnetic_from_reserved_2026_12_03": [
-   "DiffractsAround (was reserved; see git history for the recorded reason)",
-   "TDOALocalizes (was reserved; see git history for the recorded reason)"
-  ],
-  "math_from_reserved_2026_12_03": [
-   "Derives (was reserved; see git history for the recorded reason)",
-   "Implies (was reserved; see git history for the recorded reason)",
-   "Generalizes (was reserved; see git history for the recorded reason)",
-   "Specializes (was reserved; see git history for the recorded reason)",
-   "Contradicts (was reserved; see git history for the recorded reason)",
-   "SimilarTo (was reserved; see git history for the recorded reason)"
-  ],
-  "proteomics_from_reserved_2026_12_03": [
-   "ColocalizesWithProtein (was reserved; see git history for the recorded reason)"
-  ],
-  "sound_from_reserved_2026_12_03": [
-   "AmplitudeModulatedBy (was reserved; see git history for the recorded reason)"
-  ]
- },
- "summary_2026_12_01": {
-  "declared": 671,
-  "emitted": 602,
-  "reserved_with_reason": 62,
-  "derived_by_rule": 7,
-  "to_emit_next": 0
- }
 }
