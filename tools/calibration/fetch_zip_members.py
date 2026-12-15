@@ -31,10 +31,17 @@ class Remote(io.RawIOBase):
 
 url, out, *names = sys.argv[1:]
 z = zipfile.ZipFile(io.BufferedReader(Remote(url), 1 << 23))
-members = {os.path.basename(i.filename): i for i in z.infolist()}
+# a name ending in "/" takes every member under that folder (a whole sequence), keeping its path; otherwise a member by file name
+wanted = []
 for n in names:
-    i = members.get(n)
-    if i is None: print("not in archive:", n); continue
+    if n.endswith("/"):
+        wanted += [(i.filename, i) for i in z.infolist() if i.filename.startswith(n) and not i.is_dir()]
+    else:
+        hits = [i for i in z.infolist() if os.path.basename(i.filename) == n]
+        wanted += [(n, hits[0])] if hits else []
+        if not hits: print("not in archive:", n)
+for n, i in wanted:
+    os.makedirs(os.path.dirname(os.path.join(out, n)) or out, exist_ok=True)
     target = os.path.join(out, n)
     if os.path.exists(target) and os.path.getsize(target) == i.file_size: print("already whole", n); continue
     with z.open(i) as src, open(target + ".part", "wb") as dst:      # zipfile checks the CRC at the end of the member

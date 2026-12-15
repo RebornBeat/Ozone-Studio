@@ -30,6 +30,8 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 #[path = "../../shared/capture.rs"]
 mod capture;
 
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -168,9 +170,13 @@ pub enum MechanismDataSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DHParameters {
     pub joint_name: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub a_mm: f64,               // link length
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub d_mm: f64,               // link offset
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub alpha_rad: f64,          // link twist
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub theta_rad: f64,          // joint angle (variable for revolute)
     pub joint_type: JointType,
     pub joint_limits: JointLimits,
@@ -178,7 +184,9 @@ pub struct DHParameters {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct JointLimits {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub lower: f64,              // radians or meters
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub upper: f64,
     pub velocity_limit: Option<f64>,   // rad/s or m/s
     pub effort_limit: Option<f64>,     // Nm or N
@@ -199,16 +207,23 @@ pub struct JointSpec {
     pub name: String,
     pub joint_type: JointType,
     pub limits: JointLimits,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub axis: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub origin_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub rpy_rad: [f64; 3],
     pub parent_link: String,
     pub child_link: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub damping: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub friction: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub gear_ratio: f64,
     pub is_mimic: bool,
     pub mimic_joint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mimic_multiplier: f64,
 }
 
@@ -216,14 +231,18 @@ pub struct JointSpec {
 pub struct EndEffectorSpec {
     pub name: String,
     pub parent_link: String,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub offset_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub rpy_rad: [f64; 3],
     pub tool_type: ToolType,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct KinFrame {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub origin_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub rpy_rad: [f64; 3],
     pub parent_frame: Option<String>,
 }
@@ -433,8 +452,11 @@ pub struct KinematicChain {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Pose6DOF {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub orientation_rpy_rad: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub orientation_quat: Option<[f64; 4]>,  // w, x, y, z
     pub frame_name: Option<String>,
 }
@@ -448,20 +470,30 @@ pub struct Joint {
     pub joint_type: JointType,
     pub parent_link_id: u64,
     pub child_link_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub origin_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub orientation_rpy_rad: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub axis: [f64; 3],
     pub limits: JointLimits,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub current_position: f64,          // current joint value (rad or m)
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub current_velocity: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub current_effort: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub gear_ratio: f64,
     pub actuator_type: ActuatorType,
     pub is_passive: bool,
     pub is_mimic: bool,
     pub mimic_source_id: Option<u64>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mimic_multiplier: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub damping: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub friction: f64,
     pub kinematic_pair: KinematicPairClass,
 }
@@ -488,9 +520,12 @@ pub struct Link {
     pub name: String,
     pub parent_joint_id: Option<u64>,
     pub child_joint_ids: Vec<u64>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mass_kg: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub cog_mm: [f64; 3],
     pub inertia_tensor_kg_mm2: [[f64; 3]; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub length_mm: f64,
     pub bounding_box: LinkBoundingBox,
     pub segment_type: BodySegmentType,
@@ -518,11 +553,14 @@ pub struct EndEffector {
     pub ee_id: u64,
     pub name: String,
     pub parent_link_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub offset_from_parent_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub orientation_rpy_rad: [f64; 3],
     pub tool_type: ToolType,
     pub payload_mass_kg: Option<f64>,
     pub current_pose: Option<Pose6DOF>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub force_torque: Option<[f64; 6]>,  // Fx,Fy,Fz, Tx,Ty,Tz
 }
 
@@ -536,9 +574,13 @@ pub struct WorkspaceVolume {
     pub volume_mm3: Option<f64>,        // absent unless measured
     pub reachable_fraction: Option<f64>,
     pub dexterous_volume_mm3: Option<f64>, // subset with full orientation control
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub bounding_sphere_radius_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub center_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_reach_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub min_reach_mm: f64,
     pub resolution_mm: Option<f32>,
     pub reachable_point_cloud: Vec<[f32; 3]>,  // sampled reachable positions
@@ -550,9 +592,11 @@ pub enum WorkspaceType { #[default] Reachable, Dexterous, Constant_Orientation, 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ReachablePose {
     pub pose_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position_mm: [f64; 3],
     pub is_reachable: bool,
     pub joint_config: Vec<f64>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub manipulability: f64,
     pub nearest_singularity_distance: Option<f64>,
 }
@@ -567,6 +611,7 @@ pub struct SingularityPoint {
     pub joint_config: Vec<f64>,         // joint angles at singularity
     pub pose: Pose6DOF,
     pub lost_dof: Vec<String>,          // which DOFs are lost at this singularity
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sigma_min: f64,                 // minimum singular value of Jacobian
     pub notes: String,
 }
@@ -586,9 +631,13 @@ pub enum SingularityType {
 pub struct GaitCycle {
     pub cycle_id: u64,
     pub gait_type: GaitType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub step_length_m: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub stride_length_m: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub speed_ms: f64,
     pub cadence_steps_per_min: Option<f64>,
     pub symmetry_index: Option<f64>,    // 0=asymmetric, 1=perfectly symmetric; absent unless measured
@@ -604,9 +653,12 @@ pub struct GaitPhase {
     pub cycle_id: u64,
     pub phase_name: String,             // "stance", "swing", "double support", etc.
     pub phase_type: GaitPhaseType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub start_percent: f64,            // % of gait cycle
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub end_percent: f64,
     pub limb: LimbIdentifier,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f64,
     pub joint_angle_means: HashMap<String, f64>,
     pub joint_moment_means: HashMap<String, f64>,
@@ -633,8 +685,11 @@ pub struct StepEvent {
     pub cycle_id: u64,
     pub event_type: StepEventType,
     pub limb: LimbIdentifier,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub percent_of_cycle: f64,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub position_m: Option<[f64; 2]>,   // foot strike position (x,y)
     pub grf_magnitude_n: Option<f64>,   // ground reaction force at event
 }
@@ -651,9 +706,13 @@ pub struct GRFData {
     pub force_n: Vec<[f64; 3]>,         // time series: (Fx, Fy, Fz)
     pub moment_nm: Vec<[f64; 3]>,       // (Mx, My, Mz)
     pub cop_m: Vec<[f64; 2]>,           // center of pressure trajectory
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sample_rate_hz: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub peak_vertical_n: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub impulse_ns: f64,
 }
 
@@ -664,8 +723,11 @@ pub struct BodySegment {
     pub segment_id: u64,
     pub name: String,
     pub segment_type: BodySegmentType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mass_kg: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub length_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub cog_fraction: f64,              // COG as fraction of segment length from proximal
     pub radius_of_gyration_mm: Option<f64>,
     pub inertia_tensor_kg_mm2: Option<[[f64; 3]; 3]>,
@@ -681,16 +743,24 @@ pub struct MuscleGroup {
     pub name: String,
     pub origin_segment_id: u64,
     pub insertion_segment_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub origin_point_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub insertion_point_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub pennation_angle_deg: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub pcsa_cm2: f64,                  // physiological cross-sectional area
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub max_isometric_force_n: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub optimal_fiber_length_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub tendon_slack_length_mm: f64,
     pub muscle_type: MuscleType,
     pub force_length_curve: Vec<(f64, f64)>,  // (normalized_length, normalized_force)
     pub force_velocity_curve: Vec<(f64, f64)>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub current_activation: f64,        // 0.0–1.0
     pub current_force_n: Option<f64>,
 }
@@ -703,6 +773,7 @@ pub struct JointMoment {
     pub moment_id: u64,
     pub joint_id: u64,
     pub time_series_nm: Vec<[f64; 3]>,   // (Mx, My, Mz) over time
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sample_rate_hz: f64,
     pub peak_flexion_nm: Option<f64>,
     pub peak_extension_nm: Option<f64>,
@@ -713,9 +784,13 @@ pub struct JointMoment {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct COMPoint {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub time_sec: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position_m: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub velocity_ms: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub acceleration_ms2: [f64; 3],
 }
 
@@ -744,6 +819,7 @@ pub struct MechanismLink {
 pub struct MechanismJoint {
     pub joint_id: u64, pub name: String, pub joint_type: JointType,
     pub link_a_id: u64, pub link_b_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position_mm: [f64; 2],
     pub angles_over_cycle: Vec<f64>,
 }
@@ -752,7 +828,9 @@ pub struct MechanismJoint {
 pub struct TransmissionRatio {
     pub ratio_id: u64,
     pub input_joint_id: u64, pub output_joint_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub ratio: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub efficiency: f64,
     pub transmission_type: String,
 }
@@ -764,6 +842,7 @@ pub struct PlannedTrajectory {
     pub trajectory_id: u64,
     pub chain_id: u64,
     pub method: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub duration_sec: f64,
     pub waypoint_count: u32,
     pub joint_trajectory: Vec<JointTrajectoryPoint>,
@@ -775,6 +854,7 @@ pub struct PlannedTrajectory {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct JointTrajectoryPoint {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub time_sec: f64,
     pub positions_rad: Vec<f64>,
     pub velocities_rad_s: Vec<f64>,
@@ -800,7 +880,9 @@ pub struct IKResult {
     pub joint_angles_rad: Vec<f64>,
     pub converged: bool,
     pub iterations: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub position_error_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub orientation_error_rad: f64,
     pub method: String,
     pub all_solutions: Vec<Vec<f64>>,           // multiple solutions if analytical
@@ -811,7 +893,9 @@ pub struct SingularityCheckResult {
     pub chain_id: u64,
     pub joint_angles_rad: Vec<f64>,
     pub is_singular: bool,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub sigma_min: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub manipulability: f64,
     pub singularity_type: Option<String>,
     pub distance_to_singularity: Option<f64>,
@@ -903,6 +987,7 @@ pub struct KinematicsGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -968,6 +1053,7 @@ pub struct KinematicsGraphEdge {
     pub edge_id: u64,
     pub from_node: u64, pub to_node: u64,
     pub edge_type: KinematicsEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
@@ -1584,6 +1670,46 @@ fn chain_segments(c: &KinematicChain, joints: &[Joint]) -> Vec<chain::Segment> {
     segments.unwrap_or_default()
 }
 
+/// What follows from the stated geometry (2026-12-14; these were left empty): each chain's end link, home pose (all joints at zero) and
+/// translational manipulability there (product of the singular values of the position Jacobian, mm per rad or mm); each link's length =
+/// the distance to its only child joint, else the stated cylinder length. A link with several child joints keeps every distance as a
+/// candidate (`child_joint_distances_mm`): which one is its length is a judgement, not a rule.
+fn derive_from_geometry(joints: &[Joint], links: &mut [Link], chains: &mut [KinematicChain]) {
+    let name_of: std::collections::HashMap<u64, String> = links.iter().map(|l| (l.link_id, l.name.clone())).collect();
+    for c in chains.iter_mut() {
+        let path: Vec<&Joint> = c.joint_ids.iter().filter_map(|id| joints.iter().find(|j| j.joint_id == *id)).collect();
+        let (Some(first), Some(tip)) = (path.first(), path.last()) else { continue };
+        c.base_joint_id = first.joint_id;
+        c.tip_joint_id = tip.joint_id;
+        c.link_ids = std::iter::once(first.parent_link_id).chain(path.iter().map(|j| j.child_link_id)).filter(|i| *i != 0).collect();
+        c.end_effector_id = c.end_effector_id.or(Some(tip.child_link_id).filter(|i| *i != 0));
+        c.is_redundant = c.dof > 6;
+        let segments = chain_segments(c, joints);
+        if segments.is_empty() { continue; }
+        let q = vec![0.0; chain::dof(&segments)];
+        c.joint_angles_home = q.clone();
+        if let Ok(t) = chain::forward(&segments, &q) {
+            let rpy = chain::rpy(&t);
+            let ((sr, cr), (sp, cp), (sy, cy)) = ((rpy[0] / 2.0).sin_cos(), (rpy[1] / 2.0).sin_cos(), (rpy[2] / 2.0).sin_cos());
+            let quat = [cr * cp * cy + sr * sp * sy, sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy];
+            c.end_effector_pose = c.end_effector_pose.take().or(Some(Pose6DOF { position_mm: chain::position(&t), orientation_rpy_rad: rpy, orientation_quat: Some(quat), frame_name: name_of.get(&tip.child_link_id).cloned() }));
+        }
+        if !q.is_empty() {
+            if let Ok(j) = chain::jacobian(&segments, &q) {
+                c.manipulability = Some(chain::singular_values(&j[..3]).iter().product());
+            }
+        }
+    }
+    for l in links.iter_mut() {
+        let away: Vec<f64> = joints.iter().filter(|j| j.parent_link_id == l.link_id).map(|j| j.origin_mm.iter().map(|v| v * v).sum::<f64>().sqrt()).collect();
+        if away.len() == 1 && away[0] > 0.0 { l.length_mm = away[0]; }
+        if away.len() > 1 { if let Some(serde_json::Value::Object(m)) = l.urdf_elements.as_mut() { m.insert("child_joint_distances_mm".into(), serde_json::json!(away)); } }
+    }
+}
+
+/// A quantity for a node's text: the number with its unit, or "not stated" (never "NaN").
+fn stated(v: f64, unit: &str) -> String { if v.is_finite() { format!("{v:.3}{unit}") } else { "not stated".into() } }
+
 fn stored_chain(graph: &KinematicsGraph, chain_node_id: u64) -> Result<Vec<chain::Segment>, String> {
     let node = graph.nodes.iter().find(|n| n.node_id == chain_node_id).ok_or_else(|| format!("chain node {chain_node_id} not found"))?;
     if node.chain_segments.is_empty() { return Err(format!("chain node {chain_node_id} states no geometry (no DH table, or a joint without axis or with a type not modelled): nothing is computed from assumed links")); }
@@ -1665,9 +1791,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         let lid = node_id;
         nodes.push(KinematicsGraphNode {
             node_id: lid, node_type: KinematicsNodeType::LinkNode,
-            content: format!("Link: {} [{:?}] mass={:.3}kg len={:.1}mm base={}",
-                link.name, link.segment_type, link.mass_kg, link.length_mm, link.is_base),
-            mass_kg: Some(link.mass_kg), length_mm: Some(link.length_mm),
+            content: format!("Link: {} [{:?}] mass={} len={} material={} base={}",
+                link.name, link.segment_type, stated(link.mass_kg, "kg"), stated(link.length_mm, "mm"), link.material.as_deref().unwrap_or("not stated"), link.is_base),
+            mass_kg: Some(link.mass_kg).filter(|v| v.is_finite()), length_mm: Some(link.length_mm).filter(|v| v.is_finite()),
             materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/Link/{}", project_id, graph_id, link.link_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["link".into(), link.name.to_lowercase(), format!("{:?}", link.segment_type).to_lowercase()],
@@ -1711,9 +1837,10 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         let unstated = matches!(joint.joint_type, JointType::Custom(_)) && joint.axis == [0.0; 3];
         nodes.push(KinematicsGraphNode {
             node_id: jid, node_type: KinematicsNodeType::JointNode,
-            content: format!("Joint {:?}: {} axis=({:.2},{:.2},{:.2}) lim=[{:.2},{:.2}] passive={} act={:?}",
+            content: format!("Joint {:?}: {} axis=({:.2},{:.2},{:.2}) lim=[{}, {}] effort={} velocity={} passive={} act={:?}",
                 joint.joint_type, joint.name, joint.axis[0], joint.axis[1], joint.axis[2],
-                joint.limits.lower, joint.limits.upper, joint.is_passive, joint.actuator_type),
+                stated(joint.limits.lower, ""), stated(joint.limits.upper, ""), joint.limits.effort_limit.map(|v| v.to_string()).unwrap_or_else(|| "not stated".into()),
+                joint.limits.velocity_limit.map(|v| v.to_string()).unwrap_or_else(|| "not stated".into()), joint.is_passive, joint.actuator_type),
             joint_type: Some(format!("{:?}", joint.joint_type)),
             current_position: Some(joint.current_position),
             limit_lower: (!unstated).then(|| joint.limits.lower), limit_upper: (!unstated).then(|| joint.limits.upper),
@@ -1788,9 +1915,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         let cid = node_id;
         nodes.push(KinematicsGraphNode {
             node_id: cid, node_type: KinematicsNodeType::KinematicChainNode,
-            content: format!("Chain [{:?}]: {} dof={}/{} redundant={} manip={:?}",
-                chain.chain_type, chain.name, chain.dof_actuated, chain.dof,
-                chain.is_redundant, chain.manipulability),
+            content: format!("Chain [{:?}]: {} dof={}/{} redundant={}{}{}",
+                chain.chain_type, chain.name, chain.dof_actuated, chain.dof, chain.is_redundant,
+                chain.end_effector_pose.as_ref().map(|p| format!(" end at home [{:.1}, {:.1}, {:.1}]mm rpy [{:.3}, {:.3}, {:.3}]{}", p.position_mm[0], p.position_mm[1], p.position_mm[2],
+                    p.orientation_rpy_rad[0], p.orientation_rpy_rad[1], p.orientation_rpy_rad[2], p.frame_name.as_ref().map(|n| format!(" ({n})")).unwrap_or_default())).unwrap_or_default(),
+                chain.manipulability.map(|m| format!(" manipulability (translational, at home)={m:.3}")).unwrap_or_default()),
             dof: Some(chain.dof),
             chain_type: Some(format!("{:?}", chain.chain_type)),
             manipulability: chain.manipulability,
@@ -2384,8 +2513,15 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                         child_joint_ids: robot.joints.iter().enumerate().filter(|(_, j)| j.parent == ul.name).map(|(i, _)| joints[i].joint_id).collect(),
                         mass_kg: ul.mass_kg.unwrap_or(f64::NAN), cog_mm: ul.com_m.map(|c| [c[0] * 1000.0, c[1] * 1000.0, c[2] * 1000.0]).unwrap_or([f64::NAN; 3]),
                         inertia_tensor_kg_mm2: ul.inertia.map(|t| { let mut o = [[0.0; 3]; 3]; for r in 0..3 { for c in 0..3 { o[r][c] = t[r][c] * 1e6; } } o }).unwrap_or([[f64::NAN; 3]; 3]),
-                        is_base: !children.contains(ul.name.as_str()), length_mm: f64::NAN,
+                        is_base: !children.contains(ul.name.as_str()), length_mm: ul.cylinder_length_m.map(|l| l * 1000.0).unwrap_or(f64::NAN), material: ul.material.clone(),
                         urdf_elements: Some(serde_json::json!({"visual": ul.has_visual, "collision": ul.has_collision, "inertial": ul.has_inertial, "robot": robot.name})), ..Default::default() }).collect();
+                    let mut joints = joints;
+                    let by_name: std::collections::HashMap<String, u64> = joints.iter().map(|j| (j.name.clone(), j.joint_id)).collect();
+                    for (j, uj) in joints.iter_mut().zip(&robot.joints) { j.mimic_source_id = uj.mimic.as_ref().and_then(|m| by_name.get(&m.0).copied()); }
+                    // the gear ratio a <transmission> states for the joint it drives (its actuator's mechanicalReduction)
+                    for j in joints.iter_mut() {
+                        if let Some(r) = robot.transmissions.iter().filter(|t| t.joints.contains(&j.name)).flat_map(|t| &t.actuators).find_map(|a| a.1) { j.gear_ratio = r; }
+                    }
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
                     (joints, links, vec![], dof)
                 }
@@ -2453,7 +2589,9 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: C3D is not read natively yet (URDF, MJCF, SDF, OpenSim and BVH are) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
             };
             // a robot description states a tree, not chains: take every path through it, so the chain actions work on it
-            let chains = if chains.is_empty() { chains_from_tree(&joints, || executor.generate_id()) } else { chains };
+            let mut chains = if chains.is_empty() { chains_from_tree(&joints, || executor.generate_id()) } else { chains };
+            let mut links = links;
+            derive_from_geometry(&joints, &mut links, &mut chains);
 
             Ok(KinematicsModalityOutput {
                 success: true,

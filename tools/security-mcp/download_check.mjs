@@ -77,8 +77,12 @@ function fetchToQuarantine(url, maxBytes, hops = 0) {
       let n = 0, over = false;
       r.on("data", (c) => { n += c.length; if (n > maxBytes) { over = true; r.destroy(); } });
       r.pipe(out);
-      out.on("close", () => resolve(over ? { ok: false, error: `exceeds max_bytes ${maxBytes} (reported, not truncated silently)`, final_url: u.toString(), partial: dest } : { ok: true, dest, final_url: u.toString(), host: u.host, content_type: r.headers["content-type"] ?? null, bytes: n }));
+      // a dropped connection also closes the file: only a complete response of the announced length is a download (2026-12-14)
+      const announced = r.headers["content-length"] === undefined ? null : Number(r.headers["content-length"]);
+      const partial = () => !r.complete || (announced !== null && n !== announced);
+      out.on("close", () => resolve(over ? { ok: false, error: `exceeds max_bytes ${maxBytes} (reported, not truncated silently)`, final_url: u.toString(), partial: dest } : partial() ? { ok: false, error: `incomplete download: ${n} of ${announced ?? "an unannounced number of"} bytes`, final_url: u.toString(), partial: dest } : { ok: true, dest, final_url: u.toString(), host: u.host, content_type: r.headers["content-type"] ?? null, bytes: n }));
       r.on("error", (e) => resolve({ ok: false, error: String(e) }));
+      r.on("aborted", () => out.end());
     }).on("error", (e) => resolve({ ok: false, error: String(e) }));
   });
 }

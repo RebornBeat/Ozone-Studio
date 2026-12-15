@@ -39,6 +39,8 @@ mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
+#[path = "../../shared/nan_null.rs"]
+mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
@@ -261,6 +263,7 @@ pub struct PartInfo {
     pub mass_kg: Option<f64>,
     pub volume_mm3: Option<f64>,
     pub surface_area_mm2: Option<f64>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub cog: Option<[f64; 3]>,           // center of gravity
 }
 
@@ -295,8 +298,11 @@ pub struct ComponentInstance {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CADTransform {
     pub matrix: [[f64; 4]; 4],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub translation_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub rotation_euler_deg: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub scale: f64,
 }
 
@@ -311,8 +317,11 @@ impl CADTransform {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CADBoundingBox {
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub min_mm: [f64; 3], pub max_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub center_mm: [f64; 3], pub size_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub diagonal_mm: f64,
 }
 
@@ -397,8 +406,11 @@ pub struct SketchInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SketchPlaneInfo {
     pub plane_type: String,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub origin_mm: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub normal: [f64; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub x_axis: [f64; 3],
 }
 
@@ -419,6 +431,7 @@ pub enum SketchEntityType {
 pub struct SketchDimension {
     pub dim_id: u64,
     pub dim_type: SketchDimType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub value_mm_or_deg: f64,
     pub entity_ids: Vec<u64>,
     pub is_driven: bool,              // driven = display only, not constraining
@@ -436,12 +449,15 @@ pub struct SolidBodyInfo {
     pub part_id: u64,
     pub is_solid: bool, pub is_surface: bool,
     pub face_count: u32, pub edge_count: u32, pub vertex_count: u32,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub volume_mm3: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub surface_area_mm2: f64,
     pub is_closed: bool,
     pub bounding_box: CADBoundingBox,
     /// C7 (EDITED 2026-11-26): centroid of the enclosed volume (uniform density), when a closed shell was integrated; absent otherwise
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::nan_null::maybe")]
     pub centroid_mm: Option<[f64; 3]>,
     /// E10 §A 43: for an OPEN shell, the judgement "an intended open surface (YES) or a modelling error (NO)?" (absent = not judged)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -453,8 +469,11 @@ pub struct FaceInfo {
     pub face_id: u64,
     pub body_id: u64,
     pub surface_type: SurfaceType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub area_mm2: f64,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub normal: Option<[f64; 3]>,         // for planar faces
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub center_mm: [f64; 3],
     pub curvature: Option<f64>,            // for curved faces
     pub adjacent_face_ids: Vec<u64>,
@@ -471,6 +490,7 @@ pub enum SurfaceType { #[default] Plane, Cylinder, Cone, Sphere, Torus, BSplineS
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SurfaceFinish {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub ra_um: f64,                        // average roughness in micrometers
     pub rz_um: Option<f64>,               // mean roughness depth
     pub method: Option<String>,           // "machined", "ground", "lapped", "polished"
@@ -481,6 +501,7 @@ pub struct CADEdgeInfo {
     pub edge_id: u64,
     pub body_id: u64,
     pub curve_type: CurveType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub length_mm: f64,
     pub start_vertex_id: u64, pub end_vertex_id: u64,
     pub adjacent_face_ids: Vec<u64>,
@@ -496,6 +517,7 @@ pub enum EdgeConvexity { #[default] Convex, Concave, Mixed, Smooth }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VertexInfo {
     pub vertex_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position_mm: [f64; 3],
     pub adjacent_edge_ids: Vec<u64>,
 }
@@ -536,7 +558,9 @@ pub struct ConstraintGeometry {
     pub face_id: Option<u64>,
     pub edge_id: Option<u64>,
     pub vertex_id: Option<u64>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub axis: Option<[f64; 3]>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub point_mm: Option<[f64; 3]>,
 }
 
@@ -581,6 +605,7 @@ pub struct DimensionInfo {
     pub dimension_id: u64,
     pub name: Option<String>,
     pub dim_type: DimensionType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub nominal_value: f64,
     pub unit: DimensionUnit,
     pub tolerance_id: Option<u64>,
@@ -603,7 +628,9 @@ pub enum DimensionUnit { #[default] Millimeter, Inch, Degree, Radian }
 pub struct ToleranceInfo {
     pub tolerance_id: u64,
     pub tolerance_type: ToleranceType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub upper_deviation: f64,          // positive = above nominal
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub lower_deviation: f64,          // negative = below nominal
     pub tolerance_class: Option<String>, // ISO fit: H7, h6, etc.
     pub referenced_dimension_ids: Vec<u64>,
@@ -625,6 +652,7 @@ pub enum ToleranceType {
 pub struct GDTFrame {
     pub frame_id: u64,
     pub characteristic: GDTCharacteristic,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub tolerance_value_mm: f64,
     pub datum_references: Vec<DatumReference>,
     pub applies_to_face_ids: Vec<u64>,
@@ -671,10 +699,13 @@ pub struct DrawingView {
     pub view_id: u64,
     pub name: String,
     pub view_type: DrawingViewType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub scale: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub origin_mm: [f64; 2],
     pub referenced_part_id: Option<u64>,
     pub referenced_assembly_id: Option<u64>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub projection_direction: Option<[f64; 3]>,
     pub cut_plane: Option<CutPlane>,
     pub visible_edges: u32,
@@ -692,6 +723,7 @@ pub struct DrawingAnnotation {
     pub annotation_id: u64,
     pub annotation_type: AnnotationType,
     pub content: String,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub position_mm: [f64; 2],
     pub referenced_view_id: Option<u64>,
     pub referenced_dimension_id: Option<u64>,
@@ -710,6 +742,7 @@ pub enum AnnotationType {
 pub struct CADMaterial {
     pub material_id: u64,
     pub name: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub density_kg_m3: f64,
     pub youngs_modulus_gpa: Option<f64>,
     pub poissons_ratio: Option<f64>,
@@ -732,14 +765,20 @@ pub enum MaterialClass {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MassProperties {
     pub part_id: u64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub mass_kg: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub volume_mm3: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub surface_area_mm2: f64,
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub cog_mm: [f64; 3],
     pub inertia_tensor_kg_mm2: [[f64; 3]; 3],
+    #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub principal_moments_kg_mm2: [f64; 3],
     pub principal_axes: [[f64; 3]; 3],
     pub material_name: String,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub density_kg_m3: f64,
 }
 
@@ -789,6 +828,7 @@ pub struct MassPropertiesResult {
     /// an upper bound on the volume, not the volume
     pub bounding_box_volume_mm3: Option<f64>,
     pub surface_area_mm2: Option<f64>,
+    #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub cog_mm: Option<[f64; 3]>,
 }
 
@@ -800,7 +840,9 @@ pub struct InterferenceResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ToleranceChainResult {
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_worst_case_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub total_rss_mm: f64,              // root sum of squares
     pub contributing_dimensions: Vec<(u64, f64)>,  // (dim_id, contribution_mm)
 }
@@ -811,7 +853,9 @@ pub struct TessellationResult {
     pub vertex_count: u32,
     pub triangle_count: u32,
     pub mesh_file_path: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub chord_tolerance_mm: f64,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub angle_tolerance_deg: f64,
 }
 
@@ -886,6 +930,7 @@ pub struct CADGraphNode {
     pub version_notes: Vec<VersionNote>,
     pub keywords: Vec<String>,
     pub embedding_hint: Option<String>,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub hotness_score: f32,
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
@@ -955,6 +1000,7 @@ pub struct CADGraphEdge {
     pub edge_id: u64,
     pub from_node: u64, pub to_node: u64,
     pub edge_type: CADEdgeType,
+    #[serde(deserialize_with = "crate::nan_null::one", default)]
     pub weight: f32,
     pub provenance: EdgeProvenance,
     pub created_by_step: Option<u32>,
@@ -1975,7 +2021,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         macro_rules! mk { ($ty:expr, $label:expr, $kw:expr, $path:expr) => {{ let id = node_id; nodes.push(CADGraphNode { node_id: id, node_type: $ty, content: $label, materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
         macro_rules! link { ($a:expr, $b:expr, $t:expr) => {{ edges.push(CADGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }}; }
         for b in &analysis.bodies { let id = mk!(CADNodeType::SolidBodyNode, format!("Body {} solid={} faces={} edges={} vertices={}", b.name, b.is_solid, b.face_count, b.edge_count, b.vertex_count), "body", format!("Body/{}", b.body_id)); body_nid.insert(b.body_id, id); if let Some(&p) = part_id_to_nid.get(&b.part_id) { link!(p, id, CADEdgeType::Contains); } }
-        for f in &analysis.faces { let id = mk!(CADNodeType::FaceNode, format!("Face {} {:?}", f.face_id, f.surface_type), "face", format!("Face/{}", f.face_id)); face_nid.insert(f.face_id, id); if let Some(&b) = body_nid.get(&f.body_id) { link!(b, id, CADEdgeType::Contains); } }
+        for f in &analysis.faces { let id = mk!(CADNodeType::FaceNode, format!("Face {} {:?}{}{}", f.face_id, f.surface_type, if f.area_mm2.is_finite() { format!(" area {:.3}mm²", f.area_mm2) } else { String::new() }, f.curvature.map(|c| format!(" curvature {c:.4}/mm")).unwrap_or_default()), "face", format!("Face/{}", f.face_id)); face_nid.insert(f.face_id, id); if let Some(&b) = body_nid.get(&f.body_id) { link!(b, id, CADEdgeType::Contains); } }
         for e in &analysis.edges { let id = mk!(CADNodeType::EdgeNode, format!("Edge {} {:?} {:.2}mm", e.edge_id, e.curve_type, e.length_mm), "edge", format!("Edge/{}", e.edge_id)); edge_nid.insert(e.edge_id, id); if let Some(&b) = body_nid.get(&e.body_id) { link!(b, id, CADEdgeType::Contains); } }
         for v in &analysis.vertices { let id = mk!(CADNodeType::VertexNode, format!("Vertex {} ({:.2},{:.2},{:.2})mm", v.vertex_id, v.position_mm[0], v.position_mm[1], v.position_mm[2]), "vertex", format!("Vertex/{}", v.vertex_id)); vert_nid.insert(v.vertex_id, id); }
         let mut seen_adj: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new(); let mut seen_bound: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
@@ -3630,7 +3676,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let faces: Vec<FaceInfo> = b.faces.iter().map(|f| {
         let pts: Vec<[f64; 3]> = f.edges.iter().filter_map(|eid| b.edges.iter().find(|e| e.id == *eid)).flat_map(|e| [e.v1, e.v2]).filter_map(|v| b.vertices.get(&v).copied()).collect();
         let c = if pts.is_empty() { [f64::NAN; 3] } else { let n = pts.len() as f64; [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n, pts.iter().map(|p| p[2]).sum::<f64>() / n] };
-        FaceInfo { face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, center_mm: f.centroid_mm.unwrap_or(c), adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
+        FaceInfo { curvature: if f.surface == "PLANE" { Some(0.0) } else { f.cylinder_radius_mm.filter(|r| *r > 0.0).map(|r| 1.0 / r) }, face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, center_mm: f.centroid_mm.unwrap_or(c), adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
     }).collect();
     let edges: Vec<CADEdgeInfo> = b.edges.iter().map(|e| CADEdgeInfo { edge_id: e.id, body_id: e.faces.first().and_then(|f| face_body.get(f)).copied().unwrap_or(0), curve_type: ct(&e.curve), length_mm: e.length.unwrap_or(f64::NAN), start_vertex_id: e.v1, end_vertex_id: e.v2, adjacent_face_ids: e.faces.clone(), ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = b.vertices.iter().map(|(id, p)| VertexInfo { vertex_id: *id, position_mm: *p, adjacent_edge_ids: vedges.get(id).cloned().unwrap_or_default() }).collect();
@@ -3671,7 +3717,10 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         gdt_frames.push(GDTFrame { frame_id: t.id, characteristic, tolerance_value_mm: t.value_mm, datum_references, applies_to_face_ids: t.faces.clone(), material_condition, projected_tolerance_zone: false, ..Default::default() });
     }
     notes.extend(pmi_unread.into_iter().map(|u| format!("PMI not read: {u}")));
-    let analysis = CADAnalysisResult { gdt_frames, analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
+    let head = step::header_file_name(&text).unwrap_or_default();
+    let stated = |i: usize| head.get(i).and_then(step::header_text);
+    // FILE_NAME(name, time_stamp, author, organisation, preprocessor, originating_system, authorisation)
+    let analysis = CADAnalysisResult { creation_date: stated(1), author: stated(2), cad_system: stated(5).or_else(|| stated(4)), gdt_frames, analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 

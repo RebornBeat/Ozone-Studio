@@ -130,6 +130,91 @@ mod volume_tests {
     }
 }
 
+/// The HEADER's FILE_NAME: time stamp, authors, organisations, preprocessor, originating system (2026-12-14: these were in the file and returned empty).
+pub fn header_file_name(text: &str) -> Option<Vec<Val>> {
+    let head = &text[..text.find("DATA;").unwrap_or(text.len())];
+    let at = head.find("FILE_NAME")? + "FILE_NAME".len();
+    let mut i = 0usize;
+    match tokenize_value(head[at..].trim_start().as_bytes(), &mut i) { Ok(Val::List(l)) => Some(l), _ => None }
+}
+
+/// The texts of a header value: a string, or the non-empty strings of a list.
+pub fn header_text(v: &Val) -> Option<String> {
+    let s = match v { Val::Str(s) => s.clone(), Val::List(l) => l.iter().filter_map(|x| if let Val::Str(s) = x { (!s.is_empty()).then(|| s.clone()) } else { None }).collect::<Vec<_>>().join(", "), _ => String::new() };
+    (!s.is_empty()).then_some(s)
+}
+
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn len3(a: [f64; 3]) -> f64 { dot3(a, a).sqrt() }
+
+/// Point of a (rational) B-spline at `t` (de Boor in homogeneous coordinates).
+fn de_boor(p: usize, knots: &[f64], cps: &[[f64; 4]], t: f64) -> [f64; 3] {
+    let mut k = p;
+    while k + 1 < cps.len() && t >= knots[k + 1] { k += 1; }
+    let mut d: Vec<[f64; 4]> = (0..=p).map(|j| cps[k - p + j]).collect();
+    for r in 1..=p { for j in (r..=p).rev() {
+        let (lo, hi) = (knots[j + k - p], knots[j + 1 + k - r]);
+        let a = if hi > lo { (t - lo) / (hi - lo) } else { 0.0 };
+        for c in 0..4 { d[j][c] = (1.0 - a) * d[j - 1][c] + a * d[j][c]; }
+    } }
+    let w = d[p][3];
+    [d[p][0] / w, d[p][1] / w, d[p][2] / w]
+}
+
+/// Length of a curve given as a function of its parameter: chords, halving until the sum stops changing (1 part in 10⁹).
+fn refine_length(f: impl Fn(f64) -> [f64; 3], a: f64, b: f64) -> f64 {
+    let sum = |n: usize| { let mut last = f(a); let mut s = 0.0; for i in 1..=n { let p = f(a + (b - a) * i as f64 / n as f64); s += len3(sub3(p, last)); last = p; } s };
+    let (mut n, mut s) = (64usize, sum(64));
+    while n < (1 << 22) { n *= 2; let next = sum(n); if (next - s).abs() <= 1e-9 * next.max(1e-12) { return next; } s = next; }
+    s
+}
+
+/// Length of the part of an edge's curve between its two vertices: LINE, CIRCLE, ELLIPSE, (rational) B-spline, and the 3D curve under
+/// SURFACE_CURVE / SEAM_CURVE. None = a curve form that is not evaluated, or a spline whose ends are not the edge's vertices.
+fn edge_length(ents: &BTreeMap<u64, Ent>, curve_id: u64, a: [f64; 3], b: [f64; 3], same_vertex: bool, same_sense: bool, k: f64) -> Option<f64> {
+    let get = |id: u64| ents.get(&id);
+    let c = get(curve_id)?;
+    let point = |id: u64| -> Option<[f64; 3]> { let v = nums(get(id)?.args.get(1)?); (v.len() == 3).then(|| [v[0] * k, v[1] * k, v[2] * k]) };
+    let num = |v: Option<&Val>| if let Some(Val::Num(x)) = v { Some(*x) } else { None };
+    if c.name == "SURFACE_CURVE" || c.name == "SEAM_CURVE" { return edge_length(ents, r(c.args.get(1)?)?, a, b, same_vertex, same_sense, k); }
+    if c.name == "LINE" { return Some(len3(sub3(b, a))); }
+    if c.name == "CIRCLE" || c.name == "ELLIPSE" {
+        let ax = get(r(c.args.get(1)?)?)?;
+        let dirv = |id: u64| -> Option<[f64; 3]> { let v = nums(get(id)?.args.get(1)?); if v.len() != 3 { return None; } let n = len3([v[0], v[1], v[2]]); (n > 0.0).then(|| [v[0] / n, v[1] / n, v[2] / n]) };
+        let o = point(r(ax.args.get(1)?)?)?;
+        let z = ax.args.get(2).and_then(r).and_then(dirv).unwrap_or([0.0, 0.0, 1.0]);
+        let mut x = ax.args.get(3).and_then(r).and_then(dirv).unwrap_or(if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] });
+        let along = dot3(x, z); for i in 0..3 { x[i] -= along * z[i]; } let n = len3(x); if n == 0.0 { return None; } for v in x.iter_mut() { *v /= n; }
+        let y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+        let ra = num(c.args.get(2))? * k; let rb = if c.name == "ELLIPSE" { num(c.args.get(3))? * k } else { ra };
+        let angle = |p: [f64; 3]| { let d = sub3(p, o); (dot3(d, y) / rb).atan2(dot3(d, x) / ra) };
+        let tau = std::f64::consts::TAU;
+        let (from, to) = if same_sense { (angle(a), angle(b)) } else { (angle(b), angle(a)) };
+        let mut sweep = (to - from).rem_euclid(tau); if same_vertex || sweep == 0.0 { sweep = tau; }
+        if c.name == "CIRCLE" { return Some(ra * sweep); }
+        return Some(refine_length(|t| [o[0] + ra * t.cos() * x[0] + rb * t.sin() * y[0], o[1] + ra * t.cos() * x[1] + rb * t.sin() * y[1], o[2] + ra * t.cos() * x[2] + rb * t.sin() * y[2]], from, from + sweep));
+    }
+    // B-spline: one instance (B_SPLINE_CURVE_WITH_KNOTS) or a complex one (curve + knots + rational weights)
+    let part = |n: &str| c.parts.iter().find(|p| p.0 == n).map(|p| p.1.as_slice());
+    let (degree, ctrl, mults, knot_values, weights) = if c.name == "B_SPLINE_CURVE_WITH_KNOTS" {
+        (num(c.args.get(1))?, refs(c.args.get(2)?), nums(c.args.get(6)?), nums(c.args.get(7)?), None)
+    } else {
+        let base = part("B_SPLINE_CURVE")?; let kn = part("B_SPLINE_CURVE_WITH_KNOTS")?;
+        (num(base.first())?, refs(base.get(1)?), nums(kn.first()?), nums(kn.get(1)?), part("RATIONAL_B_SPLINE_CURVE").and_then(|w| w.first()).map(nums))
+    };
+    let p = degree as usize;
+    let knots: Vec<f64> = knot_values.iter().zip(&mults).flat_map(|(v, m)| std::iter::repeat(*v).take(*m as usize)).collect();
+    let cps: Vec<[f64; 4]> = ctrl.iter().enumerate().map(|(i, id)| point(*id).map(|q| { let w = weights.as_ref().and_then(|w| w.get(i).copied()).unwrap_or(1.0); [q[0] * w, q[1] * w, q[2] * w, w] })).collect::<Option<Vec<_>>>()?;
+    if p == 0 || cps.len() <= p || knots.len() != cps.len() + p + 1 { return None; }
+    let (t0, t1) = (knots[p], knots[cps.len()]);
+    let (start, end) = (de_boor(p, &knots, &cps, t0), de_boor(p, &knots, &cps, t1));
+    let tol = 1e-6 * (1.0 + len3(sub3(b, a)));
+    let whole = (len3(sub3(start, a)) <= tol && len3(sub3(end, b)) <= tol) || (len3(sub3(start, b)) <= tol && len3(sub3(end, a)) <= tol);
+    if !whole { return None; }
+    Some(refine_length(|t| de_boor(p, &knots, &cps, t), t0, t1))
+}
+
 pub fn brep(text: &str) -> Brep {
     let (ents, parse_errors) = parse(text);
     let (k, unit) = unit_factor(&ents);
@@ -179,8 +264,12 @@ pub fn brep(text: &str) -> Brep {
                 edges.entry(ec_id).or_insert_with(|| {
                     let vp = |v: Option<&Val>| v.and_then(r).and_then(get).and_then(|vx| vx.args.get(1).and_then(r)).and_then(point);
                     let (v1, v2) = (ec.args.get(1).and_then(r).unwrap_or(0), ec.args.get(2).and_then(r).unwrap_or(0));
-                    let cn = ec.args.get(3).and_then(r).and_then(get).map(|c| names(c).into_iter().find(|n| n.ends_with("CURVE") || matches!(n.as_str(), "LINE" | "CIRCLE" | "ELLIPSE" | "PARABOLA" | "HYPERBOLA")).unwrap_or_else(|| names(c).join("+"))).unwrap_or_else(|| "Unrecognised".into());
-                    let length = if cn == "LINE" { match (vp(ec.args.get(1)), vp(ec.args.get(2))) { (Some(a), Some(c)) => Some(((a[0] - c[0]).powi(2) + (a[1] - c[1]).powi(2) + (a[2] - c[2]).powi(2)).sqrt()), _ => None } } else { None };
+                    // the curve's own type: a SURFACE_CURVE / SEAM_CURVE only wraps the 3D curve (2026-12-14: every wrapped edge was typed "Other")
+                    let mut curve = ec.args.get(3).and_then(r);
+                    while let Some(inner) = curve.and_then(get).filter(|c| c.name == "SURFACE_CURVE" || c.name == "SEAM_CURVE").and_then(|c| c.args.get(1).and_then(r)) { curve = Some(inner); }
+                    let cn = curve.and_then(get).map(|c| names(c).into_iter().find(|n| n.ends_with("CURVE") || matches!(n.as_str(), "LINE" | "CIRCLE" | "ELLIPSE" | "PARABOLA" | "HYPERBOLA")).unwrap_or_else(|| names(c).join("+"))).unwrap_or_else(|| "Unrecognised".into());
+                    let sense = !matches!(ec.args.get(4), Some(Val::Enum(e)) if e == "F");
+                    let length = match (vp(ec.args.get(1)), vp(ec.args.get(2)), ec.args.get(3).and_then(r)) { (Some(a), Some(c), Some(cid)) => edge_length(&ents, cid, a, c, v1 == v2, sense, k), _ => None };
                     StepEdge { id: ec_id, v1, v2, curve: cn, length, faces: vec![], uses: 0 }
                 });
             }
@@ -196,6 +285,11 @@ pub fn brep(text: &str) -> Brep {
     b.edges = edges.into_values().collect();
     // C4 (EDITED 2026-11-25): EXACT area of PLANE faces bounded only by LINE edges — Newell's polygon area of each loop (vertex positions in mm), outer minus holes
     let newell = |ids: &[u64]| -> Option<f64> { let p: Vec<[f64; 3]> = ids.iter().map(|v| b.vertices.get(v).copied()).collect::<Option<Vec<_>>>()?; if p.len() < 3 { return None; } let mut n = [0f64; 3]; for i in 0..p.len() { let (a, c) = (p[i], p[(i + 1) % p.len()]); n[0] += (a[1] - c[1]) * (a[2] + c[2]); n[1] += (a[2] - c[2]) * (a[0] + c[0]); n[2] += (a[0] - c[0]) * (a[1] + c[1]); } Some(0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()) };
+    // a cylinder's radius is stated on its surface whatever bounds the face (2026-12-14: it was kept only for a full band, so partial
+    // cylinders had no curvature)
+    for f in b.faces.iter_mut().filter(|f| f.surface == "CYLINDRICAL_SURFACE") {
+        f.cylinder_radius_mm = get(f.id).and_then(|e| e.args.get(2).and_then(r)).and_then(get).and_then(|s| if let Some(Val::Num(x)) = s.args.get(2) { Some(x * k) } else { None });
+    }
     for f in b.faces.iter_mut() {
         if f.surface != "PLANE" || f.loops.is_empty() || !f.loops.iter().all(|l| l.2) { continue; }
         let mut a = 0.0; let mut ok = true;
