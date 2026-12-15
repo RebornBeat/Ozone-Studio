@@ -1914,7 +1914,7 @@ async fn create_graph(
     run_judge: bool,
 ) -> ThreeDModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("curves", "Curve"), ("spatial_relationships", "SpatialRelationshipNode")]);
+    supplied_records::typed(&[("curves", "Curve"), ("spatial_relationships", "SpatialRelationshipNode"), ("compositor_trees", "CompositorNodeTree"), ("id_properties", "IDProperty")]);
     let supplied = supplied_records::records(&analysis, &["compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "speakers", "surfaces", "tracking_markers", "volumes", "unit_system"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();

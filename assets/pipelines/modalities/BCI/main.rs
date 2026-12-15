@@ -2060,6 +2060,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
             let b = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::RegionNode, format!("Region/{}", rc.region_b), format!("Region {}", rc.region_b));
             link(&mut edges, &mut edge_id, a, b, BCIEdgeType::PhysiologicallyConnects, serde_json::json!(rc.basis));
         }
+        // EVERY decoded component is a node, tied or not (2026-12-15: before, a CSP filter or an ERP component reached the graph only when a class / epoch tie was stated, so untied ones were lost)
+        for comp in &analysis.csp_components {
+            node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::CspFilterNode, format!("CSP/{}", comp.component_id), format!("CSP filter {} explained variance {} discriminability {} class {} weights {:?}", comp.component_index, comp.explained_variance, comp.discriminability, if comp.associated_class.is_empty() { "not stated" } else { comp.associated_class.as_str() }, comp.spatial_filter));
+        }
+        for comp in &analysis.erp_components {
+            node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::ERPComponentNode, format!("ERP/{}", comp.component_id), format!("Event-related component {} latency {} ms amplitude {} uV polarity {:?} distribution {:?} significance {}", comp.component_name, comp.latency_ms, comp.amplitude_uv, comp.polarity, comp.scalp_distribution, if comp.functional_significance.is_empty() { "not stated" } else { comp.functional_significance.as_str() }));
+        }
         // SpatialFilterOf: every CSP component states the class it is associated with
         for comp in analysis.csp_components.iter().filter(|c| !c.associated_class.is_empty()) {
             let f = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::CspFilterNode, format!("CSP/{}", comp.component_id), format!("CSP filter {} explained variance {}", comp.component_index, comp.explained_variance));
@@ -2083,7 +2090,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         }
         for e in &l.error_ties {
             let (Some(comp), Some(ep)) = (analysis.erp_components.iter().find(|c| c.component_id == e.erp_component_id), by(&nodes, format!("/MI/{}", e.epoch_id))) else { continue };
-            let cn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::ErrorPotentialNode, format!("ERP/{}", comp.component_id), format!("Event-related component {}", comp.component_id));
+            let cn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::ERPComponentNode, format!("ERP/{}", comp.component_id), format!("Event-related component {}", comp.component_id));   // same path as the node above: found, not duplicated
             link(&mut edges, &mut edge_id, cn, ep, BCIEdgeType::ErrorRelated, serde_json::json!("stated tie of the component to the epoch"));
         }
         for sf in &l.state_features {
