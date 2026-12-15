@@ -255,7 +255,7 @@ pub async fn run(cmd: Command) -> Result<bool, String> {
             Ok(true)
         }
         Command::StoreImport { args } => {
-            crate::store_import::cli(&args)?;
+            ozone_studio::store_import::cli(&args)?;
             Ok(true)
         }
         Command::Help => {
