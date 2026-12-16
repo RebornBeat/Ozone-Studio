@@ -2226,6 +2226,16 @@ async fn create_graph(
             hotness_score: 0.0,
             ..Default::default()
         });
+        // 2026-12-16: the model's interaction type (predict_interaction_type: proposed, then voted strength-N) goes BESIDE the stated one, never over it; only with judging on. The edge type below stays the stated one.
+        if run_judge {
+            let judged = executor.predict_interaction_type(ppi, &analysis.proteins).await;
+            if !matches!(judged, PPIType::Unknown) {
+                if let Some(n) = nodes.last_mut() {
+                    n.properties.insert("judged_interaction_type".to_string(), serde_json::json!(format!("{:?}", judged)));
+                    n.properties.insert("judged_interaction_type_basis".to_string(), serde_json::json!(format!("model-proposed and confirmed by the strength-N yes/no (site proteomics:interaction_type); the stated type is {:?}", ppi.interaction_type)));
+                }
+            }
+        }
 
         let directed_edge_type = match ppi.interaction_type {
             PPIType::Phosphorylation   => ProteomicsEdgeType::Phosphorylates,

@@ -1584,6 +1584,19 @@ async fn create_graph(
         edge_id += 1;
     }
 
+    // 2026-12-16: model labels (proposed, then voted strength-N) go BESIDE what the source states, never over it; only with judging on.
+    if run_judge {
+        for (target_id, label) in executor.infer_target_classifications(&analysis.targets).await {
+            let Some(&tnid) = target_node_map.get(&target_id) else { continue };
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == tnid) {
+                n.properties.insert("judged_class".to_string(), serde_json::json!(label));
+                n.properties.insert("judged_class_basis".to_string(), serde_json::json!("model-proposed and confirmed by the strength-N yes/no (site sonar:target_class); the stated classification is unchanged"));
+            }
+        }
+    }
+    let species_labels: HashMap<u64, String> = if run_judge { executor.identify_species_from_signatures(&analysis.acoustic_signatures).await.into_iter().collect() } else { HashMap::new() };
+    let layer_labels: HashMap<u64, String> = if run_judge { executor.classify_sub_bottom_layers(&analysis.sub_bottom_layers).await.into_iter().collect() } else { HashMap::new() };
+
     // ── ACOUSTIC SIGNATURE NODES ──
     for sig in &analysis.acoustic_signatures {
         let sid = node_id;
@@ -1599,6 +1612,12 @@ async fn create_graph(
             keywords: vec!["signature".into(), "acoustic".into()],
             hotness_score: 0.0, ..Default::default()
         });
+        if let Some(label) = species_labels.get(&sig.signature_id) {
+            if let Some(n) = nodes.last_mut() {
+                n.properties.insert("judged_species".to_string(), serde_json::json!(label));
+                n.properties.insert("judged_species_basis".to_string(), serde_json::json!("model-proposed and confirmed by the strength-N yes/no (site sonar:species_from_signature); the stated identified_species is unchanged"));
+            }
+        }
         // link signature → target
         if let Some(target_id) = sig.target_id {
             if let Some(&target_nid) = target_node_map.get(&target_id) {
@@ -1669,6 +1688,12 @@ async fn create_graph(
             keywords: vec!["sub-bottom".into(), "layer".into()],
             hotness_score: 0.0, ..Default::default()
         });
+        if let Some(label) = layer_labels.get(&layer.layer_id) {
+            if let Some(n) = nodes.last_mut() {
+                n.properties.insert("judged_material".to_string(), serde_json::json!(label));
+                n.properties.insert("judged_material_basis".to_string(), serde_json::json!("model-proposed and confirmed by the strength-N yes/no (site sonar:sub_bottom_layer); the stated inferred_material is unchanged"));
+            }
+        }
         edges.push(SonarGraphEdge { edge_id, from_node: root_id, to_node: lid, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
         // PenetratesTo (2026-12-02 ledger): a sub-bottom layer in the analysis is a depth the survey penetrated to

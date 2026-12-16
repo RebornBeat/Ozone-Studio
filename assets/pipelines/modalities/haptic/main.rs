@@ -2011,6 +2011,22 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         (ev.event_id, cid)
     }).collect();
 
+    // CONTACT TYPES the model proposes (2026-12-16), each already confirmed by a strength-N yes/no inside `classify_contact_events_llm`. Gated on the judge flag (no model call otherwise).
+    // The node keeps what the source stated; the judged type is added beside it, and where the two differ the content says so. An event with no node, or a type equal to the stated one, adds nothing.
+    if run_judge && !analysis.contact_events.is_empty() {
+        for (event_id, judged) in executor.classify_contact_events_llm(&analysis.contact_events).await {
+            let (Some(&(_, nid)), Some(ev)) = (contact_node_ids.iter().find(|x| x.0 == event_id), analysis.contact_events.iter().find(|e| e.event_id == event_id)) else { continue };
+            let (stated, judged_name) = (format!("{:?}", ev.contact_type), format!("{:?}", judged));
+            if stated == judged_name || matches!(judged, ContactType::Unknown) { continue; }
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == nid) {
+                if matches!(ev.contact_type, ContactType::Unknown) { n.content.push_str(&format!(" | judged contact type: {judged_name} (model-proposed, voted)")); }
+                else { n.content.push_str(&format!(" | judged contact type: {judged_name} (model-proposed, voted; the source states {stated})")); }
+                let kw = judged_name.to_lowercase();
+                if !n.keywords.contains(&kw) { n.keywords.push(kw); }
+            }
+        }
+    }
+
     // ── CONTACT PHASES ──
     let mut prev_phase_nid: Option<u64> = None;
     for phase in &analysis.contact_sequence {
@@ -2256,6 +2272,30 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         node_id += 1;
         (mc.candidate_id, mcid)
     }).collect();
+
+    // MATERIAL CANDIDATES the model proposes (2026-12-16): each already confirmed by a strength-N yes/no inside `identify_material_llm`; a candidate named like a stated one is not made twice.
+    // Gated on the judge flag. They are MaterialCandidateNodes whose content says they are model-proposed and voted; the stated list above is untouched.
+    if run_judge {
+        let stated_names: std::collections::HashSet<String> = analysis.material_identification.iter().map(|m| m.material_name.to_lowercase()).collect();
+        for (k, mc) in executor.identify_material_llm(&analysis).await.into_iter().enumerate() {
+            if mc.material_name.trim().is_empty() || stated_names.contains(&mc.material_name.to_lowercase()) { continue; }
+            let mcid = node_id;
+            nodes.push(HapticGraphNode {
+                node_id: mcid, node_type: HapticNodeType::MaterialCandidateNode,
+                content: format!("Material [{:?}]: {} (model-proposed, voted) E={:?}Pa", mc.category, mc.material_name, mc.youngs_modulus_estimate_pa),
+                material_name: Some(mc.material_name.clone()),
+                stiffness_n_per_mm: mc.youngs_modulus_estimate_pa.map(|e| (e / 1e6) as f32),
+                roughness_ra_um: mc.roughness_estimate_ra_um,
+                materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Material/proposed-{}", project_id, graph_id, k)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                keywords: vec!["material".into(), "model-proposed".into(), mc.material_name.to_lowercase(), format!("{:?}", mc.category).to_lowercase()],
+                hotness_score: 0.0, ..Default::default()
+            });
+            edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: mcid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+            edge_id += 1;
+            node_id += 1;
+        }
+    }
 
     // IdentifiesMaterial / CharacterizesMaterial (2026-12-02): only when the reference-material judgement said YES
     if let Some(ref tc) = analysis.texture_classification {

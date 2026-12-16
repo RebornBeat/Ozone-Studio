@@ -1917,6 +1917,30 @@ async fn create_graph(
         node_id += 1;
     }
 
+    // 2026-12-16: model labels (proposed, then voted strength-N) go BESIDE what the source states, never over it; only with judging on. The sound node has no property map, so the label rides in the content and a keyword.
+    if run_judge && !analysis.vocalizations.is_empty() {
+        for (voc_id, call_type, behaviour) in executor.classify_call_types_llm(&analysis.vocalizations).await {
+            let Some(&vnid) = voc_node_ids.get(&voc_id) else { continue };
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == vnid) {
+                n.content.push_str(&format!(" | judged call type: {call_type} (behavioural context: {behaviour}); model-proposed and confirmed by the strength-N yes/no (site sound:call_type), the stated call type is unchanged"));
+                n.keywords.push(format!("judged-call-type:{}", call_type.to_lowercase()));
+            }
+        }
+        // groups of vocalizations the model proposes to be ONE animal, each group confirmed as a group (site sound:same_individual): one SameIndividualAs edge per pair
+        for group in executor.infer_individual_identities(&analysis.vocalizations).await {
+            for (i, a) in group.iter().enumerate() {
+                for b in group.iter().skip(i + 1) {
+                    let (Some(&x), Some(&y)) = (voc_node_ids.get(a), voc_node_ids.get(b)) else { continue };
+                    let properties = HashMap::from([("basis".to_string(), serde_json::json!("model-proposed group of vocalizations from one individual, confirmed as a group by the strength-N yes/no (site sound:same_individual)"))]);
+                    edges.push(SoundGraphEdge { edge_id, from_node: x, to_node: y, edge_type: SoundEdgeType::SameIndividualAs, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
+        }
+        // species identification needs a bioacoustic context, which is an INPUT of the IdentifySpecies action and not a field of the analysis: none is stated here, so none is invented and the call is not made
+        supplied.push(("processing_notes".to_string(), serde_json::json!("species identification by the model was not run in the graph build: the analysis states no BioacousticContext, and none is invented")));
+    }
+
     // Sequential ordering of vocalizations (time-ordered)
     let mut sorted_vocs: Vec<(&Vocalization, u64)> = analysis.vocalizations.iter()
         .filter_map(|v| voc_node_ids.get(&v.vocalization_id).map(|&nid| (v, nid)))

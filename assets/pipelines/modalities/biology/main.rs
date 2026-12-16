@@ -89,6 +89,9 @@ pub enum BiologyModalityAction {
     CreateGraph {
         analysis: BiologyAnalysisResult,
         project_id: u64,
+        /// 2026-12-16: ask the model for pathway-pathway and disease-pathway relations (each voted on); default false: no model call is made
+        #[serde(default)]
+        judge: bool,
     },
     UpdateGraph {
         graph_id: u64,
@@ -1327,7 +1330,7 @@ Identify biological pathway interactions based on known biology.
 Pathways:
 {}
 
-Interaction types: SharedGene, CrossTalk, Sequential, Antagonistic, Synergistic, Regulatory
+Interaction types (exactly one of): Activates, Inhibits, UpstreamOf, DownstreamOf, CorrelatesWith
 
 Return ONLY valid JSON array:
 [{{"pathway_a": "id", "pathway_b": "id", "interaction_type": "TypeName"}}]"#,
@@ -1654,6 +1657,7 @@ fn map_bio_edge_str(s: &str) -> BiologyEdgeType {
         "MetabolizeVia"          => BiologyEdgeType::MetabolizeVia,
         "CatalyzedBy"            => BiologyEdgeType::CatalyzedBy,
         "UpstreamOf"             => BiologyEdgeType::UpstreamOf,
+        "DownstreamOf"           => BiologyEdgeType::DownstreamOf,
         "DownstreamOf"           => BiologyEdgeType::DownstreamOf,
         "SubstrateOf"            => BiologyEdgeType::SubstrateOf,
         "ProductOf"              => BiologyEdgeType::ProductOf,
@@ -2733,7 +2737,7 @@ async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
     Ok(())
 }
 
-async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResult, project_id: u64) -> BiologyModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResult, project_id: u64, run_judge: bool) -> BiologyModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["histology_features", "metabolic_reactions", "pathway_interactions", "protein_interaction_network", "regulatory_elements", "spatial_domains", "processing_notes"]);
     let graph_id = executor.generate_id();
@@ -3349,6 +3353,32 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         }
     }
 
+    // MODEL-PROPOSED RELATIONS (2026-12-16), each already confirmed by a strength-N yes/no inside its labeller. Gated on the judge flag: a graph built with judging off spends no model call.
+    // A pathway-pathway type that is not an edge type of this graph, and a name that matches no node, are kept as a note on the root node: nothing is invented, nothing is dropped silently.
+    let mut model_notes: Vec<String> = Vec::new();
+    if run_judge {
+        for (a, b, kind) in executor.infer_pathway_interactions_llm(&analysis.pathways).await {
+            let (Some(&from), Some(&to)) = (pathway_id_to_nid.get(&a), pathway_id_to_nid.get(&b)) else { model_notes.push(format!("pathway interaction {a} -{kind}-> {b}: an end is not a pathway of this graph")); continue };
+            if from == to { continue; }
+            if !matches!(kind.as_str(), "Activates" | "Inhibits" | "UpstreamOf" | "DownstreamOf" | "CorrelatesWith") { model_notes.push(format!("pathway interaction {a} -{kind}-> {b}: {kind} is not an edge type of this graph")); continue; }
+            let etype = map_bio_edge_str(&kind);
+            if edges.iter().any(|e| e.from_node == from && e.to_node == to && std::mem::discriminant(&e.edge_type) == std::mem::discriminant(&etype)) { continue; }
+            let properties = HashMap::from([("model_proposed_and_voted".to_string(), serde_json::json!("biology:pathway_interaction"))]);
+            edges.push(BiologyGraphEdge { edge_id, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+        for (pathway, disease) in executor.infer_disease_pathway_associations_llm(&analysis.pathways, &analysis.disease_associations).await {
+            let pw = analysis.pathways.iter().find(|p| p.name.eq_ignore_ascii_case(pathway.trim())).and_then(|p| pathway_id_to_nid.get(&p.pathway_id)).copied();
+            let ds = analysis.disease_associations.iter().find(|d| d.disease_name.eq_ignore_ascii_case(disease.trim())).and_then(|d| disease_id_to_nid.get(&d.association_id)).copied();
+            let (Some(pw_nid), Some(dn)) = (pw, ds) else { model_notes.push(format!("disease-pathway association \"{pathway}\" / \"{disease}\": no pathway or disease node has that name")); continue };
+            if edges.iter().any(|e| e.from_node == dn && e.to_node == pw_nid && matches!(e.edge_type, BiologyEdgeType::AssociatedWithDisease)) { continue; }
+            let properties = HashMap::from([("model_proposed_and_voted".to_string(), serde_json::json!("biology:disease_pathway"))]);
+            edges.push(BiologyGraphEdge { edge_id, from_node: dn, to_node: pw_nid, edge_type: BiologyEdgeType::AssociatedWithDisease, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+        if !model_notes.is_empty() { if let Some(r) = nodes.iter_mut().find(|n| n.node_id == root_id) { r.content.push_str(&format!(" | model-proposed relations not drawn: {}", model_notes.join("; "))); } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&BiologyGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -3473,8 +3503,8 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
             return Ok(BiologyModalityOutput { success: false, error: Some(format!("{} — received: {}", "biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        BiologyModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        BiologyModalityAction::CreateGraph { analysis, project_id, judge } => {
+            Ok(create_graph(&executor, analysis, project_id, judge).await)
         }
 
         BiologyModalityAction::UpdateGraph { graph_id, updates, project_id } => {
@@ -3735,7 +3765,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                 ecological_interactions,
                 ..Default::default()
             };
-            Ok(create_graph(&executor, analysis, 0).await)
+            Ok(create_graph(&executor, analysis, 0, false).await)
         }
 
         BiologyModalityAction::QueryGraph { graph_id, query } => {

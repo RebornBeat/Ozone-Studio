@@ -1359,6 +1359,11 @@ pub enum TextModalityAction {
         file_path: Option<String>,
     },
 
+    /// 2026-12-16: read a CoNLL / WNUT-17 token-label file (one token per line `token<TAB>label`, a blank line between sentences) and build the text graph with its GOLD entity spans:
+    /// what the annotators marked, not what is right. A token with several candidate labels keeps them all (the span is marked ambiguous, left for review); an orphan `I-` starts a span of its own;
+    /// a line with no label is kept and listed. Nothing is refused.
+    ReadConll { path: String, project_id: u64 },
+
     /// Create a graph from analysis results
     CreateGraph {
         analysis_result: TextAnalysisResult,
@@ -1547,6 +1552,9 @@ pub enum AnalysisDepth {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TextModalityOutput {
     pub success: bool,
+    /// 2026-12-16: what a native file reader says about its input (lines it kept without a label, spans left for review): never dropped, never an error
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader_notes: Option<Value>,
     pub error: Option<String>,
     /// a document held on the graph for editing: id, parts, and (Render) the text
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1693,6 +1701,7 @@ impl Default for TextModalityOutput {
             link_metrics: None,
             keyword_analysis: None,
             entity_reports: None,
+            reader_notes: None,
         }
     }
 }
@@ -3283,6 +3292,36 @@ impl TextModalityPipeline {
                     store_reused_analysis(&reuse_key, &text, &analysed);
                 }
                 analysed
+            }
+
+            TextModalityAction::ReadConll { path, project_id } => {
+                let raw = match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => return TextModalityOutput { success: false, error: Some(format!("cannot read {path}: {e}")), ..Default::default() } };
+                let corpus = conll::parse(&raw);
+                let (mut document, mut entities, mut words) = (String::new(), Vec::new(), 0usize);
+                let (mut ambiguous, mut orphans) = (Vec::new(), Vec::new());
+                for (si, s) in corpus.sentences.iter().enumerate() {
+                    let base = document.chars().count();
+                    words += s.tokens.len();
+                    for sp in s.spans() {
+                        let mut metadata = HashMap::new();
+                        metadata.insert("source".to_string(), serde_json::json!("gold annotation: what the annotators marked, not verified"));
+                        metadata.insert("annotation_type".to_string(), serde_json::json!(sp.entity_type));
+                        metadata.insert("sentence_index".to_string(), serde_json::json!(si));
+                        metadata.insert("ambiguous".to_string(), serde_json::json!(sp.ambiguous));
+                        metadata.insert("orphan_start".to_string(), serde_json::json!(sp.orphan_start));
+                        if sp.ambiguous { ambiguous.push(format!("sentence {si}: {:?} ({})", sp.text, sp.entity_type)); }
+                        if sp.orphan_start { orphans.push(format!("sentence {si}: {:?} ({})", sp.text, sp.entity_type)); }
+                        entities.push(Entity { text: sp.text.clone(), entity_type: EntityType::from_str(&sp.entity_type), start_offset: base + sp.start, end_offset: base + sp.end, metadata });
+                    }
+                    document.push_str(&s.text());
+                    document.push('\n');
+                }
+                let analysis = TextAnalysisResult { word_count: words, sentence_count: corpus.sentences.len(), paragraph_count: 0, character_count: document.chars().count(), entities, topics: Vec::new(), keywords: Vec::new(),
+                    structure: DocumentStructure { sections: Vec::new(), has_title: None, has_abstract: None, has_toc: None, document_type: DocumentType::Unknown }, language: None, sentiment: None, readability_score: None, readability_detail: None };
+                let mut out = self.create_graph(analysis, project_id, false, Vec::new()).await;
+                out.reader_notes = Some(serde_json::json!({ "reader": "conll", "lines_kept_without_a_label": corpus.gaps, "spans_with_several_candidate_labels": ambiguous, "spans_starting_on_an_I_label": orphans,
+                    "offsets": "character offsets in the sentences joined by one space, one sentence per line", "paragraphs": "not stated by the format: the count is 0 and means not stated" }));
+                out
             }
 
             TextModalityAction::CreateGraph {

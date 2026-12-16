@@ -2163,6 +2163,21 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         }
     }
 
+    // FEATURE RELATIONS (2026-12-16): the model proposes functional relations between features beyond the parent-child tree; the vote-guarded `infer_feature_relationships` keeps only the
+    // ones a strength-N yes/no confirmed. Gated on the judge flag: a graph built with judging off spends no model call. An end that is not a feature node, a self relation and a
+    // relation the graph already holds between the same two nodes are skipped.
+    if run_judge && analysis.features.len() > 1 {
+        for (from, to, etype, reason) in executor.infer_feature_relationships(&analysis.features).await {
+            let (Some(&a), Some(&b)) = (feat_id_to_nid.get(&from), feat_id_to_nid.get(&to)) else { continue };
+            if a == b || edges.iter().any(|e| e.from_node == a && e.to_node == b && std::mem::discriminant(&e.edge_type) == std::mem::discriminant(&etype)) { continue; }
+            let mut properties = HashMap::new();
+            properties.insert("reason".to_string(), serde_json::json!(reason));
+            properties.insert("model_proposed_and_voted".to_string(), serde_json::json!("cad:feature_relation"));
+            edges.push(CADGraphEdge { edge_id, from_node: a, to_node: b, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&CADGraph { graph_id, project_id, source_description: format!("{} {}", analysis.source_format, analysis.source_path.as_deref().unwrap_or("")), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -3824,7 +3839,15 @@ fn brep_into(name: &str, text: &str, k: usize, faces: &mut Vec<FaceInfo>, bodies
         }
         notes.push(format!("{name}: native BRep — shapes {:?}; {} surfaces; {} faces; {} stored triangulations (face areas are TESSELLATED approximations at the file's deflection; volume: see the shell notes){}", b.shape_counts, b.surfaces.len(), b.faces.len(), b.tri_areas.len(), if b.notes.is_empty() { String::new() } else { format!("; {}", b.notes.join("; ")) }));
         let st = |n: &str| { let base = n.trim_start_matches("TRIMMED(").trim_start_matches("OFFSET(").trim_end_matches(')'); match base { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised } };
-        for f in &b.faces { let s = f.surface.and_then(|i| b.surfaces.get(i - 1)); faces.push(FaceInfo { face_id: (k as u64 + 1) * 1_000_000 + f.index as u64, body_id: k as u64 + 1, surface_type: s.map(|x| st(&x.kind)).unwrap_or(SurfaceType::Unrecognised), area_mm2: f.area_mm2_tessellated.unwrap_or(f64::NAN), center_mm: [f64::NAN; 3], ..Default::default() }); }
+        if b.locations > 0 { notes.push(format!("{name}: {} Location(s) in the file: surface placements may be in local frames, so no face normal or axis is taken (parallel / perpendicular / concentric are not derived)", b.locations)); }
+        for f in &b.faces {
+            let s = f.surface.and_then(|i| b.surfaces.get(i - 1));
+            let kind = s.map(|x| st(&x.kind)).unwrap_or(SurfaceType::Unrecognised);
+            let placed = s.filter(|_| b.locations == 0).and_then(|x| x.origin.zip(x.axis));
+            // a plane has a normal; a cylinder / cone / torus has an axis (a sphere's centre has no direction)
+            let (normal, axis_origin, axis_dir) = match (&kind, placed) { (SurfaceType::Plane, Some((_, a))) => (Some(a), None, None), (SurfaceType::Cylinder | SurfaceType::Cone | SurfaceType::Torus, Some((o, a))) => (None, Some(o), Some(a)), _ => (None, None, None) };
+            faces.push(FaceInfo { face_id: (k as u64 + 1) * 1_000_000 + f.index as u64, body_id: k as u64 + 1, surface_type: kind, normal, axis_origin_mm: axis_origin, axis_direction: axis_dir, area_mm2: f.area_mm2_tessellated.unwrap_or(f64::NAN), center_mm: [f64::NAN; 3], ..Default::default() });
+        }
 }
 
 /// 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): a plain OpenCASCADE .brp file (CADDataSource::BREP / OCC) is read by the same native BRep reader the FCStd path uses
@@ -3846,7 +3869,7 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let r = iges::read(&text);
     if r.type_counts.is_empty() { return CADModalityOutput { success: false, error: Some(format!("{file_path}: no IGES directory entries found")), ..Default::default() }; }
     let st = |n: &str| match n { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised };
-    let mut faces: Vec<FaceInfo> = r.faces.iter().map(|f| FaceInfo { face_id: f.de, body_id: f.shell.unwrap_or(0), surface_type: st(&f.surface), area_mm2: f64::NAN, center_mm: [f64::NAN; 3], adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.iter().map(|(e, i)| e * 10_000 + *i as u64).collect(), ..Default::default() }).collect();
+    let mut faces: Vec<FaceInfo> = r.faces.iter().map(|f| FaceInfo { face_id: f.de, body_id: f.shell.unwrap_or(0), surface_type: st(&f.surface), area_mm2: f64::NAN, center_mm: [f64::NAN; 3], adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.iter().map(|(e, i)| e * 10_000 + *i as u64).collect(), normal: if f.surface == "PLANE" { f.placement.map(|p| p.1) } else { None }, axis_origin_mm: if matches!(f.surface.as_str(), "CYLINDRICAL_SURFACE" | "CONICAL_SURFACE" | "TOROIDAL_SURFACE") { f.placement.map(|p| p.0) } else { None }, axis_direction: if matches!(f.surface.as_str(), "CYLINDRICAL_SURFACE" | "CONICAL_SURFACE" | "TOROIDAL_SURFACE") { f.placement.map(|p| p.1) } else { None }, ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = r.vertices.iter().enumerate().map(|(i, p)| VertexInfo { vertex_id: i as u64 + 1, position_mm: *p, adjacent_edge_ids: vec![] }).collect();
     let mut notes = r.notes.clone(); notes.push(format!("engine: native IGES reader; entity types {:?}; {} solids; {} faces; unit ×{} → mm; edge ids = edge-list DE × 10000 + index", r.type_counts, r.solids, r.faces.len(), r.unit_to_mm));
     let mut bodies: Vec<SolidBodyInfo> = Vec::new();

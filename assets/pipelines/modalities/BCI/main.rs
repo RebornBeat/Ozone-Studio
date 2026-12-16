@@ -77,6 +77,9 @@ pub enum BCIModalityAction {
     CreateGraph {
         analysis: BCIAnalysisResult,
         project_id: u64,
+        /// 2026-12-16: run the labellers that propose a brain region or a decoded class (model proposals, strength-N voted); default false (no model call)
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new decoded commands
     UpdateGraph {
@@ -538,6 +541,12 @@ pub struct BCIStatedLinks {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BCIAnalysisResult {
+    /// 2026-12-16: the session this recording belongs to, as the SOURCE states it (never made up from a file name or a UI stream id)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// 2026-12-16: the latency window, in seconds, a command and its effect may be apart, as the source states it. A MEASURED closed-loop latency is not a window and is kept apart (`closed_loop_latency_ms`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_window_s: Option<f64>,
     pub analysis_id: u64,
     pub source_description: String,
     pub session_duration_sec: f32,
@@ -936,6 +945,9 @@ pub struct BCIGraphNode {
     pub accuracy: Option<f32>,
     pub mental_workload: Option<f32>,
     pub attention_level: Option<f32>,
+    /// 2026-12-16: what the source states about a node beyond the typed fields above (session id, time on the session clock, model-proposed and voted labels)
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
 
     // UNIVERSAL NODE FIELDS (Section B.2)
     pub provisional: bool,
@@ -1630,7 +1642,7 @@ fn map_bci_edge_str(s: &str) -> BCIEdgeType {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64) -> BCIModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64, run_judge: bool) -> BCIModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["electrode_labels", "impedances_kohm", "session_date", "subject_id", "command_accuracy", "information_transfer_rate_bpm", "closed_loop_latency_ms", "processing_notes"]);
     let graph_id = executor.generate_id();
@@ -2147,6 +2159,69 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         }
     }
 
+    // ── 2026-12-16: the declared node types that had no builder, the session producer, and the labellers that nothing called ──
+    {
+        let path_of = |nodes: &Vec<BCIGraphNode>, suffix: &str| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(suffix))).map(|n| n.node_id);
+        let base = format!("/Modalities/BCI/Project_{}/Graph_{}", project_id, graph_id);
+        // CSPComponentNode: the component as an entity (index, scores, class); the weights stay on the CspFilterNode it contains
+        for comp in &analysis.csp_components {
+            let id = node_id; node_id += 1;
+            nodes.push(BCIGraphNode { node_id: id, node_type: BCINodeType::CSPComponentNode, content: format!("CSP component {} explained variance {} discriminability {} class {}", comp.component_index, comp.explained_variance, comp.discriminability, if comp.associated_class.is_empty() { "not stated" } else { comp.associated_class.as_str() }),
+                materialized_path: Some(format!("{base}/CSPComponent/{}", comp.component_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["csp-component".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(BCIGraphEdge { edge_id, from_node: root_id, to_node: id, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            if let Some(f) = path_of(&nodes, &format!("/CSP/{}", comp.component_id)) { edges.push(BCIGraphEdge { edge_id, from_node: id, to_node: f, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+        }
+        // ErrorPotentialNode: one per STATED tie of an ERP component to an epoch (the occurrence of an error-related potential), derived from both
+        for e in &analysis.stated_links.error_ties {
+            let Some(comp) = analysis.erp_components.iter().find(|c| c.component_id == e.erp_component_id) else { continue };
+            let id = node_id; node_id += 1;
+            nodes.push(BCIGraphNode { node_id: id, node_type: BCINodeType::ErrorPotentialNode, content: format!("Error-related potential: component {} ({}) in epoch {}", comp.component_id, comp.component_name, e.epoch_id),
+                materialized_path: Some(format!("{base}/ErrorPotential/{}-{}", comp.component_id, e.epoch_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["error-potential".into(), comp.component_name.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+            edges.push(BCIGraphEdge { edge_id, from_node: root_id, to_node: id, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            for suffix in [format!("/ERP/{}", comp.component_id), format!("/MI/{}", e.epoch_id)] {
+                if let Some(t) = path_of(&nodes, &suffix) { edges.push(BCIGraphEdge { edge_id, from_node: id, to_node: t, edge_type: BCIEdgeType::DerivedFrom, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            }
+        }
+        // CrossModalCommandRef: a command STATES the nodes of another modality's graph it commands (`target_node_ids`); each is a placeholder the cross-modal link step resolves
+        for cmd in &analysis.bci_commands {
+            let Some(&cn) = cmd_node_ids.get(&cmd.command_id) else { continue };
+            let edge_type = match cmd.target_modality.as_str() { "control_system" | "wheelchair" | "drone" => BCIEdgeType::FeedsControlSystem, "avatar" | "3d" | "virtual_reality" => BCIEdgeType::Controls3DAvatar, _ => BCIEdgeType::CommandsKinematicJoint };
+            for target in &cmd.target_node_ids {
+                let id = node_id; node_id += 1;
+                let mut properties = HashMap::new();
+                properties.insert("target_modality".to_string(), serde_json::json!(cmd.target_modality));
+                properties.insert("target_node_id".to_string(), serde_json::json!(target));
+                properties.insert("resolved_by".to_string(), serde_json::json!("graph_crosslink (a judged link); until then this is only what the command states"));
+                nodes.push(BCIGraphNode { node_id: id, node_type: BCINodeType::CrossModalCommandRef, content: format!("Reference: node {} of a {} graph, commanded by command {}", target, cmd.target_modality, cmd.command_id),
+                    materialized_path: Some(format!("{base}/CommandTarget/{}/{}", cmd.command_id, target)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["cross-modal-ref".into(), cmd.target_modality.clone()], hotness_score: 0.0, properties, ..Default::default() });
+                edges.push(BCIGraphEdge { edge_id, from_node: cn, to_node: id, edge_type: edge_type.clone(), weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, ..Default::default() }); edge_id += 1;
+            }
+        }
+        // LABELLERS nothing called (model proposals, already vote-guarded): only for what the source did NOT state, and only when judging is on
+        if run_judge {
+            let unknown: Vec<NeuralSignal> = analysis.neural_signals.iter().filter(|s| s.electrode_location.is_none()).cloned().collect();
+            if !unknown.is_empty() {
+                for (sid, region) in executor.infer_brain_regions(&unknown).await {
+                    if let Some(n) = nodes.iter_mut().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Signal/{sid}")))) { n.properties.insert("judged_brain_region".to_string(), serde_json::json!(region)); n.content.push_str(&format!(" | brain region (model-proposed, voted): {region}")); }
+                }
+            }
+            let undecoded: Vec<MotorImageryEpoch> = analysis.motor_imagery_epochs.iter().filter(|e| e.decoded_label.is_none()).cloned().collect();
+            if !undecoded.is_empty() {
+                for (eid, label, _probabilities) in executor.classify_motor_imagery_epochs(&undecoded).await {   // the model's probabilities are not kept: a confidence number is not stored
+                    if let Some(n) = nodes.iter_mut().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/MI/{eid}")))) { n.properties.insert("judged_decoded_class".to_string(), serde_json::json!(label)); n.content.push_str(&format!(" | class (model-proposed, voted): {label}")); }
+                }
+            }
+        }
+        // SESSION PRODUCER: only what the source states. The session id and the stated latency window ride on every node; the node's own time goes beside them where it has one.
+        if analysis.session_id.is_some() || analysis.latency_window_s.is_some() {
+            for n in nodes.iter_mut() {
+                if let Some(sid) = &analysis.session_id { n.properties.insert("session_id".to_string(), serde_json::json!(sid)); }
+                if let Some(w) = analysis.latency_window_s { n.properties.insert("latency_window_s".to_string(), serde_json::json!(w)); }
+                if let Some(t) = n.timestamp_sec { n.properties.insert("timestamp_s".to_string(), serde_json::json!(t)); }
+            }
+        }
+    }
+
     // ── HOOK 3: OnEdgeCompletion → hotness ──
     let mut deg: HashMap<u64, u32> = HashMap::new();
     for e in &edges { *deg.entry(e.from_node).or_insert(0) += 1; *deg.entry(e.to_node).or_insert(0) += 1; }
@@ -2317,8 +2392,8 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             return Ok(BCIModalityOutput { success: false, error: Some(format!("{} — received: {}", "BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        BCIModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        BCIModalityAction::CreateGraph { analysis, project_id, judge } => {
+            Ok(create_graph(&executor, analysis, project_id, judge).await)
         }
 
         BCIModalityAction::UpdateGraph { graph_id, new_commands, project_id } => {

@@ -442,6 +442,10 @@ pub struct HyperspectralAnalysisResult {
     pub spatial_resolution_m: f32,
     #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub geo_extent: Option<[f64; 4]>,       // [min_lat, min_lon, max_lat, max_lon]
+    /// 2026-12-16: references to materials in another modality's graph (a chemistry molecule, a haptic material ...), each as the source STATES it: the target modality and a name or id.
+    /// Each becomes a CrossModalMaterialRef placeholder node; nothing is inferred into this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cross_modal_refs: Vec<serde_json::Value>,
     pub coordinate_reference: String,
     pub sensor: Option<String>,
     pub acquisition_date: Option<String>,
@@ -1753,9 +1757,10 @@ impl PipelineExecutor {
             run_judge: bool,
         ) -> HyperspectralModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("geo_region", "GeographicRegionNode"), ("chemical_maps", "ChemicalMapNode")]);
+    supplied_records::typed(&[("cross_modal_refs", "CrossModalMaterialRef"), ("geo_region", "GeographicRegionNode"), ("chemical_maps", "ChemicalMapNode")]);
     let mut supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
+    supplied.extend(analysis.cross_modal_refs.iter().map(|r| ("cross_modal_refs".to_string(), r.clone())));
     if let Some(e) = analysis.geo_extent { supplied.push(("geo_region".to_string(), serde_json::json!({ "min_lat": e[0], "min_lon": e[1], "max_lat": e[2], "max_lon": e[3], "coordinate_reference": analysis.coordinate_reference }))); }
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();
@@ -2040,6 +2045,24 @@ impl PipelineExecutor {
                     edges.push(HyperspectralGraphEdge { edge_id, from_node: sig_nid, to_node: nid, edge_type: HyperspectralEdgeType::MatchesEndmember, weight: lm.match_score, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
                     edge_id += 1;
                 }
+            }
+            // MATERIALS and CHEMICALS the model proposes (2026-12-16), each already confirmed by a strength-N yes/no inside its labeller. Gated on the judge flag: no model call otherwise.
+            // What the analysis states (`identified_materials`, `identified_chemicals`, `materials`, `chemical_components`) is untouched; the judged ones are added beside it, marked model-proposed.
+            if run_judge {
+                for (sig_id, materials, chemicals) in executor.identify_materials_from_signatures(&analysis.spectral_signatures).await {
+                    let Some(&(_, sig_nid)) = sig_node_ids.iter().find(|x| x.0 == sig_id) else { continue };
+                    let Some(sig) = analysis.spectral_signatures.iter().find(|s| s.signature_id == sig_id) else { continue };
+                    let new_m: Vec<&String> = materials.iter().filter(|m| !sig.identified_materials.iter().any(|s| s.eq_ignore_ascii_case(m))).collect();
+                    let new_c: Vec<&String> = chemicals.iter().filter(|c| !sig.identified_chemicals.iter().any(|s| s.eq_ignore_ascii_case(c))).collect();
+                    if new_m.is_empty() && new_c.is_empty() { continue; }
+                    if let Some(n) = nodes.iter_mut().find(|n| n.node_id == sig_nid) {
+                        n.content.push_str(&format!(" | judged materials {:?}, judged chemicals {:?} (model-proposed, voted)", new_m, new_c));
+                        for k in new_m.iter().chain(new_c.iter()) { let k = k.to_lowercase(); if !n.keywords.contains(&k) { n.keywords.push(k); } }
+                    }
+                }
+                let judged_components = executor.infer_chemical_components_from_analysis(&analysis).await;
+                let new_components: Vec<&String> = judged_components.iter().filter(|c| !analysis.chemical_components.iter().any(|s| s.chemical_name.eq_ignore_ascii_case(c))).collect();
+                if !new_components.is_empty() { if let Some(r) = nodes.iter_mut().find(|n| n.node_id == root_id) { r.content.push_str(&format!(" | judged chemical components {:?} (model-proposed, voted)", new_components)); } }
             }
             // SimilarSpectralCurve (2026-12-03, JUDGED): each signature's NEAREST other signature by spectral angle (same wavelengths only) is nominated
             if run_judge {

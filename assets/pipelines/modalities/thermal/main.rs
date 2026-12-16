@@ -2200,6 +2200,25 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         edge_id += 1; node_id += 1;
     }
 
+    // 2026-12-16: model labels (proposed, then voted strength-N) go BESIDE what the source states, never over it; only with judging on. The thermal node has no property map, so the label rides in the content and a keyword.
+    // The analysis states no scene context, so none is invented: the hotspot classifier gets the empty context.
+    if run_judge {
+        let mut notes: Vec<(u64, String, String)> = Vec::new();
+        for (hs_id, label) in executor.classify_hotspots_llm(&analysis.hotspots, "").await {
+            if let Some(&(_, nid)) = hotspot_node_ids.iter().find(|(id, _)| *id == hs_id) { notes.push((nid, format!(" | judged hotspot class: {label}; model-proposed and confirmed by the strength-N yes/no (site thermal:hotspot_class), the stated classification is unchanged"), format!("judged-hotspot-class:{}", label.to_lowercase()))); }
+        }
+        for (zone_id, label) in executor.classify_material_zones_llm(&analysis.material_zones).await {
+            if let Some(&(_, nid)) = mat_node_ids.iter().find(|(id, _)| *id == zone_id) { notes.push((nid, format!(" | judged material: {label}; model-proposed and confirmed by the strength-N yes/no (site thermal:material_zone), the stated inferred_material is unchanged"), format!("judged-material:{}", label.to_lowercase()))); }
+        }
+        for (sig_id, label) in executor.interpret_biological_signatures_llm(&analysis.biological_signatures).await {
+            let suffix = format!("/BioSig/{sig_id}");
+            if let Some(nid) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) { notes.push((nid, format!(" | judged biological interpretation: {label}; model-proposed and confirmed by the strength-N yes/no (site thermal:biological_signature)"), "judged-biological-interpretation".to_string())); }
+        }
+        for (nid, text, kw) in notes {
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == nid) { n.content.push_str(&text); n.keywords.push(kw); }
+        }
+    }
+
     // ── HEAT SOURCE NODES ──
     for hs in &analysis.heat_sources {
         let hsid = node_id;

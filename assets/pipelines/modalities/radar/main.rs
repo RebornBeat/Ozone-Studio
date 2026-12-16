@@ -2102,6 +2102,18 @@ async fn create_graph(
         node_id += 1;
     }
 
+    // 2026-12-16: the model's target classes (infer_target_classifications: proposed, then voted strength-N) go BESIDE the stated `classification`, never over it; only with judging on.
+    if run_judge {
+        for (target_id, label) in executor.infer_target_classifications(&analysis.targets).await {
+            let Some(&(_, nid)) = target_node_ids.iter().find(|(tid, _)| *tid == target_id) else { continue };
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == nid) {
+                n.properties.insert("judged_class".to_string(), serde_json::json!(label));
+                n.properties.insert("judged_class_basis".to_string(), serde_json::json!("model-proposed and confirmed by the strength-N yes/no (site radar:target_class); the stated classification is unchanged"));
+            }
+        }
+    }
+    let material_labels: HashMap<u64, String> = if run_judge { executor.infer_material_identities(&analysis.material_signatures).await.into_iter().collect() } else { HashMap::new() };
+
     // ── MATERIAL SIGNATURE NODES ──
     for sig in &analysis.material_signatures {
         let sid = node_id;
@@ -2125,6 +2137,12 @@ async fn create_graph(
             provenance: EdgeProvenance::DerivedFromPrompt,
             ..Default::default()
         });
+        if let Some(label) = material_labels.get(&sig.signature_id) {
+            if let Some(n) = nodes.last_mut() {
+                n.properties.insert("judged_material".to_string(), serde_json::json!(label));
+                n.properties.insert("judged_material_basis".to_string(), serde_json::json!("model-proposed and confirmed by the strength-N yes/no (site radar:material); the stated inferred_material is unchanged"));
+            }
+        }
         // Link material → target
         if let Some((_, target_nid)) = target_node_ids
             .iter()

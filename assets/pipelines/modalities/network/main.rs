@@ -84,6 +84,9 @@ pub enum NetworkModalityAction {
     CreateGraph {
         analysis: NetworkAnalysisResult,
         project_id: u64,
+        /// 2026-12-16: ask the model for host classes and security zones (each voted on); default false: no model call is made
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new scan/flow data
     UpdateGraph {
@@ -2001,7 +2004,7 @@ fn map_net_edge_str(s: &str) -> NetworkEdgeType {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResult, project_id: u64) -> NetworkModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResult, project_id: u64, run_judge: bool) -> NetworkModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["resilience_metrics", "processing_notes", "as_paths", "network_segments", "overlay_networks", "wireless_aps", "capture_timestamp", "capture_duration_sec", "total_bytes_captured"]);
     let graph_id = executor.generate_id();
@@ -2582,6 +2585,55 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         }
     }
 
+    // HOST CLASSES and SECURITY ZONES the model proposes (2026-12-16), each already confirmed by a strength-N yes/no inside its labeller. Gated on the judge flag: no model call otherwise.
+    // The host node keeps the type and criticality the source stated; the judged ones are added beside them in its content and keywords, never over them. A subnet the source already
+    // places in a stated zone is left alone; any other gets a SecurityZoneNode made for the zone name (one per name), the subnet joined to it by InSecurityZone.
+    if run_judge && !analysis.hosts.is_empty() {
+        for (host_id, host_type, criticality) in executor.classify_hosts_llm(&analysis.hosts).await {
+            let (Some(&hnid), Some(host)) = (host_id_to_nid.get(&host_id), analysis.hosts.iter().find(|h| h.host_id == host_id)) else { continue };
+            let (stated_t, stated_c, judged_t, judged_c) = (format!("{:?}", host.host_type), format!("{:?}", host.criticality), format!("{:?}", host_type), format!("{:?}", criticality));
+            let mut said: Vec<String> = Vec::new();
+            if judged_t != "Unknown" && judged_t != stated_t { said.push(if stated_t == "Unknown" { format!("judged host type {judged_t}") } else { format!("judged host type {judged_t}; the source states {stated_t}") }); }
+            if judged_c != "Unknown" && judged_c != stated_c { said.push(if stated_c == "Unknown" { format!("judged criticality {judged_c}") } else { format!("judged criticality {judged_c}; the source states {stated_c}") }); }
+            if said.is_empty() { continue; }
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == hnid) {
+                n.content.push_str(&format!(" | {} (model-proposed, voted)", said.join("; ")));
+                for k in [format!("judged-{}", judged_t.to_lowercase()), format!("judged-criticality-{}", judged_c.to_lowercase())] { if !n.keywords.contains(&k) { n.keywords.push(k); } }
+            }
+        }
+    }
+    if run_judge && !analysis.subnets.is_empty() {
+        let in_stated_zone: std::collections::HashSet<u64> = analysis.security_zones.iter().flat_map(|z| z.subnet_ids.iter().copied()).collect();
+        let mut proposed_zone_nid: HashMap<String, u64> = HashMap::new();
+        for (subnet_id, zone_name, trust) in executor.identify_security_zones_llm(&analysis.subnets, &analysis.hosts).await {
+            let Some(&sn_nid) = subnet_id_to_nid.get(&subnet_id) else { continue };
+            if in_stated_zone.contains(&subnet_id) || zone_name.trim().is_empty() { continue; }
+            let key = zone_name.trim().to_lowercase();
+            let znid = match proposed_zone_nid.get(&key) {
+                Some(&z) => z,
+                None => {
+                    let z = node_id;
+                    node_id += 1;
+                    nodes.push(NetworkGraphNode {
+                        node_id: z, node_type: NetworkNodeType::SecurityZoneNode,
+                        content: format!("Zone: {} [{:?}] (model-proposed, voted)", zone_name.trim(), trust),
+                        is_internal: Some(matches!(trust, TrustLevel::Internal | TrustLevel::Trusted)),
+                        materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Zone/proposed-{}", project_id, graph_id, proposed_zone_nid.len())),
+                        provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                        keywords: vec!["security-zone".into(), "model-proposed".into(), key.clone(), format!("{:?}", trust).to_lowercase()],
+                        hotness_score: 0.0, ..Default::default()
+                    });
+                    edges.push(NetworkGraphEdge { edge_id, from_node: root_id, to_node: z, edge_type: NetworkEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+                    edge_id += 1;
+                    proposed_zone_nid.insert(key, z);
+                    z
+                }
+            };
+            edges.push(NetworkGraphEdge { edge_id, from_node: sn_nid, to_node: znid, edge_type: NetworkEdgeType::InSecurityZone, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&NetworkGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, zero_shot_relations: vec![], zero_shot_rejected: vec![], version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
@@ -3149,8 +3201,8 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
             return Ok(NetworkModalityOutput { success: false, error: Some(format!("{} — received: {}", "network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        NetworkModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        NetworkModalityAction::CreateGraph { analysis, project_id, judge } => {
+            Ok(create_graph(&executor, analysis, project_id, judge).await)
         }
 
         NetworkModalityAction::UpdateGraph { graph_id, updates, project_id } => {
