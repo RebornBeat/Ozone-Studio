@@ -1583,8 +1583,10 @@ async fn persist_cad_graph(graph: &mut CADGraph) -> Result<(), String> {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, project_id: u64, run_judge: bool) -> CADModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("sketch_constraints", "SketchConstraintNode"), ("drawing_annotations", "DrawingAnnotationNode")]);
-    let supplied = supplied_records::records(&analysis, &["processing_notes", "author", "cad_system", "creation_date", "drawing_annotations", "sketch_constraints", "is_assembly"]);
+    supplied_records::typed(&[("joint_geometry", "JointGeometryNode"), ("sketch_constraints", "SketchConstraintNode"), ("drawing_annotations", "DrawingAnnotationNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["processing_notes", "author", "cad_system", "creation_date", "drawing_annotations", "sketch_constraints", "is_assembly"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    for c in &analysis.assembly_constraints { if matches!(c.constraint_type, AssemblyConstraintType::GearMate { .. } | AssemblyConstraintType::RackPinion { .. } | AssemblyConstraintType::ScrewMate { .. }) { if let Ok(v) = serde_json::to_value(c) { supplied.push(("joint_geometry".to_string(), v)); } } }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<CADGraphNode> = Vec::new();

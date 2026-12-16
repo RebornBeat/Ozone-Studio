@@ -715,6 +715,9 @@ pub struct IMUAnalysisResult {
     /// several sensors: one analysis per stream (the fields of this result then describe none of them alone)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stream_analyses: Vec<IMUAnalysisResult>,
+    /// 2026-12-16: the body segments the sensors are worn on, where a body model was stated
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body_segments: Vec<BodySegment>,
     pub analysis_id: u64,
     pub source_description: String,
     pub sensor_model: IMUSensorModel,
@@ -1669,8 +1672,10 @@ fn map_imu_edge_str(s: &str) -> IMUEdgeType {
 async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64, judge_near_ties: bool) -> IMUModalityOutput {
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
     // 2026-12-15: the mean magnetic field vector (the magnetometer observation) is a MagneticFieldNode, not a generic record
-    supplied_records::typed(&[("mag_mean", "MagneticFieldNode")]);
-    let supplied = supplied_records::records(&analysis, &["stride_length_m", "overall_grms", "ahrs_output", "stream_analyses", "accel_mean", "mag_mean", "peak_gyro_dps", "estimated_gravity", "dead_reckoning_error_m", "processing_notes"]);
+    supplied_records::typed(&[("body_segment", "BodySegmentNode"), ("mag_mean", "MagneticFieldNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["stride_length_m", "overall_grms", "ahrs_output", "stream_analyses", "accel_mean", "mag_mean", "peak_gyro_dps", "estimated_gravity", "dead_reckoning_error_m", "processing_notes"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    for seg in &analysis.body_segments { if let Ok(v) = serde_json::to_value(seg) { supplied.push(("body_segment".to_string(), v)); } }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<IMUGraphNode> = Vec::new();
@@ -3058,7 +3063,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 }
             }
 
-            let analysis = IMUAnalysisResult { joint_angle_estimates: joint_angles, ..Default::default() };
+            let analysis = IMUAnalysisResult { joint_angle_estimates: joint_angles, body_segments: body_model.segments.clone(), ..Default::default() };
             Ok(IMUModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 

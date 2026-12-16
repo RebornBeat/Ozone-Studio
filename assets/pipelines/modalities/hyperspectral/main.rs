@@ -1737,8 +1737,10 @@ impl PipelineExecutor {
             run_judge: bool,
         ) -> HyperspectralModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("chemical_maps", "ChemicalMapNode")]);
-    let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
+    supplied_records::typed(&[("geo_region", "GeographicRegionNode"), ("chemical_maps", "ChemicalMapNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    if let Some(e) = analysis.geo_extent { supplied.push(("geo_region".to_string(), serde_json::json!({ "min_lat": e[0], "min_lon": e[1], "max_lat": e[2], "max_lon": e[3], "coordinate_reference": analysis.coordinate_reference }))); }
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();
             let mut nodes: Vec<HyperspectralGraphNode> = Vec::new();

@@ -366,6 +366,13 @@ pub struct SonarAnalysisResult {
     // ACOUSTIC SIGNATURES
     pub acoustic_signatures: Vec<AcousticSignature>,
 
+    /// 2026-12-16: synthetic-aperture image products (from the SAS action or supplied)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sas_images: Vec<SASImageResult>,
+    /// 2026-12-16: side-scan stripes as the source states them (the XTF reader counts its packets and does not decode them yet)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_scan_stripes: Vec<serde_json::Value>,
+
     // SUB-BOTTOM
     pub sub_bottom_layers: Vec<SubBottomLayer>,
     pub subsurface_features: Vec<SubsurfaceFeature>,
@@ -1432,8 +1439,12 @@ async fn create_graph(
     project_id: u64, run_judge: bool
 ) -> SonarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("subsurface_features", "SubsurfaceFeatureNode")]);
-    let supplied = supplied_records::records(&analysis, &["adcp", "sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
+    supplied_records::typed(&[("sas_patches", "SASImagePatch"), ("side_scan_stripes", "SideScanStripe"), ("platform_position", "GeographicLocation"), ("subsurface_features", "SubsurfaceFeatureNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["adcp", "sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    supplied.extend(analysis.side_scan_stripes.iter().map(|v| ("side_scan_stripes".to_string(), v.clone())));
+    for img in &analysis.sas_images { if let Ok(v) = serde_json::to_value(img) { supplied.push(("sas_patches".to_string(), v)); } }
+    if let Some(p) = analysis.platform_data.as_ref().filter(|p| p.position != (0.0, 0.0, 0.0)) { supplied.push(("platform_position".to_string(), serde_json::json!({ "position_as_stated": p.position, "platform_type": p.platform_type }))); }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SonarGraphNode> = Vec::new();
@@ -2035,6 +2046,7 @@ fn results_as_analysis(mut out: SonarModalityOutput) -> SonarModalityOutput {
     let mut a = SonarAnalysisResult::default();
     let mut any = false;
     if let Some(v) = &out.bathymetry { a.bathymetry = Some(v.clone()); any = true; }
+    if let Some(v) = &out.sas_image { a.sas_images.push(v.clone()); any = true; }
     if let Some(v) = &out.signature_result { a.acoustic_signatures.push(v.clone()); any = true; }
     if let Some(v) = &out.propagation_model { a.propagation_model = Some(v.clone()); any = true; }
     if any { out.analysis = Some(a); }

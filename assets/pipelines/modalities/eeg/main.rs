@@ -2315,8 +2315,10 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<EEGGraph, String> {
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
-    supplied_records::typed(&[("epochs", "Epoch"), ("connectivity", "Connectivity")]);
-    let supplied = supplied_records::records(&analysis, &["recording_id", "epochs", "connectivity", "num_samples"]);
+    supplied_records::typed(&[("erp", "ERP"), ("epochs", "Epoch"), ("connectivity", "Connectivity")]);
+    let mut supplied = supplied_records::records(&analysis, &["recording_id", "epochs", "connectivity", "num_samples"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    if let Some(items) = analysis.metadata.get("erp").and_then(|v| v.as_array()) { for erp in items { supplied.push(("erp".to_string(), erp.clone())); } }
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 

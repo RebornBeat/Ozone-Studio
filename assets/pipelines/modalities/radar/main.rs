@@ -310,6 +310,11 @@ pub struct RadarAnalysisResult {
     // PROCESSED PRODUCTS
     pub range_doppler_map: Option<RangeDopplerMap>,
     pub sar_images: Vec<SARImageResult>,
+    /// 2026-12-16: antenna beam patterns and interference sources, each as the source states it
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beam_patterns: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interference_sources: Vec<serde_json::Value>,
     pub pulse_compressed_profiles: Vec<RangeProfile>,
 
     // DETECTIONS AND TRACKS
@@ -1565,8 +1570,12 @@ async fn create_graph(
     run_judge: bool,
 ) -> RadarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("polarimetric_decompositions", "PolarimetricDecompositionNode")]);
-    let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz", "vital_signs", "bandwidth_hz", "pulse_duration_us", "processing_notes"]);
+    supplied_records::typed(&[("sar_patches", "SARImagePatch"), ("beam_patterns", "BeamPattern"), ("interference_sources", "InterferenceSource"), ("polarimetric_decompositions", "PolarimetricDecompositionNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz", "vital_signs", "bandwidth_hz", "pulse_duration_us", "processing_notes"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    for sar in &analysis.sar_images { for f in &sar.detected_features { supplied.push(("sar_patches".to_string(), serde_json::json!({ "image_id": sar.image_id, "feature": f }))); } }
+    supplied.extend(analysis.beam_patterns.iter().map(|v| ("beam_patterns".to_string(), v.clone())));
+    supplied.extend(analysis.interference_sources.iter().map(|v| ("interference_sources".to_string(), v.clone())));
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<RadarGraphNode> = Vec::new();

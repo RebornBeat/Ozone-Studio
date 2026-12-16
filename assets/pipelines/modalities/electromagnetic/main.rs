@@ -1666,8 +1666,12 @@ mod periodogram_tests {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64, run_judge: bool) -> EMModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("unclassified_signals", "UnclassifiedSignalNode"), ("multipath_components", "MultipathComponentNode"), ("interference_sources", "InterferenceSourceNode")]);
-    let supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals", "multipath_components", "noise_floor_db", "dynamic_range_db", "peak_signal_db", "capture_start_utc", "capture_duration_sec", "platform_location", "processing_notes"]);
+    supplied_records::typed(&[("frequency_allocations", "FrequencyAllocationNode"), ("unclassified_signals", "UnclassifiedSignalNode"), ("multipath_components", "MultipathComponentNode"), ("interference_sources", "InterferenceSourceNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals", "multipath_components", "noise_floor_db", "dynamic_range_db", "peak_signal_db", "capture_start_utc", "capture_duration_sec", "platform_location", "processing_notes"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    { let mut by: std::collections::BTreeMap<String, Vec<u64>> = std::collections::BTreeMap::new();
+      for b in &analysis.frequency_occupancy { if let Some(a) = b.allocation.as_ref().filter(|a| !a.trim().is_empty()) { by.entry(a.clone()).or_default().push(b.band_id); } }
+      for (allocation, bands) in by { supplied.push(("frequency_allocations".to_string(), serde_json::json!({ "allocation": allocation, "stated_on_band_ids": bands }))); } }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<EMGraphNode> = Vec::new();

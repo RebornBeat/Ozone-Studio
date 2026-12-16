@@ -1950,8 +1950,10 @@ mod force_torque_tests {
 async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool) -> HapticModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     // 2026-12-16: each torque profile (a torque-vs-time curve of one axis, carried whole) is a TorqueProfileNode, not an untyped record
-    supplied_records::typed(&[("torque_profiles", "TorqueProfileNode")]);
-    let supplied = supplied_records::records(&analysis, &["measured", "max_contact_area_mm2", "peak_torque_nm", "mean_normal_force_n", "slip_ratio", "material_stiffness_n_per_mm", "processing_notes", "compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles", "mean_contact_pressure_pa", "pressure_distribution", "mean_total_force_n"]);
+    supplied_records::typed(&[("sensor_geometry", "SensorGeometryNode"), ("torque_profiles", "TorqueProfileNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["measured", "max_contact_area_mm2", "peak_torque_nm", "mean_normal_force_n", "slip_ratio", "material_stiffness_n_per_mm", "processing_notes", "compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles", "mean_contact_pressure_pa", "pressure_distribution", "mean_total_force_n"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    if !matches!(analysis.sensor_model, TactileSensorModel::Unknown) { if let Ok(v) = serde_json::to_value(&analysis.sensor_model) { supplied.push(("sensor_geometry".to_string(), serde_json::json!({ "sensor_model": v }))); } }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<HapticGraphNode> = Vec::new();

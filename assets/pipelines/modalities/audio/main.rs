@@ -2773,8 +2773,10 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<AudioGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("chords", "Chord"), ("audio_events", "Event")]);
-    let supplied = supplied_records::records(&analysis, &["bit_depth", "audio_events", "energy_curve", "genre", "instruments", "valence_curve", "absent", "loudness_lufs", "metadata", "chords", "quality", "dynamic_range_db"]);
+    supplied_records::typed(&[("words", "Word"), ("chords", "Chord"), ("audio_events", "Event")]);
+    let mut supplied = supplied_records::records(&analysis, &["bit_depth", "audio_events", "energy_curve", "genre", "instruments", "valence_curve", "absent", "loudness_lufs", "metadata", "chords", "quality", "dynamic_range_db"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    if let Some(tr) = &analysis.transcription { for w in &tr.words { if let Ok(v) = serde_json::to_value(w) { supplied.push(("words".to_string(), v)); } } }
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 

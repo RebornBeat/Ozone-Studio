@@ -330,6 +330,12 @@ pub struct RawWaveform {
 pub struct SoundAnalysisResult {
     pub analysis_id: u64,
     pub source_description: String,
+    /// 2026-12-16: when the recording was made, as the source states it (never the file's modification time)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    /// 2026-12-16: where it was made, [latitude, longitude], as the source states it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_position: Option<[f64; 2]>,
     pub recording_duration_sec: f32,
     pub sample_rate_hz: u32,
     pub channel_count: u32,
@@ -1619,8 +1625,11 @@ async fn create_graph(
     run_judge: bool,
 ) -> SoundReconstructionOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("background_events", "BackgroundEventNode")]);
-    let supplied = supplied_records::records(&analysis, &["background_events", "channel_count", "processing_notes"]);
+    supplied_records::typed(&[("temporal_context", "TemporalContextNode"), ("recording_position_record", "GeographicLocationNode"), ("background_events", "BackgroundEventNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["background_events", "channel_count", "processing_notes"]);
+    // 2026-12-16: declared node types whose data this analysis already carries
+    if let Some(t) = analysis.recorded_at.as_ref().filter(|t| !t.trim().is_empty()) { supplied.push(("temporal_context".to_string(), serde_json::json!({ "recorded_at": t }))); }
+    if let Some(p) = analysis.recording_position { supplied.push(("recording_position_record".to_string(), serde_json::json!({ "latitude": p[0], "longitude": p[1] }))); }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SoundGraphNode> = Vec::new();
