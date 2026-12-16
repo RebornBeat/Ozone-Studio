@@ -3272,6 +3272,31 @@ async fn create_graph(
 
     // If we have proof analysis, create step nodes
     if let Some(proof) = &analysis.proof_analysis {
+        // 2026-12-16: the proof's own stated facts that had no node: the technique and content keywords on the root; every axiom, theorem and definition it names as a node of its own
+        // (those node types were declared and only matched on). A step is linked to one only where the step's OWN text names it (case-insensitive): stated evidence, never a guess.
+        if let Some(rn) = nodes.iter_mut().find(|n| n.node_id == root_node_id) {
+            rn.properties.insert("proof_technique".to_string(), serde_json::to_value(&proof.proof_technique).unwrap_or(Value::Null));
+            rn.properties.insert("content_keywords".to_string(), serde_json::to_value(&proof.content_keywords).unwrap_or(Value::Null));
+        }
+        let mut cited: Vec<(u64, String)> = Vec::new();
+        for ax in &proof.axioms_used {
+            let id = node_id_counter; node_id_counter += 1;
+            nodes.push(MathGraphNode { node_id: id, node_type: MathGraphNodeType::Axiom, label: ax.name.clone(), content: ax.statement.clone(), step_number: None, properties: HashMap::from([("system".to_string(), serde_json::to_value(&ax.system).unwrap_or(Value::Null))]), annotations: vec![] });
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_node_id, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            cited.push((id, ax.name.clone()));
+        }
+        for th in &proof.theorems_used {
+            let id = node_id_counter; node_id_counter += 1;
+            nodes.push(MathGraphNode { node_id: id, node_type: MathGraphNodeType::Theorem, label: th.name.clone(), content: th.statement.clone().unwrap_or_else(|| th.name.clone()), step_number: None, properties: HashMap::from([("source".to_string(), serde_json::to_value(&th.source).unwrap_or(Value::Null)), ("statement_stated".to_string(), Value::from(th.statement.is_some()))]), annotations: vec![] });
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_node_id, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            cited.push((id, th.name.clone()));
+        }
+        for df in &proof.definitions_used {
+            let id = node_id_counter; node_id_counter += 1;
+            nodes.push(MathGraphNode { node_id: id, node_type: MathGraphNodeType::Definition, label: df.name.clone(), content: df.meaning.clone(), step_number: None, properties: HashMap::from([("symbol".to_string(), Value::from(df.symbol.clone()))]), annotations: vec![] });
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_node_id, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            cited.push((id, df.name.clone()));
+        }
         for step in &proof.steps {
             let step_node_id = node_id_counter;   // 2026-11-30: ids from ONE counter (assumptions were counter + 1000 — the SAME id for every assumption of a step; variables counter + 2000 + n)
             node_id_counter += 1;
@@ -3314,6 +3339,13 @@ async fn create_graph(
                         .timeout(std::time::Duration::from_secs(2))
                         .send().await;
                 });
+            }
+
+            // the step's own text names an axiom / theorem / definition of the proof: References (stated evidence: the name occurs in the statement)
+            for (cid, cname) in &cited {
+                if !cname.trim().is_empty() && step.statement.to_lowercase().contains(&cname.to_lowercase()) {
+                    edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: step_node_id, to_node: *cid, edge_type: MathEdgeType::References, weight: 1.0, properties: HashMap::from([("basis".to_string(), Value::from("the step's statement names it"))]) });
+                }
             }
 
             // Edge from root to step

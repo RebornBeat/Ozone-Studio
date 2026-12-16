@@ -870,6 +870,8 @@ pub enum EEGEdgeType {
     // Cross-modality
     DescribedBy,
     CorrelatesWith,
+    /// two channels at mirror positions across the midline (F3 / F4); a stated naming convention, not a measurement
+    HomologousTo,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -2443,6 +2445,19 @@ async fn create_graph(
             });
             let mut props = HashMap::new(); props.insert("hemisphere".to_string(), Value::from(p.hemisphere)); props.insert("electrode".to_string(), Value::from(p.label.clone()));
             edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: ch, to_node: rid, edge_type: EEGEdgeType::LocatedIn, weight: 1.0, properties: props });
+        }
+    }
+
+    // Homologous electrode pairs (2026-12-16): channels at mirror positions across the midline, from the same naming convention that places them (electrodes::homologue). One edge per pair, left -> right.
+    {
+        let chans: Vec<(u64, String)> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.node_id, electrodes::clean(&n.label))).collect();
+        for (id, name) in &chans {
+            let Some(h) = electrodes::homologue(name) else { continue };
+            if electrodes::place(name).map_or(true, |p| p.hemisphere != "left") { continue; }
+            if let Some((hid, _)) = chans.iter().find(|(_, other)| other.eq_ignore_ascii_case(&h)) {
+                let mut props = HashMap::new(); props.insert("basis".to_string(), Value::from("10-20 / 10-10 mirror pairs: odd (left) with the next even (right) number"));
+                edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: *id, to_node: *hid, edge_type: EEGEdgeType::HomologousTo, weight: 1.0, properties: props });
+            }
         }
     }
 

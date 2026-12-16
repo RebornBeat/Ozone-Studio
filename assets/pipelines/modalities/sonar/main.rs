@@ -35,6 +35,9 @@ mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a store
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
+mod segy;   // 2026-12-16: native SEG-Y reader (headers, trace walk, gaps listed)
+mod kmall;  // 2026-12-16: native Kongsberg KMALL datagram reader (counted, not decoded)
+mod xtf;    // 2026-12-16: native XTF header + packet reader (counted, not decoded)
 mod ek80;   // 2026-12-14: native Simrad EK80 .raw reader
 
 #[path = "../../shared/semantic_relations.rs"]
@@ -2002,6 +2005,28 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
             }
         }
         SonarModalityAction::Analyze { data, extract_targets, extract_bathymetry, extract_biology, extract_sub_bottom, extract_signatures } => {
+            // 2026-12-16: the native readers by the file's own extension (any file-bearing source kind): the stated header facts, packet / datagram / trace counts, every gap listed
+            {
+                let path_of = match &data {
+                    SonarDataSource::SingleBeamFile { file_path, .. } | SonarDataSource::MultibeamFile { file_path, .. } | SonarDataSource::SideScanFile { file_path, .. } | SonarDataSource::SASFile { file_path, .. } | SonarDataSource::SubBottomFile { file_path, .. } | SonarDataSource::ADCPFile { file_path, .. } => Some(file_path.clone()),
+                    _ => None,
+                };
+                if let Some(path) = path_of {
+                    let ext = std::path::Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                    let read_out: Option<Result<(String, Vec<String>), String>> = match ext.as_str() {
+                        "kmall" => Some(kmall::read(&path).map(|r| kmall::describe(&r))),
+                        "xtf" => Some(xtf::read(&path).map(|r| xtf::describe(&r))),
+                        "sgy" | "segy" => Some(segy::read(&path).map(|r| segy::describe(&r))),
+                        _ => None,
+                    };
+                    if let Some(res) = read_out {
+                        return Ok(match res {
+                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, ..Default::default() }), ..Default::default() },
+                            Err(e) => SonarModalityOutput { success: false, error: Some(e), ..Default::default() },
+                        });
+                    }
+                }
+            }
             if let SonarDataSource::SingleBeamFile { file_path, format: SonarFileFormat::RAW, .. } = &data {
                 return Ok(match ek80::read(file_path) {
                     Ok(r) => SonarModalityOutput { success: true, analysis: Some(ek80_analysis(executor.generate_id(), file_path, r)), ..Default::default() },

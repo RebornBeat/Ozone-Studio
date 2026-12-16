@@ -58,6 +58,7 @@ mod capture;
 mod mesh_readers;   // the 3D modality's readers, shared for PLY
 mod raster;       // 2026-12-14: depth images and stereo pairs
 mod pointcloud;   // 2026-11-26: native PCD / LAS readers; 2026-12-11: fit_planes (and Plane) superseded for ExtractPlanes by extract_planes_ransac_ls (bottom of this file) — kept, never deleted
+mod e57;       // 2026-12-16: native ASTM E57 header + XML scan facts (page layer read; point data not decoded)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -1523,7 +1524,7 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("registrations", "RegistrationResultNode")]);
-    let supplied = supplied_records::records(&analysis, &["classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "free_space_volume_m3", "scan_count", "frame_count", "registration_error_m", "height_mean_m", "intensity_min", "intensity_max", "processing_notes"]);
+    let supplied = supplied_records::records(&analysis, &["has_rgb", "has_intensity", "has_normals", "has_classification", "mean_point_spacing_m", "height_min_m", "height_max_m", "classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "free_space_volume_m3", "scan_count", "frame_count", "registration_error_m", "height_mean_m", "intensity_min", "intensity_max", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<DepthGraphNode> = Vec::new();
@@ -2012,6 +2013,14 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
             // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): WORKSPACE LINK PATH — PCD and LAS are READ NATIVELY (pointcloud.rs): every point; bounding box; mean
             // nearest-neighbour spacing over every point (cell grid, exact); XY-footprint density (points / bounding-box XY area — stated as a bounding-box density).
             // Attribute presence comes from the file's own fields / point format. LAZ is refused by name (LASzip not native). Other sources keep the refusal below.
+            // 2026-12-16: an E57 file is read by its own native reader (header, XML section across the page checksums, per-scan point count and fields); the point data is not decoded and every gap
+            // is listed in the notes (the reader never refuses: an unreadable file is kept with its gaps stated)
+            if let DepthDataSource::E57File { file_path, .. } = &data {
+                return Ok(match e57::read(file_path) {
+                    Ok(sm) => { let (description, notes) = e57::describe(&sm); DepthModalityOutput { success: true, analysis: Some(DepthAnalysisResult { analysis_id: executor.generate_id(), source_description: description, point_count: sm.scans.iter().map(|c| c.record_count).sum(), scan_count: sm.scans.len() as u32, processing_notes: notes, ..Default::default() }), ..Default::default() } }
+                    Err(e) => DepthModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             let cloud = match &data { DepthDataSource::PCDFile { file_path, .. } => Some(pointcloud::read_pcd(file_path)), DepthDataSource::LiDARFile { file_path, .. } => Some(pointcloud::read_las(file_path)), DepthDataSource::PLYFile { file_path, .. } => Some(pointcloud::read_ply(file_path)), DepthDataSource::XYZFile { file_path, delimiter, has_rgb, has_intensity } => Some(pointcloud::read_xyz(file_path, *delimiter, *has_rgb, *has_intensity)),
                 DepthDataSource::DepthImage { file_path, width, height, depth_scale, min_depth_m, max_depth_m, camera_intrinsics, .. } => Some(raster::depth_image(file_path, *width, *height, *depth_scale as f64, *min_depth_m as f64, *max_depth_m as f64, camera_intrinsics.as_ref().map(|k| raster::Pinhole { fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy }))),
                 DepthDataSource::StereoPair { left_image_path, right_image_path, baseline_m, focal_length_px, camera_intrinsics } => Some(raster::stereo(left_image_path, right_image_path, *baseline_m as f64, *focal_length_px as f64, camera_intrinsics.cx, camera_intrinsics.cy)),

@@ -1498,7 +1498,7 @@ async fn create_graph(
     graph_name: Option<String>,
 ) -> Result<VideoGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["music_segments", "silence_segments", "speech_segments", "quality"]);
+    let supplied = supplied_records::records(&analysis, &["bitrate_kbps", "music_segments", "silence_segments", "speech_segments", "quality"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -1763,7 +1763,8 @@ async fn create_graph(
                 end: track.last_seen,
             }),
             frame_range: None,
-            properties: HashMap::new(),
+            // 2026-12-16: every stated field of the track (its id, label, first / last seen, total visible time, whatever else the structure holds) except the appearances, which are nodes of their own below; the node used to carry none of them
+            properties: match serde_json::to_value(track) { Ok(Value::Object(m)) => m.into_iter().filter(|(k, _)| k != "appearances").collect(), _ => HashMap::new() },
             annotations: vec![],
         });
 
@@ -1777,6 +1778,28 @@ async fn create_graph(
         });
 
         node_id_counter += 1;
+
+        // 2026-12-16: each appearance of the track (a stretch of time the object is visible, with the timestamped boxes) is a node on the track; the boxes are an attribute of ONE appearance node, never a node per box
+        for (ai, ap) in track.appearances.iter().enumerate() {
+            let ap_id = node_id_counter; node_id_counter += 1;
+            nodes.push(VideoGraphNode {
+                node_id: ap_id, node_type: VideoNodeType::ObjectAppearance, label: format!("{} appearance {}", track.object_label, ai + 1),
+                content: format!("{} visible {:.2}-{:.2} s ({} box(es))", track.object_label, ap.start_time, ap.end_time, ap.bounding_boxes.len()),
+                time_range: Some(TimeRange { start: ap.start_time, end: ap.end_time }), frame_range: None,
+                properties: match serde_json::to_value(ap) { Ok(Value::Object(m)) => m.into_iter().collect(), _ => HashMap::new() },
+                annotations: vec![],
+            });
+            edges.push(VideoGraphEdge { edge_id: edges.len() as u64 + 1, from_node: track_node_id, to_node: ap_id, edge_type: VideoEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        }
+        // AppearsIn (2026-12-16): the track appears in a scene when one of its appearances' time spans INTERSECTS the scene's (shared time > 0): a fact of the stated times, no judgement. One edge per (track, scene).
+        for scene in &analysis.scenes {
+            let overlap: f32 = track.appearances.iter().map(|ap| (ap.end_time.min(scene.end_time) - ap.start_time.max(scene.start_time)).max(0.0)).sum();
+            if overlap > 0.0 {
+                if let Some(&sid) = scene_node_map.get(&scene.scene_id) {
+                    edges.push(VideoGraphEdge { edge_id: edges.len() as u64 + 1, from_node: track_node_id, to_node: sid, edge_type: VideoEdgeType::AppearsIn, weight: 1.0, properties: HashMap::from([("shared_seconds".to_string(), Value::from(overlap)), ("basis".to_string(), Value::from("the track's appearance spans intersect the scene's span"))]) });
+                }
+            }
+        }
     }
 
     // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): time-derived relationships declared in `VideoEdgeType` but never written — `Follows` (stored inverse of every `Precedes`, so "what came before" is reachable inbound), `ContainedBy` (a node whose time range lies inside its parent kind's: Shot⊂Scene, Keyframe⊂Shot, ObjectAppearance⊂ObjectTrack, AudioSegment⊂AudioTrack) and `Overlaps` (two different nodes of the same kind whose ranges partially overlap: tracks, appearances, audio segments). All from measured start/end times. Cross-modal ones (DescribedBy, TranscribedAs, SynchronizedWith, SimilarTo) stay with the link passes (reserved_edge_types.json).

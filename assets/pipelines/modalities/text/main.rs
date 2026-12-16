@@ -10490,6 +10490,7 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     serde_json::from_value(inner).map_err(|e| e.to_string())
 }
 
+mod conll;   // 2026-12-16: native CoNLL / WNUT-17 token-label reader (gold entity spans; multi-label tokens kept)
 mod nominators;   // 2026-12-14 (B3): EMAIL / URL / PHONE / DATE pattern nominators with positions
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: graph-first editing

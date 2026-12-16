@@ -36,3 +36,5 @@ scripts/build-pipelines.sh (OZONE_BUILD_ALL, OZONE_BUILD_JOBS), scripts/package-
 6. Re-run the audits: pass_graph.py, flat_records.py, graph_coverage.py, node_type_catalogue.py and the sweeps listed in FINDINGS_AND_PASS_METHOD_2026-12-14.md.
 
 | 2026-12-16 | chemistry/structure.rs (new), molparse.rs (atom_classes, `map:n` label), main.rs (structure field, 5 node types, DistanceTo edge, graph block, reaction centres) | call sites 181-185 | cargo test chemistry via tools/calibration/rebuild_modalities.sh chemistry (17 new definition tests); then known-answer judge measurement is NOT applicable (definition-based nominations) except identity of tautomer records (identity_equivalence) |
+
+| 2026-12-16 | fork + follow-up: see docs/FORK_CAPTURE_2026-12-16.md (readers kmall / xtf / segy / e57 / conll / c3d / netcdf; math proof nodes; haptic torque; EM interference; kinematics COM; eeg HomologousTo; video appearances; unread fields in 9 crates) | call sites 190-195 (docs/FORK_CALL_SITES_2026-12-16.md) | NO build was run: operator said no builds; re-test list at the end of FORK_CAPTURE |

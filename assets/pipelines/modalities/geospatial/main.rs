@@ -23,6 +23,7 @@ mod source_graph; // 2026-12-13: edit the file on the graph
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/xml.rs"]
 mod xml;   // 2026-11-26: shared native XML reader (GPX / KML)
+mod netcdf;   // 2026-12-16: native netCDF classic reader (CDF-1 / 2 / 5; netCDF-4 kept with the gap listed)
 mod roadnet;   // 2026-12-15: road network (junctions and stretches) from the stated routes
 mod geodesy;   // 2026-11-25: native geodesy + GeoJSON validity (replaces pyproj/shapely in autotool_geo)
 use std::env;
@@ -345,6 +346,9 @@ pub struct GeoStatedLinks {
 pub struct GeoAnalysisResult {
     pub analysis_id: u64,
     pub source_description: String,
+    /// 2026-12-16: a netCDF file read whole (dimensions, attributes, every variable with its attributes and values or summary, gaps); the graph carries it as a record
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub netcdf: Option<serde_json::Value>,
 
     // SPATIAL EXTENT
     pub bounding_box: GeoBoundingBox,
@@ -1620,7 +1624,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: GeoAnalysisResult, 
 async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, run_judge: bool) -> GeoModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("boundaries", "BoundaryNode"), ("raster_layers", "RasterLayerNode")]);
-    let supplied = supplied_records::records(&analysis, &["acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers"]);
+    let supplied = supplied_records::records(&analysis, &["netcdf", "acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<GeoGraphNode> = Vec::new();
@@ -2587,6 +2591,27 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                 if lo[0].is_finite() { res.bounding_box = GeoBoundingBox { min_lon: lo[0], min_lat: lo[1], max_lon: hi[0], max_lat: hi[1], min_alt: None, max_alt: None }; }
                 res.source_description = format!("native GeoJSON read: {} features → {} locations, {} routes, {} regions; {} geodesic fallbacks (haversine where Vincenty did not converge); invalid / unmapped: {:?}", feats.len(), res.locations.len(), res.routes.len(), res.regions.len(), fallbacks, invalid);
                 return Ok(GeoModalityOutput { success: true, analysis: Some(res), ..Default::default() });
+            }
+            // 2026-12-16: a netCDF file is READ (netcdf.rs) instead of refused: classic CDF-1 / 2 / 5 in full, netCDF-4 (HDF5) kept with the gap listed. The extent is the min / max of the file's own
+            // 1-D lat / lon coordinate variables when it has them (absent otherwise). The requested variable, if the file lacks it, is named in the notes; every variable is read regardless.
+            if let GeoDataSource::NetCDF { file_path, variable } = &data {
+                return Ok(match std::fs::read(file_path) {
+                    Ok(bytes) => match netcdf::read(&bytes) {
+                        Ok(v) => {
+                            let mut res = GeoAnalysisResult { analysis_id: executor.generate_id(), ..Default::default() };
+                            let nv = v["variables"].as_array().map(|a| a.len()).unwrap_or(0);
+                            res.source_description = format!("{}: {} variable(s), {} dimension(s), {} global attribute(s)", v["format"].as_str().unwrap_or("netCDF"), nv, v["dimensions"].as_array().map(|a| a.len()).unwrap_or(0), v["attributes"].as_array().map(|a| a.len()).unwrap_or(0));
+                            if let Some((lo, la, hi_lo, hi_la)) = netcdf::extent(&v) { res.bounding_box = GeoBoundingBox { min_lon: lo, min_lat: la, max_lon: hi_lo, max_lat: hi_la, min_alt: None, max_alt: None }; }
+                            else { res.processing_notes.push("no 1-D lat / lon coordinate variables: no extent is stated by the file, none is invented".to_string()); }
+                            if !variable.is_empty() && !v["variables"].as_array().map_or(false, |a| a.iter().any(|x| x["name"] == variable.as_str())) { res.processing_notes.push(format!("the requested variable `{variable}` is not in the file")); }
+                            res.processing_notes.extend(v["gaps"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(|s| format!("netCDF gap: {s}"))));
+                            res.netcdf = Some(v);
+                            GeoModalityOutput { success: true, analysis: Some(res), ..Default::default() }
+                        }
+                        Err(e) => GeoModalityOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() },
+                    },
+                    Err(e) => GeoModalityOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() },
+                });
             }
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).

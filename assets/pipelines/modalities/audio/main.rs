@@ -2773,7 +2773,7 @@ async fn create_graph(
 ) -> Result<AudioGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("chords", "Chord"), ("audio_events", "Event")]);
-    let supplied = supplied_records::records(&analysis, &["audio_events", "energy_curve", "genre", "instruments", "melody", "valence_curve", "absent", "loudness_lufs", "metadata", "chords", "quality", "dynamic_range_db"]);
+    let supplied = supplied_records::records(&analysis, &["bit_depth", "audio_events", "energy_curve", "genre", "instruments", "melody", "valence_curve", "absent", "loudness_lufs", "metadata", "chords", "quality", "dynamic_range_db"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 

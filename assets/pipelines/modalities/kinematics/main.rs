@@ -59,6 +59,7 @@ mod xml;    // 2026-11-26: shared native XML reader
 mod mjcf;   // 2026-12-03: native MJCF reader
 mod models; // 2026-12-03: native SDF and OpenSim readers (same shape as mjcf)
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
+mod c3d;   // 2026-12-16: native C3D motion-capture reader (parameters kept whole, markers per frame, residual < 0 = absent)
 mod urdf;   // 2026-11-26: native URDF reader
 mod chain;     // 2026-12-13: FK / Jacobian / IK / workspace from stated geometry
 mod de_leva; // generated segment parameters
@@ -1757,8 +1758,10 @@ fn chains_from_tree(joints: &[Joint], mut id: impl FnMut() -> u64) -> Vec<Kinema
 
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("joint_moments", "JointMomentNode"), ("mechanism_joints", "MechanismJointNode")]);
-    let supplied = supplied_records::records(&analysis, &["center_of_mass_trajectory", "joint_moments", "reachable_poses", "mechanism_joints", "cam_motion", "processing_notes"]);
+    supplied_records::typed(&[("joint_moments", "JointMomentNode"), ("mechanism_joints", "MechanismJointNode"), ("center_of_mass_trajectory", "COMTrajectoryNode")]);
+    let mut supplied = supplied_records::records(&analysis, &["joint_moments", "reachable_poses", "mechanism_joints", "cam_motion", "processing_notes"]);
+    // 2026-12-16: a centre-of-mass path is a SERIES: ONE COMTrajectoryNode carries every sample (the list used to make one untyped record per sample); absent when the analysis has none
+    if !analysis.center_of_mass_trajectory.is_empty() { if let Ok(v) = serde_json::to_value(&analysis.center_of_mass_trajectory) { supplied.push(("center_of_mass_trajectory".to_string(), v)); } }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<KinematicsGraphNode> = Vec::new();
@@ -2557,6 +2560,22 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     }).collect();
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
                     (joints, links, vec![], dof)
+                }
+                // 2026-12-16: C3D READ NATIVELY (c3d.rs). A marker is a point, not a segment: each marker is a Link (the BVH precedent) carrying its label, valid-frame count and the FULL position series
+                // (one position per frame, null where the format marks the point unobserved) on `urdf_elements.c3d`; the first link also carries the whole parameter list, the frame rate, scale,
+                // units and every gap. No joints are invented (a marker set states none).
+                KinematicsDataSource::C3D { file_path } => {
+                    let bytes = std::fs::read(file_path).map_err(|e| format!("{file_path}: {e}"))?;
+                    let c = c3d::read(&bytes).map_err(|e| format!("{file_path}: {e}"))?;
+                    let ms = c["markers"].as_array().cloned().unwrap_or_default();
+                    let links: Vec<Link> = ms.iter().enumerate().map(|(k, m)| {
+                        let mut el = serde_json::json!({"label": m["label"], "valid_frames": m["valid_frames"], "positions": m["positions"], "frame_rate_hz": c["frame_rate_hz"], "units": c["units"], "frames": c["frames"]});
+                        if k == 0 { el["file"] = serde_json::json!({"processor": c["processor"], "scale": c["scale"], "float_format": c["float_format"], "first_frame": c["first_frame"], "analog_values_per_frame": c["analog_values_per_frame"], "parameters": c["parameters"], "gaps": c["gaps"]}); }
+                        Link { link_id: executor.generate_id(), name: m["label"].as_str().filter(|x| !x.is_empty()).map(String::from).unwrap_or_else(|| format!("marker {}", k + 1)), parent_joint_id: None, child_joint_ids: vec![],
+                            mass_kg: f64::NAN, cog_mm: [f64::NAN; 3], inertia_tensor_kg_mm2: [[f64::NAN; 3]; 3], is_base: false, length_mm: f64::NAN,
+                            urdf_elements: Some(serde_json::json!({"c3d": el})), ..Default::default() }
+                    }).collect();
+                    (vec![], links, vec![], 0)
                 }
                 // 2026-11-27: From3D / FromCAD fell into a `_ =>` arm that returned an EMPTY SUCCESS (no joints, no links). Now an explicit refusal.
                 KinematicsDataSource::From3D { .. } | KinematicsDataSource::FromCAD { .. } =>
