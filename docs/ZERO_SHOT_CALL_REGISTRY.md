@@ -1115,3 +1115,76 @@ All are strength-N yes/no through `shared/judge.rs`. None has been measured on a
 | `math:contradicts` | math `CreateGraph` | two statements with a common variable | no edge |
 | `math:similar` | math `CreateGraph` | two statements with a common variable | no edge |
 | `sonar:seabed_echo` | sonar `CreateGraph` | the strongest echo of each ping, asked once per channel | no `SeabedReturnOf` edges |
+
+
+## Model proposals are nominations: every relation and label a model writes is now voted on (2026-12-16; edits only, NOT run)
+
+FOUND by scanning the code, not the records: the typed pipelines asked a model to propose relations and labels and wrote what passed a STRUCTURAL check (the node ids exist; for the mapped crates a label in the vocabulary). No yes/no vote. That broke "rules and models nominate, judges decide" in 17 pipelines (3D, BCI, biology, CAD, control, depth, electromagnetic, haptic, hyperspectral, IMU, kinematics, network, proteomics, radar, sonar, sound, thermal), plus the 3D spatial, geospatial, CAD feature and biology pathway producers, the sound individual-identity merge, and about 40 label functions. Fix: `shared/judge.rs` `vote_relations` / `vote_labels` (strength-N yes/no, every verdict recorded with `verdict_record`). A NO is no edge and no label (a classifier's absence falls back to the stated value); the accepted record leaves `zero_shot_relations` with it, because the update path persists that list. A model's pathway-enrichment YES is put to the vote with the overlap computed from the two lists; a place a text does not contain is dropped without a vote. The relation function of each crate votes unconditionally (it needs no `judge` flag). Cost: one strength-N vote per proposal.
+
+Text was never in this hole: it votes through `confirm_times_yes` at about 30 places (the earlier statement that text, image, control, kinematics, network and video had no judge sites was wrong for text, and control / kinematics / network only lacked the vote on their proposals, now added). Image and video propose nothing with a model (their model-free outputs are measured or stated).
+
+| site | crate | status |
+|---|---|---|
+| `3d:proposed_relation` | 3D | live |
+| `3d:proposed_spatial_relation` | 3D | live |
+| `3d:scene_function` | 3D | live |
+| `bci:brain_region` | BCI | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `bci:motor_imagery_class` | BCI | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `bci:proposed_relation` | BCI | live |
+| `biology:cell_type` | biology | live |
+| `biology:disease_pathway` | biology | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `biology:pathway_enrichment` | biology | live |
+| `biology:pathway_interaction` | biology | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `biology:proposed_relation` | biology | live |
+| `cad:assembly_function` | CAD | live |
+| `cad:feature_relation` | CAD | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `cad:proposed_relation` | CAD | live |
+| `control:proposed_relation` | control | live |
+| `control:system_description` | control | live |
+| `depth:cluster_class` | depth | live |
+| `depth:plane_type` | depth | live |
+| `depth:proposed_relation` | depth | live |
+| `depth:scene_type` | depth | live |
+| `electromagnetic:proposed_relation` | electromagnetic | live |
+| `em:emitter_class` | electromagnetic | live |
+| `em:signal_class` | electromagnetic | live |
+| `geo:place_reference` | geospatial | live |
+| `geo:proposed_relation` | geospatial | live |
+| `geo:region_type` | geospatial | live |
+| `haptic:contact_type` | haptic | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `haptic:material` | haptic | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `haptic:proposed_relation` | haptic | live |
+| `haptic:texture` | haptic | live |
+| `hyperspectral:absorption_attribution` | hyperspectral | live |
+| `hyperspectral:absorption_feature` | hyperspectral | live |
+| `hyperspectral:chemical_component` | hyperspectral | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `hyperspectral:material_from_signature` | hyperspectral | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `hyperspectral:proposed_relation` | hyperspectral | live |
+| `imu:motion_class` | IMU | live |
+| `imu:proposed_relation` | IMU | live |
+| `kinematics:proposed_relation` | kinematics | live |
+| `kinematics:robot_type` | kinematics | live |
+| `network:host_class` | network | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `network:proposed_relation` | network | live |
+| `network:security_zone` | network | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `proteomics:interaction_type` | proteomics | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `proteomics:proposed_relation` | proteomics | live |
+| `proteomics:protein_function` | proteomics | live |
+| `proteomics:ptm_effect` | proteomics | live |
+| `radar:material` | radar | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `radar:proposed_relation` | radar | live |
+| `radar:target_class` | radar | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `sonar:proposed_relation` | sonar | live |
+| `sonar:species_from_signature` | sonar | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `sonar:sub_bottom_layer` | sonar | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `sonar:target_class` | sonar | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `sound:call_type` | sound | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `sound:proposed_relation` | sound | live |
+| `sound:same_individual` | sound | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `sound:species` | sound | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `thermal:biological_signature` | thermal | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `thermal:hotspot_class` | thermal | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `thermal:material_zone` | thermal | NO CALLER in the crate: wrapped, inactive until something calls the function |
+| `thermal:proposed_relation` | thermal | live |
+
+23 of the labellers above have NO CALLER inside their own crate (list in the master prompt): implemented, wrapped, never invoked by a graph builder. Whether to wire them in is a cost and design decision (each is a model call per graph build), not made here.
