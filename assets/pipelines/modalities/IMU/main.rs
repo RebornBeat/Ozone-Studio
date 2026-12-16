@@ -1644,6 +1644,8 @@ fn map_imu_edge_str(s: &str) -> IMUEdgeType {
 
 async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64, judge_near_ties: bool) -> IMUModalityOutput {
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
+    // 2026-12-15: the mean magnetic field vector (the magnetometer observation) is a MagneticFieldNode, not a generic record
+    supplied_records::typed(&[("mag_mean", "MagneticFieldNode")]);
     let supplied = supplied_records::records(&analysis, &["ahrs_output", "stream_analyses", "accel_mean", "mag_mean", "peak_gyro_dps", "estimated_gravity", "dead_reckoning_error_m", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();

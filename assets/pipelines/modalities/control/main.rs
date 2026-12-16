@@ -952,6 +952,9 @@ pub struct ControlGraphNode {
     pub kd: Option<f64>,
     pub is_discrete: Option<bool>,
     pub physical_domain: Option<String>,
+    /// 2026-12-15: every stated value of the analysis this node stands for that has no typed field of its own (a stability analysis's crossover frequencies, delay and disk margins, Lyapunov function, Routh array and notes were never in the graph); additive, omitted when empty
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -2064,6 +2067,7 @@ async fn create_graph(
             is_stable: Some(stab.is_stable),
             gain_margin_db: stab.gain_margin_db,
             phase_margin_deg: stab.phase_margin_deg,
+            properties: match serde_json::to_value(stab) { Ok(serde_json::Value::Object(m)) => m.into_iter().filter(|(k, _)| !matches!(k.as_str(), "is_stable" | "gain_margin_db" | "phase_margin_deg" | "poles")).collect(), _ => HashMap::new() },   // poles are PoleNodes of their own
             materialized_path: Some(format!("/Modalities/ControlSystems/Project_{}/Graph_{}/Stability/{}", project_id, graph_id, stab.analysis_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["stability".into(), format!("{:?}", stab.method).to_lowercase()]; if stab.is_stable { kw.push("stable".into()); } else { kw.push("unstable".into()); } kw },
