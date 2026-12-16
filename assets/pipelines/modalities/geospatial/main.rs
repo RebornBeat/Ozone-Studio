@@ -1230,6 +1230,16 @@ impl PipelineExecutor {
     }
 
     async fn infer_geographic_relationships_validated(&self, nodes: &[GeoGraphNode]) -> (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let (proposed, mut validated) = self.infer_geographic_relationships_validated_proposed(nodes).await;
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (kept, refused) = crate::judge::vote_relations("geo:proposed_relation", proposed, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated.accepted.retain(|a| kept.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
+        (kept, validated)
+    }
+
+    async fn infer_geographic_relationships_validated_proposed(&self, nodes: &[GeoGraphNode]) -> (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) {
         if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
         // 2026-11-27: was `.take(25)` (a silent cut) → every PAIR of 12-node batches. E9 (2026-12-01): the batch size now comes from the READING
         // window (shared/window_batch.rs all_pairs_plan: k = half of one call's fit) and the plan is NON-recursive (each prompt goes to the
@@ -1336,6 +1346,12 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_region_types_llm(&self, regions: &[GeoRegion]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_region_types_llm_proposed(regions).await;
+        crate::judge::vote_labels("geo:region_type", proposed, |x| crate::judge::evidence_for(regions, "region_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_region_types_llm_proposed(&self, regions: &[GeoRegion]) -> Vec<(u64, String)> {
         if regions.is_empty() { return vec![]; }
         // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
         let list: Vec<serde_json::Value> = regions.iter().map(|r| serde_json::json!({
@@ -1357,7 +1373,7 @@ Regions: {list_json}
 Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#);
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
-        if fit < regions.len() { let mut out = Box::pin(self.classify_region_types_llm(&regions[..fit])).await; out.extend(Box::pin(self.classify_region_types_llm(&regions[fit..])).await); return out; }
+        if fit < regions.len() { let mut out = Box::pin(self.classify_region_types_llm_proposed(&regions[..fit])).await; out.extend(Box::pin(self.classify_region_types_llm_proposed(&regions[fit..])).await); return out; }
 
         let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
         match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
@@ -1370,8 +1386,8 @@ Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#)
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if regions.len() > 1 => {
                             let mid = regions.len() / 2;
-                            let mut both = Box::pin(self.classify_region_types_llm(&regions[..mid])).await;
-                            both.extend(Box::pin(self.classify_region_types_llm(&regions[mid..])).await);
+                            let mut both = Box::pin(self.classify_region_types_llm_proposed(&regions[..mid])).await;
+                            both.extend(Box::pin(self.classify_region_types_llm_proposed(&regions[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),

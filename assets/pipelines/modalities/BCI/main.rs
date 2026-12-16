@@ -1230,6 +1230,12 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn infer_brain_regions(&self, signals: &[NeuralSignal]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_brain_regions_proposed(signals).await;
+        crate::judge::vote_labels("bci:brain_region", proposed, |x| crate::judge::evidence_for(signals, "signal_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn infer_brain_regions_proposed(&self, signals: &[NeuralSignal]) -> Vec<(u64, String)> {
         if signals.is_empty() { return vec![]; }
         let sig_list: Vec<serde_json::Value> = signals.iter().map(|s| serde_json::json!({
             "signal_id": s.signal_id,
@@ -1260,8 +1266,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&sig_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < signals.len() {
-            let mut out = Box::pin(self.infer_brain_regions(&signals[..fit])).await;
-            out.extend(Box::pin(self.infer_brain_regions(&signals[fit..])).await);
+            let mut out = Box::pin(self.infer_brain_regions_proposed(&signals[..fit])).await;
+            out.extend(Box::pin(self.infer_brain_regions_proposed(&signals[fit..])).await);
             return out;
         }
 
@@ -1276,8 +1282,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if signals.len() > 1 => {
                             let mid = signals.len() / 2;
-                            let mut both = Box::pin(self.infer_brain_regions(&signals[..mid])).await;
-                            both.extend(Box::pin(self.infer_brain_regions(&signals[mid..])).await);
+                            let mut both = Box::pin(self.infer_brain_regions_proposed(&signals[..mid])).await;
+                            both.extend(Box::pin(self.infer_brain_regions_proposed(&signals[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1290,6 +1296,12 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_motor_imagery_epochs(&self, epochs: &[MotorImageryEpoch]) -> Vec<(u64, String, HashMap<String, f32>)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_motor_imagery_epochs_proposed(epochs).await;
+        crate::judge::vote_labels("bci:motor_imagery_class", proposed, |x| crate::judge::evidence_for(epochs, "epoch_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_motor_imagery_epochs_proposed(&self, epochs: &[MotorImageryEpoch]) -> Vec<(u64, String, HashMap<String, f32>)> {
         if epochs.is_empty() { return vec![]; }
         let epoch_list: Vec<serde_json::Value> = epochs.iter().map(|e| serde_json::json!({
             "epoch_id": e.epoch_id,
@@ -1320,8 +1332,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&epoch_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < epochs.len() {
-            let mut out = Box::pin(self.classify_motor_imagery_epochs(&epochs[..fit])).await;
-            out.extend(Box::pin(self.classify_motor_imagery_epochs(&epochs[fit..])).await);
+            let mut out = Box::pin(self.classify_motor_imagery_epochs_proposed(&epochs[..fit])).await;
+            out.extend(Box::pin(self.classify_motor_imagery_epochs_proposed(&epochs[fit..])).await);
             return out;
         }
 
@@ -1336,8 +1348,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if epochs.len() > 1 => {
                             let mid = epochs.len() / 2;
-                            let mut both = Box::pin(self.classify_motor_imagery_epochs(&epochs[..mid])).await;
-                            both.extend(Box::pin(self.classify_motor_imagery_epochs(&epochs[mid..])).await);
+                            let mut both = Box::pin(self.classify_motor_imagery_epochs_proposed(&epochs[..mid])).await;
+                            both.extend(Box::pin(self.classify_motor_imagery_epochs_proposed(&epochs[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1476,6 +1488,11 @@ Return ONLY valid JSON array:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("bci:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

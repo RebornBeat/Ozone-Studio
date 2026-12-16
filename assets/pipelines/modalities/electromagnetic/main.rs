@@ -1007,6 +1007,12 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn classify_signals_llm(&self, signals: &[DetectedSignal]) -> Vec<(u64, String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_signals_llm_proposed(signals).await;
+        crate::judge::vote_labels("em:signal_class", proposed, |x| crate::judge::evidence_for(signals, "signal_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_signals_llm_proposed(&self, signals: &[DetectedSignal]) -> Vec<(u64, String, String)> {
         if signals.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = signals.iter().map(|s| serde_json::json!({
             "signal_id": s.signal_id,
@@ -1037,8 +1043,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < signals.len() {
-            let mut out = Box::pin(self.classify_signals_llm(&signals[..fit])).await;
-            out.extend(Box::pin(self.classify_signals_llm(&signals[fit..])).await);
+            let mut out = Box::pin(self.classify_signals_llm_proposed(&signals[..fit])).await;
+            out.extend(Box::pin(self.classify_signals_llm_proposed(&signals[fit..])).await);
             return out;
         }
 
@@ -1053,8 +1059,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if signals.len() > 1 => {
                             let mid = signals.len() / 2;
-                            let mut both = Box::pin(self.classify_signals_llm(&signals[..mid])).await;
-                            both.extend(Box::pin(self.classify_signals_llm(&signals[mid..])).await);
+                            let mut both = Box::pin(self.classify_signals_llm_proposed(&signals[..mid])).await;
+                            both.extend(Box::pin(self.classify_signals_llm_proposed(&signals[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1067,6 +1073,12 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_emitters_llm(&self, emitters: &[SignalEmitter]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_emitters_llm_proposed(emitters).await;
+        crate::judge::vote_labels("em:emitter_class", proposed, |x| crate::judge::evidence_for(emitters, "emitter_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_emitters_llm_proposed(&self, emitters: &[SignalEmitter]) -> Vec<(u64, String)> {
         if emitters.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = emitters.iter().map(|e| serde_json::json!({
             "emitter_id": e.emitter_id,
@@ -1090,8 +1102,8 @@ Return ONLY valid JSON array: [{{"emitter_id": N, "emitter_class": "ClassName"}}
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < emitters.len() {
-            let mut out = Box::pin(self.classify_emitters_llm(&emitters[..fit])).await;
-            out.extend(Box::pin(self.classify_emitters_llm(&emitters[fit..])).await);
+            let mut out = Box::pin(self.classify_emitters_llm_proposed(&emitters[..fit])).await;
+            out.extend(Box::pin(self.classify_emitters_llm_proposed(&emitters[fit..])).await);
             return out;
         }
 
@@ -1106,8 +1118,8 @@ Return ONLY valid JSON array: [{{"emitter_id": N, "emitter_class": "ClassName"}}
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if emitters.len() > 1 => {
                             let mid = emitters.len() / 2;
-                            let mut both = Box::pin(self.classify_emitters_llm(&emitters[..mid])).await;
-                            both.extend(Box::pin(self.classify_emitters_llm(&emitters[mid..])).await);
+                            let mut both = Box::pin(self.classify_emitters_llm_proposed(&emitters[..mid])).await;
+                            both.extend(Box::pin(self.classify_emitters_llm_proposed(&emitters[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1137,6 +1149,11 @@ Return ONLY valid JSON array: [{{"emitter_id": N, "emitter_class": "ClassName"}}
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("electromagnetic:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

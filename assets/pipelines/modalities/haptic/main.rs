@@ -1280,6 +1280,12 @@ Return ONLY valid JSON array of material candidates (most likely first):
 
     /// LLM zero-shot: infer contact type from force profile shape
     async fn classify_contact_events_llm(&self, events: &[ContactEvent]) -> Vec<(u64, ContactType)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_contact_events_llm_proposed(events).await;
+        crate::judge::vote_labels("haptic:contact_type", proposed, |x| crate::judge::evidence_for(events, "event_id", x.0).map(|e| (e, format!("{:?}", x.1))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_contact_events_llm_proposed(&self, events: &[ContactEvent]) -> Vec<(u64, ContactType)> {
         if events.is_empty() { return vec![]; }
         // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
         let list: Vec<serde_json::Value> = events.iter().map(|ev| serde_json::json!({
@@ -1306,7 +1312,7 @@ Return ONLY valid JSON array:
 [{{"event_id": N, "contact_type": "TypeName", "reasoning": "brief"}}]"#);
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
-        if fit < events.len() { let mut out = Box::pin(self.classify_contact_events_llm(&events[..fit])).await; out.extend(Box::pin(self.classify_contact_events_llm(&events[fit..])).await); return out; }
+        if fit < events.len() { let mut out = Box::pin(self.classify_contact_events_llm_proposed(&events[..fit])).await; out.extend(Box::pin(self.classify_contact_events_llm_proposed(&events[fit..])).await); return out; }
 
         let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
         match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
@@ -1319,8 +1325,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if events.len() > 1 => {
                             let mid = events.len() / 2;
-                            let mut both = Box::pin(self.classify_contact_events_llm(&events[..mid])).await;
-                            both.extend(Box::pin(self.classify_contact_events_llm(&events[mid..])).await);
+                            let mut both = Box::pin(self.classify_contact_events_llm_proposed(&events[..mid])).await;
+                            both.extend(Box::pin(self.classify_contact_events_llm_proposed(&events[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1348,6 +1354,13 @@ Return ONLY valid JSON array:
 
     /// LLM zero-shot: classify texture from vibration spectrum features
     async fn classify_texture_llm(&self, descriptors: &[TextureDescriptor]) -> Option<TextureClassification> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<TextureClassification> = self.classify_texture_llm_proposed(descriptors).await.into_iter().collect();
+        let evidence = serde_json::to_string(descriptors).unwrap_or_default();
+        crate::judge::vote_labels("haptic:texture", proposed, |x| Some((evidence.clone(), format!("material {}, surface finish {}", x.material_name, x.surface_finish))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.into_iter().next()
+    }
+
+    async fn classify_texture_llm_proposed(&self, descriptors: &[TextureDescriptor]) -> Option<TextureClassification> {
         if descriptors.is_empty() { return None; }
         let desc = descriptors.first().unwrap();
         let summary = serde_json::json!({
@@ -1433,6 +1446,11 @@ Return ONLY valid JSON:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("haptic:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

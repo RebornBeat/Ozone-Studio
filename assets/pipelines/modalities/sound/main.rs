@@ -1144,6 +1144,12 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_call_types_llm(&self, vocalizations: &[Vocalization]) -> Vec<(u64, String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_call_types_llm_proposed(vocalizations).await;
+        crate::judge::vote_labels("sound:call_type", proposed, |x| crate::judge::evidence_for(vocalizations, "vocalization_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_call_types_llm_proposed(&self, vocalizations: &[Vocalization]) -> Vec<(u64, String, String)> {
         if vocalizations.is_empty() { return vec![]; }
 
         let voc_list: Vec<serde_json::Value> = vocalizations.iter().map(|v| serde_json::json!({
@@ -1179,8 +1185,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&voc_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < vocalizations.len() {
-            let mut out = Box::pin(self.classify_call_types_llm(&vocalizations[..fit])).await;
-            out.extend(Box::pin(self.classify_call_types_llm(&vocalizations[fit..])).await);
+            let mut out = Box::pin(self.classify_call_types_llm_proposed(&vocalizations[..fit])).await;
+            out.extend(Box::pin(self.classify_call_types_llm_proposed(&vocalizations[fit..])).await);
             return out;
         }
 
@@ -1195,8 +1201,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if vocalizations.len() > 1 => {
                             let mid = vocalizations.len() / 2;
-                            let mut both = Box::pin(self.classify_call_types_llm(&vocalizations[..mid])).await;
-                            both.extend(Box::pin(self.classify_call_types_llm(&vocalizations[mid..])).await);
+                            let mut both = Box::pin(self.classify_call_types_llm_proposed(&vocalizations[..mid])).await;
+                            both.extend(Box::pin(self.classify_call_types_llm_proposed(&vocalizations[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1233,6 +1239,11 @@ Return ONLY valid JSON array:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("sound:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 
@@ -1308,6 +1319,18 @@ Return ONLY valid JSON array:
     /// vocalization ids. Known limit (recorded in the E9 review): two groups of one animal that never share a window stay separate until a
     /// representatives pass compares groups across windows.
     async fn infer_individual_identities(&self, vocalizations: &[Vocalization]) -> Vec<Vec<u64>> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let groups = self.infer_individual_identities_proposed(vocalizations).await;
+        let (singles, merged): (Vec<Vec<u64>>, Vec<Vec<u64>>) = groups.into_iter().partition(|g| g.len() < 2);
+        let mut kept = crate::judge::vote_labels("sound:same_individual", merged, |g| {
+            let members: Vec<String> = g.iter().filter_map(|id| crate::judge::evidence_for(vocalizations, "vocalization_id", *id)).collect();
+            (members.len() == g.len()).then(|| (members.join("\n"), "all of these vocalizations come from one individual animal".to_string()))
+        }, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        kept.extend(singles);
+        kept
+    }
+
+    async fn infer_individual_identities_proposed(&self, vocalizations: &[Vocalization]) -> Vec<Vec<u64>> {
         if vocalizations.len() < 2 { return vec![]; }
         let sizes: Vec<usize> = vocalizations.iter().map(|_| 160).collect(); // six numeric / short fields per vocalization
         let windows = semantic_relations::windows_for(&sizes);

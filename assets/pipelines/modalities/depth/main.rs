@@ -1004,6 +1004,12 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn classify_clusters_llm(&self, clusters: &[PointCluster]) -> Vec<(u64, String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_clusters_llm_proposed(clusters).await;
+        crate::judge::vote_labels("depth:cluster_class", proposed, |x| crate::judge::evidence_for(clusters, "cluster_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_clusters_llm_proposed(&self, clusters: &[PointCluster]) -> Vec<(u64, String, String)> {
         if clusters.is_empty() { return vec![]; }
         // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
         let list: Vec<serde_json::Value> = clusters.iter().map(|c| serde_json::json!({
@@ -1034,7 +1040,7 @@ Return ONLY valid JSON array:
 [{{"cluster_id": N, "class_label": "Label", "reasoning": "brief"}}]"#);
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
-        if fit < clusters.len() { let mut out = Box::pin(self.classify_clusters_llm(&clusters[..fit])).await; out.extend(Box::pin(self.classify_clusters_llm(&clusters[fit..])).await); return out; }
+        if fit < clusters.len() { let mut out = Box::pin(self.classify_clusters_llm_proposed(&clusters[..fit])).await; out.extend(Box::pin(self.classify_clusters_llm_proposed(&clusters[fit..])).await); return out; }
 
         let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
         match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
@@ -1047,8 +1053,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if clusters.len() > 1 => {
                             let mid = clusters.len() / 2;
-                            let mut both = Box::pin(self.classify_clusters_llm(&clusters[..mid])).await;
-                            both.extend(Box::pin(self.classify_clusters_llm(&clusters[mid..])).await);
+                            let mut both = Box::pin(self.classify_clusters_llm_proposed(&clusters[..mid])).await;
+                            both.extend(Box::pin(self.classify_clusters_llm_proposed(&clusters[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1062,6 +1068,12 @@ Return ONLY valid JSON array:
     }
 
     async fn infer_plane_types_llm(&self, planes: &[ExtractedPlane]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_plane_types_llm_proposed(planes).await;
+        crate::judge::vote_labels("depth:plane_type", proposed, |x| crate::judge::evidence_for(planes, "plane_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn infer_plane_types_llm_proposed(&self, planes: &[ExtractedPlane]) -> Vec<(u64, String)> {
         if planes.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = planes.iter().map(|p| serde_json::json!({
             "plane_id": p.plane_id,
@@ -1088,8 +1100,8 @@ Return ONLY valid JSON array:
 [{{"plane_id": N, "plane_type": "TypeName"}}]"#);
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < planes.len() {
-            let mut out = Box::pin(self.infer_plane_types_llm(&planes[..fit])).await;
-            out.extend(Box::pin(self.infer_plane_types_llm(&planes[fit..])).await);
+            let mut out = Box::pin(self.infer_plane_types_llm_proposed(&planes[..fit])).await;
+            out.extend(Box::pin(self.infer_plane_types_llm_proposed(&planes[fit..])).await);
             return out;
         }
 
@@ -1104,8 +1116,8 @@ Return ONLY valid JSON array:
                     // split and asked again, down to one item — never an empty answer for many items
                     _ if planes.len() > 1 => {
                         let mid = planes.len() / 2;
-                        let mut both = Box::pin(self.infer_plane_types_llm(&planes[..mid])).await;
-                        both.extend(Box::pin(self.infer_plane_types_llm(&planes[mid..])).await);
+                        let mut both = Box::pin(self.infer_plane_types_llm_proposed(&planes[..mid])).await;
+                        both.extend(Box::pin(self.infer_plane_types_llm_proposed(&planes[mid..])).await);
                         return both;
                     }
                     _ => Vec::new(),
@@ -1119,6 +1131,13 @@ Return ONLY valid JSON array:
     }
 
     async fn infer_scene_type_llm(&self, analysis: &DepthAnalysisResult) -> Option<String> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<String> = self.infer_scene_type_llm_proposed(analysis).await.into_iter().collect();
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("depth:scene_type", proposed, |x| Some((evidence.clone(), x.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.into_iter().next()
+    }
+
+    async fn infer_scene_type_llm_proposed(&self, analysis: &DepthAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "point_count": analysis.point_count,
             "height_range_m": analysis.height_max_m - analysis.height_min_m,
@@ -1169,6 +1188,11 @@ Return ONLY the single scene type label."#,
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("depth:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

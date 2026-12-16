@@ -35,6 +35,11 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // 2026-12-16: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // 2026-12-16: model-proposed relations and labels are voted on
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
@@ -1249,6 +1254,13 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn infer_system_description(&self, analysis: &ControlAnalysisResult) -> Option<String> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<String> = self.infer_system_description_proposed(analysis).await.into_iter().collect();
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("control:system_description", proposed, |x| Some((evidence.clone(), x.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.into_iter().next()
+    }
+
+    async fn infer_system_description_proposed(&self, analysis: &ControlAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "plant_count": analysis.plants.len(),
             "controller_count": analysis.controllers.len(),
@@ -1288,6 +1300,11 @@ Return ONLY the description string, nothing else."#, serde_json::to_string(&summ
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (all, refused) = crate::judge::vote_relations("control:proposed_relation", all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (all, validated_all)
     }
 

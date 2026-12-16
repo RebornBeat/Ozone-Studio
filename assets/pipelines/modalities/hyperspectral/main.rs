@@ -1252,6 +1252,13 @@ impl PipelineExecutor {
             /// compound + bond to each measured feature (identification is a judgement; the numbers are not). An unattributed feature keeps
             /// its measurement with compound / bond absent.
             async fn infer_absorption_features(&self, spectrum: &[f32], wavelengths: &[f32]) -> Vec<AbsorptionFeature> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_absorption_features_proposed(spectrum, wavelengths).await;
+        let measured = serde_json::json!({ "reflectance": spectrum, "wavelengths_nm": wavelengths }).to_string();
+        crate::judge::vote_labels("hyperspectral:absorption_feature", proposed, |x| Some((measured.clone(), format!("an absorption feature: {}", serde_json::to_string(x).unwrap_or_default()))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+            async fn infer_absorption_features_proposed(&self, spectrum: &[f32], wavelengths: &[f32]) -> Vec<AbsorptionFeature> {
                 let mut features = measure_absorption_features(spectrum, wavelengths);
                 if features.is_empty() { return features; }
                 let items: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
@@ -1339,6 +1346,11 @@ impl PipelineExecutor {
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("hyperspectral:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 
@@ -1420,6 +1432,13 @@ impl PipelineExecutor {
             }
 
             async fn infer_chemical_components_from_analysis(&self, analysis: &HyperspectralAnalysisResult) -> Vec<String> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_chemical_components_from_analysis_proposed(analysis).await;
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("hyperspectral:chemical_component", proposed, |x| Some((evidence.clone(), x.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+            async fn infer_chemical_components_from_analysis_proposed(&self, analysis: &HyperspectralAnalysisResult) -> Vec<String> {
                 if analysis.spectral_signatures.is_empty() { return vec![]; }
 
                 let all_features: Vec<serde_json::Value> = analysis.spectral_signatures.iter()

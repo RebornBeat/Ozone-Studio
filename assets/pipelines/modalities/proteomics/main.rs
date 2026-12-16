@@ -1377,6 +1377,12 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn infer_protein_functions(&self, proteins: &[Protein]) -> Vec<(u64, Vec<String>, Vec<String>)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_protein_functions_proposed(proteins).await;
+        crate::judge::vote_labels("proteomics:protein_function", proposed, |x| crate::judge::evidence_for(proteins, "protein_id", x.0).map(|e| (e, format!("functions {:?}; biological processes {:?}", x.1, x.2))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn infer_protein_functions_proposed(&self, proteins: &[Protein]) -> Vec<(u64, Vec<String>, Vec<String>)> {
         if proteins.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = proteins.iter().map(|p| serde_json::json!({
             "protein_id": p.protein_id,
@@ -1409,8 +1415,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < proteins.len() {
-            let mut out = Box::pin(self.infer_protein_functions(&proteins[..fit])).await;
-            out.extend(Box::pin(self.infer_protein_functions(&proteins[fit..])).await);
+            let mut out = Box::pin(self.infer_protein_functions_proposed(&proteins[..fit])).await;
+            out.extend(Box::pin(self.infer_protein_functions_proposed(&proteins[fit..])).await);
             return out;
         }
 
@@ -1425,8 +1431,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if proteins.len() > 1 => {
                             let mid = proteins.len() / 2;
-                            let mut both = Box::pin(self.infer_protein_functions(&proteins[..mid])).await;
-                            both.extend(Box::pin(self.infer_protein_functions(&proteins[mid..])).await);
+                            let mut both = Box::pin(self.infer_protein_functions_proposed(&proteins[..mid])).await;
+                            both.extend(Box::pin(self.infer_protein_functions_proposed(&proteins[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1443,6 +1449,12 @@ Return ONLY valid JSON array:
     }
 
     async fn infer_ptm_effects(&self, ptms: &[PostTranslationalModification], proteins: &[Protein]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_ptm_effects_proposed(ptms, proteins).await;
+        crate::judge::vote_labels("proteomics:ptm_effect", proposed, |x| crate::judge::evidence_for(ptms, "ptm_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn infer_ptm_effects_proposed(&self, ptms: &[PostTranslationalModification], proteins: &[Protein]) -> Vec<(u64, String)> {
         if ptms.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = ptms.iter().map(|ptm| {
             let protein_name = proteins.iter().find(|p| p.protein_id == ptm.protein_id).map(|p| p.entry_name.as_str()).unwrap_or("unknown");
@@ -1471,8 +1483,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < ptms.len() {
-            let mut out = Box::pin(self.infer_ptm_effects(&ptms[..fit], proteins)).await;
-            out.extend(Box::pin(self.infer_ptm_effects(&ptms[fit..], proteins)).await);
+            let mut out = Box::pin(self.infer_ptm_effects_proposed(&ptms[..fit], proteins)).await;
+            out.extend(Box::pin(self.infer_ptm_effects_proposed(&ptms[fit..], proteins)).await);
             return out;
         }
 
@@ -1487,8 +1499,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if ptms.len() > 1 => {
                             let mid = ptms.len() / 2;
-                            let mut both = Box::pin(self.infer_ptm_effects(&ptms[..mid], proteins)).await;
-                            both.extend(Box::pin(self.infer_ptm_effects(&ptms[mid..], proteins)).await);
+                            let mut both = Box::pin(self.infer_ptm_effects_proposed(&ptms[..mid], proteins)).await;
+                            both.extend(Box::pin(self.infer_ptm_effects_proposed(&ptms[mid..], proteins)).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1518,6 +1530,11 @@ Return ONLY valid JSON array:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("proteomics:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

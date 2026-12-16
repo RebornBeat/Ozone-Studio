@@ -41,6 +41,11 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // 2026-12-16: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // 2026-12-16: model-proposed relations and labels are voted on
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
@@ -1068,6 +1073,12 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn classify_hosts_llm(&self, hosts: &[NetworkHost]) -> Vec<(u64, HostType, HostCriticality)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_hosts_llm_proposed(hosts).await;
+        crate::judge::vote_labels("network:host_class", proposed, |x| crate::judge::evidence_for(hosts, "host_id", x.0).map(|e| (e, format!("host type {:?}, criticality {:?}", x.1, x.2))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_hosts_llm_proposed(&self, hosts: &[NetworkHost]) -> Vec<(u64, HostType, HostCriticality)> {
         if hosts.is_empty() { return vec![]; }
         let host_list: Vec<serde_json::Value> = hosts.iter().map(|h| serde_json::json!({
             "host_id": h.host_id,
@@ -1099,8 +1110,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&host_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < hosts.len() {
-            let mut out = Box::pin(self.classify_hosts_llm(&hosts[..fit])).await;
-            out.extend(Box::pin(self.classify_hosts_llm(&hosts[fit..])).await);
+            let mut out = Box::pin(self.classify_hosts_llm_proposed(&hosts[..fit])).await;
+            out.extend(Box::pin(self.classify_hosts_llm_proposed(&hosts[fit..])).await);
             return out;
         }
 
@@ -1115,8 +1126,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if hosts.len() > 1 => {
                             let mid = hosts.len() / 2;
-                            let mut both = Box::pin(self.classify_hosts_llm(&hosts[..mid])).await;
-                            both.extend(Box::pin(self.classify_hosts_llm(&hosts[mid..])).await);
+                            let mut both = Box::pin(self.classify_hosts_llm_proposed(&hosts[..mid])).await;
+                            both.extend(Box::pin(self.classify_hosts_llm_proposed(&hosts[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),
@@ -1200,6 +1211,11 @@ Return ONLY valid JSON array:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("network:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

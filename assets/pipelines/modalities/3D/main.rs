@@ -1652,6 +1652,11 @@ impl PipelineExecutor {
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("3d:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 
@@ -1720,6 +1725,17 @@ Return ONLY valid JSON array:
     /// it uses the established relation windows (semantic_relations::windows_for: token-aware, ~half overlap so neighbouring windows share
     /// objects and cross-window pairs are seen), sized to the reading model; accepted/rejected sets merged, duplicate (from,to) pairs removed.
     async fn infer_spatial_relationships_validated(&self, objects: &[&ThreeDGraphNode]) -> (Vec<(u64, u64, ThreeDEdgeType)>, semantic_relations::Validated) {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let (proposed, mut validated) = self.infer_spatial_relationships_validated_proposed(objects).await;
+        let proposed: Vec<(u64, u64, ThreeDEdgeType, String)> = proposed.into_iter().map(|(a, b, k)| (a, b, k, String::new())).collect();
+        let describe = |id: &u64| objects.iter().find(|n| n.node_id == *id).map(|n| format!("{} | box {:?}", n.content, n.bounding_box));
+        let (kept, refused) = crate::judge::vote_relations("3d:proposed_spatial_relation", proposed, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated.accepted.retain(|a| kept.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
+        (kept.into_iter().map(|(a, b, k, _)| (a, b, k)).collect(), validated)
+    }
+
+    async fn infer_spatial_relationships_validated_proposed(&self, objects: &[&ThreeDGraphNode]) -> (Vec<(u64, u64, ThreeDEdgeType)>, semantic_relations::Validated) {
         if objects.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
         let mut legacy_all: Vec<(u64, u64, ThreeDEdgeType)> = Vec::new();
         let mut validated_all = semantic_relations::Validated::default();
@@ -1796,6 +1812,13 @@ Return ONLY valid JSON array:
     /// batches sized to the reading window (shared/window_batch.rs) with the derived relation reserve kept free for the answer; each
     /// batch gives one label, and when there is more than one batch one more call picks the label for the whole scene.
     async fn classify_scene_function(&self, analysis: &ThreeDAnalysisResult) -> Option<String> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<String> = self.classify_scene_function_proposed(analysis).await.into_iter().collect();
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("3d:scene_function", proposed, |x| Some((evidence.clone(), x.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.into_iter().next()
+    }
+
+    async fn classify_scene_function_proposed(&self, analysis: &ThreeDAnalysisResult) -> Option<String> {
         let summary_for = |names: &serde_json::Value| serde_json::json!({
             "object_count": analysis.objects.len(),
             "has_armatures": !analysis.armatures.is_empty(),

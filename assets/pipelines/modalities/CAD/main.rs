@@ -1181,6 +1181,13 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn infer_feature_relationships(&self, features: &[FeatureInfo]) -> Vec<(u64, u64, CADEdgeType, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_feature_relationships_proposed(features).await;
+        let describe = |id: &u64| crate::judge::evidence_for(features, "feature_id", *id);
+        crate::judge::vote_relations("cad:feature_relation", proposed, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.0
+    }
+
+    async fn infer_feature_relationships_proposed(&self, features: &[FeatureInfo]) -> Vec<(u64, u64, CADEdgeType, String)> {
         if features.len() < 2 { return vec![]; }
         // 2026-11-27: was `.take(30)` (a silent cut) → every PAIR of 15-feature batches. E9 (2026-12-01): batch size from the READING window
         // (shared/window_batch.rs all_pairs_plan) and NON-recursive (each prompt goes to the single-call `_one`). Every pair still covered.
@@ -1274,6 +1281,11 @@ Return ONLY valid JSON array:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("cad:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 
@@ -1333,6 +1345,13 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_assembly_function(&self, analysis: &CADAnalysisResult) -> Option<String> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<String> = self.classify_assembly_function_proposed(analysis).await.into_iter().collect();
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("cad:assembly_function", proposed, |x| Some((evidence.clone(), x.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.into_iter().next()
+    }
+
+    async fn classify_assembly_function_proposed(&self, analysis: &CADAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "part_count": analysis.parts.len(),
             "assembly_count": analysis.assemblies.len(),

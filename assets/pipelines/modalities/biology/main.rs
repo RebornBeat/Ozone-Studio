@@ -1295,6 +1295,14 @@ impl PipelineExecutor {
     /// E9 (2026-12-01): was "the first 20 pathways" (pathways past 20 were never paired — a silent cut). Relationship call → the established
     /// overlapping relation windows (semantic_relations::windows_for), sized to the reading model; duplicate (a,b) pairs removed.
     async fn infer_pathway_interactions_llm(&self, pathways: &[BiologicalPathway]) -> Vec<(String, String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<(String, String, String, String)> = self.infer_pathway_interactions_llm_proposed(pathways).await.into_iter().map(|(a, b, k)| (a, b, k, String::new())).collect();
+        let describe = |id: &String| pathways.iter().find(|p| &p.pathway_id == id).map(|p| format!("pathway {} ({})", p.name, p.pathway_id));
+        let (kept, _refused) = crate::judge::vote_relations("biology:pathway_interaction", proposed, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        kept.into_iter().map(|(a, b, k, _)| (a, b, k)).collect()
+    }
+
+    async fn infer_pathway_interactions_llm_proposed(&self, pathways: &[BiologicalPathway]) -> Vec<(String, String, String)> {
         if pathways.len() < 2 { return vec![]; }
         let mut all: Vec<(String, String, String)> = Vec::new();
         let sizes: Vec<usize> = pathways.iter().map(|p| p.name.len() + p.pathway_id.len() + 80).collect();
@@ -1337,6 +1345,12 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_cell_types_llm(&self, clusters: &[CellCluster], tissue: &str) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.classify_cell_types_llm_proposed(clusters, tissue).await;
+        crate::judge::vote_labels("biology:cell_type", proposed, |x| crate::judge::evidence_for(clusters, "cluster_id", x.0).map(|e| (e, format!("{} (tissue: {tissue})", x.1))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn classify_cell_types_llm_proposed(&self, clusters: &[CellCluster], tissue: &str) -> Vec<(u64, String)> {
         if clusters.is_empty() { return vec![]; }
         // every marker gene of a cluster is shown (it was the first 5 — a cut); the batch packer below sizes the batch by the real item
         let cl_list: Vec<serde_json::Value> = clusters.iter().map(|c| serde_json::json!({
@@ -1363,8 +1377,8 @@ Return ONLY valid JSON array:
 [{{"cluster_id": N, "cell_type": "CellTypeName"}}]"#);
         let fit = window_batch::first_batch_len_with_reply(&cl_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < clusters.len() {
-            let mut out = Box::pin(self.classify_cell_types_llm(&clusters[..fit], tissue)).await;
-            out.extend(Box::pin(self.classify_cell_types_llm(&clusters[fit..], tissue)).await);
+            let mut out = Box::pin(self.classify_cell_types_llm_proposed(&clusters[..fit], tissue)).await;
+            out.extend(Box::pin(self.classify_cell_types_llm_proposed(&clusters[fit..], tissue)).await);
             return out;
         }
 
@@ -1379,8 +1393,8 @@ Return ONLY valid JSON array:
                     // split and asked again, down to one item — never an empty answer for many items
                     _ if clusters.len() > 1 => {
                         let mid = clusters.len() / 2;
-                        let mut both = Box::pin(self.classify_cell_types_llm(&clusters[..mid], tissue)).await;
-                        both.extend(Box::pin(self.classify_cell_types_llm(&clusters[mid..], tissue)).await);
+                        let mut both = Box::pin(self.classify_cell_types_llm_proposed(&clusters[..mid], tissue)).await;
+                        both.extend(Box::pin(self.classify_cell_types_llm_proposed(&clusters[mid..], tissue)).await);
                         return both;
                     }
                     _ => Vec::new(),
@@ -1392,6 +1406,12 @@ Return ONLY valid JSON array:
     }
 
     async fn infer_disease_pathway_associations_llm(&self, pathways: &[BiologicalPathway], diseases: &[DiseaseAssociation]) -> Vec<(String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.infer_disease_pathway_associations_llm_proposed(pathways, diseases).await;
+        crate::judge::vote_labels("biology:disease_pathway", proposed, |x| Some((format!("pathway: {}; disease: {}", x.0, x.1), "this pathway is involved in this disease".to_string())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn infer_disease_pathway_associations_llm_proposed(&self, pathways: &[BiologicalPathway], diseases: &[DiseaseAssociation]) -> Vec<(String, String)> {
         if pathways.is_empty() || diseases.is_empty() { return vec![]; }
         let pw_names: Vec<&str> = pathways.iter().map(|p| p.name.as_str()).collect();
         let dis_names: Vec<&str> = diseases.iter().map(|d| d.disease_name.as_str()).collect();
@@ -1441,6 +1461,11 @@ Return ONLY valid JSON array:
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("biology:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

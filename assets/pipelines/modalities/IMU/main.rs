@@ -1411,6 +1411,25 @@ impl PipelineExecutor {
     /// shifted every later class onto the wrong window); a window the model did not answer stays `Unknown` (the enum's own not-classified
     /// value, as on a failed call), aligned to its own position.
     async fn classify_motion_llm(&self, features: &[MotionFeatures], window_duration_sec: f32) -> Vec<MotionClass> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let mut classes = self.classify_motion_llm_proposed(features, window_duration_sec).await;
+        let mut start = 0usize;
+        while start < classes.len() {
+            let label = format!("{:?}", classes[start]);
+            let mut end = start + 1;
+            while end < classes.len() && format!("{:?}", classes[end]) == label { end += 1; }
+            if !matches!(classes[start], MotionClass::Unknown) {
+                let run = features.get(start..end.min(features.len())).unwrap_or(&[]);
+                let evidence = serde_json::json!({ "consecutive_windows": end - start, "window_seconds": window_duration_sec, "first_window": run.first(), "last_window": run.last() }).to_string();
+                let kept = crate::judge::vote_labels("imu:motion_class", vec![()], |_| Some((evidence.clone(), label.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+                if kept.is_empty() { for c in &mut classes[start..end] { *c = MotionClass::Unknown; } }
+            }
+            start = end;
+        }
+        classes
+    }
+
+    async fn classify_motion_llm_proposed(&self, features: &[MotionFeatures], window_duration_sec: f32) -> Vec<MotionClass> {
         if features.is_empty() { return vec![]; }
         let item = |f: &MotionFeatures| serde_json::json!({
             "accel_mag_mean": f.accel_magnitude_mean,
@@ -1543,6 +1562,11 @@ Valid classes: Stationary, Standing, Walking, Running, Jogging, Cycling, Driving
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("imu:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 

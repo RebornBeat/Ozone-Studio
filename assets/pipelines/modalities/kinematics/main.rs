@@ -45,6 +45,11 @@ fn prefix_chars_safe(s: &str, max_bytes: usize) -> &str {
     }
     &s[..end]
 }
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // 2026-12-16: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // 2026-12-16: model-proposed relations and labels are voted on
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
@@ -1339,6 +1344,11 @@ impl PipelineExecutor {
             validated_all.accepted.extend(validated.accepted);
             validated_all.rejected.extend(validated.rejected);
         }
+        // NOMINATION -> JUDGE (2026-12-16): these were written as edges after a structural check only. Each is voted on; a NO is no edge, and its accepted record goes with it (the update path persists `accepted`).
+        let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+        let (legacy_all, refused) = crate::judge::vote_relations("kinematics:proposed_relation", legacy_all, describe, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        validated_all.accepted.retain(|a| legacy_all.iter().any(|k| k.0.to_string() == a.from && k.1.to_string() == a.to));
+        validated_all.rejected.extend(refused.into_iter().map(|(raw, reason)| semantic_relations::RejectedRelation { raw, reason }));
         (legacy_all, validated_all)
     }
 
@@ -1394,6 +1404,13 @@ Return ONLY valid JSON array:
     }
 
     async fn classify_robot_type(&self, analysis: &KinematicsAnalysisResult) -> Option<String> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed: Vec<String> = self.classify_robot_type_proposed(analysis).await.into_iter().collect();
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("kinematics:robot_type", proposed, |x| Some((evidence.clone(), x.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await.into_iter().next()
+    }
+
+    async fn classify_robot_type_proposed(&self, analysis: &KinematicsAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "dof_total": analysis.dof_total,
             "chain_count": analysis.kinematic_chains.len(),
