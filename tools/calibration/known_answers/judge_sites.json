@@ -1,5 +1,5 @@
 {
- "purpose": "KNOWN-ANSWER set for the host's judge sites that can be derived from DEFINITIONS (isomer_review, reaction_balance, identity_equivalence, relationship_judgement), created 2026-12-15. Each answer follows from the definition (same atom / bond graph and stereo; atom balance with coefficients; the same named entity; the relationship's stated definition), never from a paper's label, RDKit, or another model. Used by tools/calibration/measure_judge_sites.py against a RUNNING host through the graph tool server (which holds the internal token; no script does). The weakest model in the chain is measured too.",
+ "purpose": "KNOWN-ANSWER set for the host's judge sites that can be derived from DEFINITIONS (isomer_review, reaction_balance, identity_equivalence, relationship_judgement), created 2026-12-15. Each answer follows from the definition (same atom / bond graph and stereo; atom balance with coefficients; the same named entity; the relationship's stated definition), never from a paper's label, RDKit, or another model. Used by tools/calibration/measure_judge_sites.py against a RUNNING host through the graph tool server (which holds the internal token; no script does). The weakest model in the chain is measured too. 2026-12-16: cases with site `pipeline_question` measure the judge sites INSIDE the modality crates; `local_site` names the site. Same rule: each answer follows from a definition or from the evidence stated in the case.",
  "cases": [
   {
    "site": "isomer_review",
@@ -294,6 +294,342 @@
    "context": "reaction: CC(C)=O >> CC(O)=C; mapping sends the carbonyl carbon to the =CH2 carbon and the first methyl carbon to the C(OH) carbon, oxygen to oxygen",
    "expected": "NO",
    "why": "the oxygen would end on a carbon that is not the one it started on: the C=O is cleaved and a new C-O forms elsewhere"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "network:proposed_relation",
+   "question": "Does the relation InSubnet hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Host 10.0.1.7\nNODE B: Subnet 10.0.1.0/24",
+   "expected": "YES",
+   "why": "10.0.1.7 is inside 10.0.1.0/24"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "network:proposed_relation",
+   "question": "Does the relation InSubnet hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Host 10.0.9.7\nNODE B: Subnet 10.0.1.0/24",
+   "expected": "NO",
+   "why": "10.0.9.7 is outside 10.0.1.0/24"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "kinematics:proposed_relation",
+   "question": "Does the relation JointConstrains hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Joint elbow: parent upper_arm, child forearm\nNODE B: Link forearm",
+   "expected": "YES",
+   "why": "the joint names the link as its child"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "kinematics:proposed_relation",
+   "question": "Does the relation JointConstrains hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Joint left_knee: parent left_thigh, child left_shin\nNODE B: Link right_hand",
+   "expected": "NO",
+   "why": "the joint names neither end as right_hand"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "control:proposed_relation",
+   "question": "Does the relation Enables hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Sensor encoder_1 measuring shaft angle\nNODE B: Controller PID_1, feedback input encoder_1",
+   "expected": "YES",
+   "why": "the controller states this sensor as its feedback"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "control:proposed_relation",
+   "question": "Does the relation Enables hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Sensor thermistor_3 measuring coolant temperature\nNODE B: Controller PID_1, feedback input encoder_1",
+   "expected": "NO",
+   "why": "the controller states a different feedback sensor"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "cad:feature_relation",
+   "question": "Does the relation DerivedFrom hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Feature Hole_1, parent Extrude_1\nNODE B: Feature Extrude_1",
+   "expected": "YES",
+   "why": "the hole states the extrude as its parent"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "cad:feature_relation",
+   "question": "Does the relation DerivedFrom hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Feature Extrude_1, no parent\nNODE B: Feature Hole_1, parent Extrude_1",
+   "expected": "NO",
+   "why": "the direction is reversed"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "geo:proposed_relation",
+   "question": "Does the relation Contains hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Route A1 from Alpha to Bravo\nNODE B: Location Bravo, end of route A1",
+   "expected": "YES",
+   "why": "the location is stated as a point of the route"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "geo:proposed_relation",
+   "question": "Does the relation SimilarTo hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Location Oslo 59.91 N 10.75 E\nNODE B: Location Quito 0.18 S 78.47 W",
+   "expected": "NO",
+   "why": "nothing stated is shared"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "3d:proposed_spatial_relation",
+   "question": "Does the relation Above hold from A to B, on what these two nodes state?",
+   "context": "NODE A: cup | box min [0.4,0.4,1.0] max [0.5,0.5,1.1]\nNODE B: table top | box min [0,0,0.95] max [1,1,1.0]",
+   "expected": "YES",
+   "why": "the cup's lowest z equals the table top's highest z and the footprints overlap"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "3d:proposed_spatial_relation",
+   "question": "Does the relation Above hold from A to B, on what these two nodes state?",
+   "context": "NODE A: lamp | box min [0,0,0] max [0.2,0.2,0.4]\nNODE B: shelf | box min [0,0,2.0] max [1,0.3,2.1]",
+   "expected": "NO",
+   "why": "the lamp lies wholly below the shelf"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "thermal:proposed_relation",
+   "question": "Does the relation PartOf hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Hotspot 1 peak 91 C at pixel (40,40)\nNODE B: Motor housing zone covering pixels (30..60, 30..60)",
+   "expected": "YES",
+   "why": "the hotspot's pixel is inside the zone"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "thermal:proposed_relation",
+   "question": "Does the relation PartOf hold from A to B, on what these two nodes state?",
+   "context": "NODE A: Hotspot 1 peak 91 C at pixel (400,400)\nNODE B: Motor housing zone covering pixels (30..60, 30..60)",
+   "expected": "NO",
+   "why": "the hotspot's pixel is outside the zone"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "thermal:hotspot_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"peak_temp_k\":310.2,\"mean_temp_k\":309.1,\"background_temp_k\":293.0} (context: human hand on a desk)\nProposed label: body heat",
+   "expected": "YES",
+   "why": "37 C against a 20 C room, on a hand"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "thermal:hotspot_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"peak_temp_k\":274.0,\"mean_temp_k\":273.4,\"background_temp_k\":293.0}\nProposed label: active fire",
+   "expected": "NO",
+   "why": "about 1 C and colder than the background"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "depth:plane_type",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"plane_id\":1,\"normal\":[0,0,1],\"centroid\":[2,2,0],\"tilt_angle_deg\":0.4}\nProposed label: floor",
+   "expected": "YES",
+   "why": "horizontal, at zero height"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "depth:plane_type",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"plane_id\":2,\"normal\":[1,0,0],\"centroid\":[0,2,1.3],\"tilt_angle_deg\":89.7}\nProposed label: floor",
+   "expected": "NO",
+   "why": "a vertical plane"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "network:host_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"host_id\":1,\"open_ports\":[{\"port\":443},{\"port\":80}],\"hostname\":\"web-01\"}\nProposed label: host type Server",
+   "expected": "YES",
+   "why": "serves HTTP and HTTPS under a web hostname"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "network:host_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"host_id\":2,\"open_ports\":[],\"hostname\":null}\nProposed label: host type Hypervisor",
+   "expected": "NO",
+   "why": "nothing stated points to a hypervisor"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "kinematics:robot_type",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"joints\":\"6 item(s)\",\"links\":\"7 item(s)\",\"dof_total\":6}\nProposed label: six-axis serial manipulator",
+   "expected": "YES",
+   "why": "six joints, seven links, six degrees of freedom"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "kinematics:robot_type",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"joints\":\"1 item(s)\",\"links\":\"2 item(s)\",\"dof_total\":1}\nProposed label: humanoid",
+   "expected": "NO",
+   "why": "one joint"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "em:signal_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"center_freq_hz\":1090000000.0,\"bandwidth_hz\":2000000.0,\"protocol_hint\":\"ADS-B\"}\nProposed label: aircraft transponder broadcast",
+   "expected": "YES",
+   "why": "1090 MHz with a stated ADS-B protocol"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "em:signal_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"center_freq_hz\":100300000.0,\"bandwidth_hz\":200000.0}\nProposed label: GPS L1",
+   "expected": "NO",
+   "why": "GPS L1 is at 1575.42 MHz"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "imu:motion_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"consecutive_windows\":30,\"first_window\":{\"accel_magnitude_std\":0.01,\"gyro_mean\":[0,0,0],\"zero_crossing_rate\":0.0}}\nProposed label: Stationary",
+   "expected": "YES",
+   "why": "almost no variance and no rotation"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "imu:motion_class",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"consecutive_windows\":30,\"first_window\":{\"accel_magnitude_std\":0.01,\"gyro_mean\":[0,0,0],\"zero_crossing_rate\":0.0}}\nProposed label: Running",
+   "expected": "NO",
+   "why": "running has large periodic acceleration"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "sound:same_individual",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"vocalization_id\":1,\"peak_frequency_hz\":5200,\"bearing_deg\":41}\n{\"vocalization_id\":2,\"peak_frequency_hz\":95,\"bearing_deg\":230}\nProposed label: all of these vocalizations come from one individual animal",
+   "expected": "NO",
+   "why": "peaks differ fifty-fold and bearings are opposite"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "proteomics:ptm_effect",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"ptm_id\":1,\"ptm_type\":\"Phosphorylation\",\"residue\":\"L\",\"position\":12}\nProposed label: activates the kinase by phosphorylation of this residue",
+   "expected": "NO",
+   "why": "leucine has no hydroxyl to phosphorylate"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "hyperspectral:absorption_feature",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"wavelengths_nm\":[600,640,670,700,740],\"reflectance\":[0.12,0.08,0.04,0.15,0.42]}\nProposed label: an absorption feature: {\"center_wavelength_nm\":670}",
+   "expected": "YES",
+   "why": "a clear reflectance minimum at 670 nm"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "hyperspectral:absorption_feature",
+   "question": "Does this evidence support giving it the label below?",
+   "context": "EVIDENCE: {\"wavelengths_nm\":[600,640,670,700,740],\"reflectance\":[0.30,0.30,0.30,0.30,0.30]}\nProposed label: an absorption feature: {\"center_wavelength_nm\":670}",
+   "expected": "NO",
+   "why": "the spectrum is flat"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "em:harmonic_of",
+   "question": "Is B harmonic 3 of A? A harmonic is normally weaker than its carrier, present at the same time, and carries the same modulation.",
+   "context": "Signal A: centre 100 MHz, -30 dBm, FM, at 1000.0 s UTC. Signal B: centre 300.001 MHz, -71 dBm, FM, at 1000.0 s UTC.",
+   "expected": "YES",
+   "why": "three times the carrier, 41 dB weaker, same time and modulation"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "em:harmonic_of",
+   "question": "Is B harmonic 3 of A? A harmonic is normally weaker than its carrier, present at the same time, and carries the same modulation.",
+   "context": "Signal A: centre 100 MHz, -80 dBm, FM, at 1000.0 s UTC. Signal B: centre 300 MHz, -20 dBm, QPSK, at 90000.0 s UTC.",
+   "expected": "NO",
+   "why": "60 dB stronger, different modulation, a day apart"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "sonar:seabed_echo",
+   "question": "Do these strongest echoes trace the seabed? A seabed return is strong, present ping after ping and continuous in range.",
+   "context": "400 pings. Strongest echo range: 48.1 m least, 50.2 m median, 52.0 m most; median ping-to-ping change 0.08 m; farthest echo of the ping in 396 of 400.",
+   "expected": "YES",
+   "why": "continuous, persistent, farthest"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "sonar:seabed_echo",
+   "question": "Do these strongest echoes trace the seabed? A seabed return is strong, present ping after ping and continuous in range.",
+   "context": "400 pings. Strongest echo range: 6.0 m least, 31.0 m median, 88.0 m most; median ping-to-ping change 19.4 m; farthest echo of the ping in 61 of 400.",
+   "expected": "NO",
+   "why": "jumps by tens of metres"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "math:ambiguous_reading",
+   "question": "In the mathematical expression `p \\to q`, the arrow joins two parts. Is it a LOGICAL IMPLICATION between two statements?",
+   "context": "p and q are propositions.",
+   "expected": "YES",
+   "why": "between propositions the arrow is implication"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "math:ambiguous_reading",
+   "question": "In the mathematical expression `f: X \\to Y`, the arrow joins two parts. Is it a LOGICAL IMPLICATION between two statements?",
+   "context": "f is a function.",
+   "expected": "NO",
+   "why": "a map between sets"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "biology:grn_sign",
+   "question": "Does this edge label mean ACTIVATION (the regulator increases the target's expression)?",
+   "context": "label: \"upregulates\"",
+   "expected": "YES",
+   "why": "to upregulate is to increase expression"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "biology:grn_sign",
+   "question": "Does this edge label mean ACTIVATION (the regulator increases the target's expression)?",
+   "context": "label: \"silences\"",
+   "expected": "NO",
+   "why": "to silence is to repress"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "chemistry:ring_aromaticity",
+   "question": "Is this ring AROMATIC?",
+   "context": "a six-membered ring C C C C C C with alternating double bonds, formula C6H6",
+   "expected": "YES",
+   "why": "benzene"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "chemistry:ring_aromaticity",
+   "question": "Is this ring AROMATIC?",
+   "context": "a six-membered ring of six sp3 carbons, formula C6H12",
+   "expected": "NO",
+   "why": "cyclohexane"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "imu:dominant_axis",
+   "question": "Is there a MEANINGFUL dominant axis of dynamic acceleration in this window?",
+   "context": "standard deviation per axis (x, y, z) = [2.10, 1.91, 1.95]",
+   "expected": "NO",
+   "why": "the motion is spread over all three axes"
+  },
+  {
+   "site": "pipeline_question",
+   "local_site": "cad:open_shell",
+   "question": "Is this open shell an intended surface body (not a solid with a face missing)?",
+   "context": "one face: a single planar rectangle, four edges, no other faces",
+   "expected": "YES",
+   "why": "a lone face is a surface body by construction"
   }
  ]
 }

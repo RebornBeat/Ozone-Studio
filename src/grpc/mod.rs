@@ -7684,6 +7684,8 @@ async fn lexicon_languages(State(state): State<Arc<AppState>>, headers: axum::ht
 
 /// The corpus/sound judgment sites that may be asked through `/judge/yes_no` (registry docs/ZERO_SHOT_CALL_REGISTRY.md §37/§38). Each is a YES/NO question answered by the strength-N vote chain.
 const JUDGE_SITES: &[(&str, &str)] = &[
+    // 2026-12-16: the modality crates ask their own questions (shared/judge.rs). This site asks such a question as it is, so a crate's judge site can be measured on known answers through `judge_measure`.
+    ("pipeline_question", "You answer one yes/no question from a modality pipeline. The question states its own evidence and its own criterion. Judge only from what it states. Unsure means NO."),
     ("corpus_category_relevance", "You judge whether a CATEGORY of an audio archive is a collection of real RECORDINGS of the stated class (not speech ABOUT the class, not art, places, studios or equipment). Judge from the category path and the sample member titles."),
     ("sound_class_assignment", "You judge whether ONE audio file belongs to the stated taxonomy class (domain/class/profile), from its category path, title and description. Unsure means NO."),
     ("corpus_discovery_assist", "You judge whether a proposed archive root is likely to hold real recordings of the stated class. A listing will confirm it exists; this only orders what to look at."),
