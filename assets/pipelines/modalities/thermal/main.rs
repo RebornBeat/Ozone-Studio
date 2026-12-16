@@ -61,6 +61,7 @@ mod judge; // E10: yes/no strength-N judgement sites
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
+mod region_links; // 2026-12-16: contact and containment between grid regions
 mod real;   // 2026-11-26: native handlers (see the dispatch hook in main())
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -823,6 +824,8 @@ pub enum ThermalEdgeType {
     CausesContraction,             // thermal contraction
     ThermalBridgeTo,               // thermal bridge between two zones
     AdjacentColdRegion,            // hotspot bordered by cold region
+    AdjacentRegion,                // 2026-12-16: two grid regions share 4-neighbour boundary cells (measured on the masks)
+    RegionBoxEncloses,             // 2026-12-16: one grid region's bounding box holds the other's
     GradientBetween,               // gradient connects two zones
     IsothermEncloses,              // isotherm encloses a region
     AnomalyRelativeTo,             // anomaly relative to background
@@ -2406,8 +2409,23 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
     if let Some(regions) = region_graph.as_ref().map(|r| &r["graph"]) {
-        if let Err(e) = supplied_records::draw_regions(&mut final_graph.nodes, &mut final_graph.edges, final_graph.root_node_id, regions, "RegionNode") {
-            save_error.get_or_insert(format!("regions not drawn: {e}"));
+        let first = final_graph.nodes.len();
+        match supplied_records::draw_regions(&mut final_graph.nodes, &mut final_graph.edges, final_graph.root_node_id, regions, "RegionNode") {
+            Err(e) => { save_error.get_or_insert(format!("regions not drawn: {e}")); }
+            // 2026-12-16: the relations measured on the masks, between the nodes just drawn (they were computed and dropped here)
+            Ok(drawn) if final_graph.nodes.len() - first == drawn => {
+                let ids: Vec<u64> = final_graph.nodes[first..].iter().map(|n| n.node_id).collect();
+                let (links, unread) = region_links::of(regions, &ids);
+                let mut next = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                for (from, to, kind, measured) in links {
+                    let edge_type = match kind { region_links::Kind::Adjacent => ThermalEdgeType::AdjacentRegion, region_links::Kind::BoxEncloses => ThermalEdgeType::RegionBoxEncloses };
+                    let properties = HashMap::from([("measured".to_string(), measured)]);
+                    final_graph.edges.push(ThermalGraphEdge { edge_id: next, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                    next += 1;
+                }
+                if !unread.is_empty() { save_error.get_or_insert(format!("{} region relation(s) named a region with no node or an unknown kind", unread.len())); }
+            }
+            Ok(drawn) => { save_error.get_or_insert(format!("region relations not drawn: {drawn} regions but {} nodes", final_graph.nodes.len() - first)); }
         }
     }
     if let Err(e) = executor.save_graph(&final_graph) {

@@ -750,6 +750,7 @@ pub enum SonarEdgeType {
     // ── SONAR-SPECIFIC ──
     DetectedAtRange,                    // echo detected at range/bearing
     NearerThan,                         // 2026-12-16: within one ping, this echo returned from a shorter range than the next
+    SeabedReturnOf,                     // 2026-12-16: this echo is its ping's seabed return (nominated: the strongest; judged per channel, site sonar:seabed_echo)
     ReflectsWithAcousticSignature,      // backscatter matches acoustic signature
     ReconstructsTo,                     // sonar data reconstructs 3D geometry
     PenetratesTo,                       // sub-bottom penetration
@@ -1832,6 +1833,22 @@ async fn create_graph(
                     if let Some(prev) = last { link(&mut edges, &mut edge_id, prev, en, SonarEdgeType::Precedes, HashMap::new()); }
                     last = Some(en);
                     echo_nid.insert(e.echo_id, en);
+                }
+                // SEABED (2026-12-16): the strongest echo of each ping is NOMINATED; whether those echoes trace the seabed is one yes/no per channel, on the measured series
+                if run_judge {
+                    if let Some(q) = bottom::question(freq, &ordered, &analysis.echo_returns, &format!("{:?}", analysis.bottom_type)) {
+                        let ex = executor;
+                        let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                        let record = judge::verdict_record("sonar:seabed_echo", "the strongest echo of each ping", &q, yes);
+                        if yes {
+                            for p in &ordered {
+                                let Some(&en) = p.strongest.and_then(|id| echo_nid.get(&id)) else { continue };
+                                let mut pr = prop("ping", serde_json::json!(p.ping));
+                                pr.insert("judgement".to_string(), record.clone());
+                                link(&mut edges, &mut edge_id, en, track, SonarEdgeType::SeabedReturnOf, pr);
+                            }
+                        }
+                    }
                 }
                 for p in ordered {
                     for w in p.by_range.windows(2) {

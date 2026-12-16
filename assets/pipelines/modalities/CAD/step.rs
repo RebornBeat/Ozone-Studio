@@ -62,7 +62,8 @@ fn nums(v: &Val) -> Vec<f64> { if let Val::List(l) = v { l.iter().filter_map(|x|
 fn names(e: &Ent) -> Vec<String> { if e.name == "COMPLEX" { e.parts.iter().map(|p| p.0.clone()).collect() } else { vec![e.name.clone()] } }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct StepFace { pub reversed: bool, pub cylinder_radius_mm: Option<f64>, pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64>, /// C4 (2026-11-25): each bound's vertex ids in loop order (orientation applied) + whether it is the outer bound + whether every edge of it is a LINE
+pub struct StepFace { /// 2026-12-16: the axis (point in mm, unit direction) of a cylindrical, conical or toroidal face, from its AXIS2_PLACEMENT_3D
+    pub axis: Option<([f64; 3], [f64; 3])>, pub reversed: bool, pub cylinder_radius_mm: Option<f64>, pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64>, /// C4 (2026-11-25): each bound's vertex ids in loop order (orientation applied) + whether it is the outer bound + whether every edge of it is a LINE
     pub loops: Vec<(bool, Vec<u64>, bool)>, /// exact area for a PLANE face bounded only by LINE edges (Newell, outer − holes); None otherwise
     pub area_mm2: Option<f64>, /// centroid of the face's own area
     pub centroid_mm: Option<[f64; 3]> }
@@ -229,6 +230,16 @@ pub fn brep(text: &str) -> Brep {
         let normal = if e.name == "PLANE" { e.args.get(1).and_then(r).and_then(get).and_then(|ax| ax.args.get(2).and_then(r)).and_then(dir) } else { None };
         (n, normal)
     };
+    let axis_of = |id: u64| -> Option<([f64; 3], [f64; 3])> {
+        let e = get(id)?;
+        if !matches!(e.name.as_str(), "CYLINDRICAL_SURFACE" | "CONICAL_SURFACE" | "TOROIDAL_SURFACE") { return None; }
+        let ax = get(e.args.get(1).and_then(r)?)?;
+        if ax.name != "AXIS2_PLACEMENT_3D" { return None; }
+        let origin = point(ax.args.get(1).and_then(r)?)?;
+        // ISO 10303-42: an omitted axis is (0, 0, 1); a stated one that cannot be read is no axis at all
+        let direction = match ax.args.get(2) { Some(Val::Null) | None => [0.0, 0.0, 1.0], Some(v) => dir(r(v)?)? };
+        Some((origin, direction))
+    };
     let mut edge_faces: HashMap<u64, Vec<u64>> = HashMap::new();
     let mut edges: BTreeMap<u64, StepEdge> = BTreeMap::new();
     let mut face_body: HashMap<u64, u64> = HashMap::new();
@@ -247,7 +258,8 @@ pub fn brep(text: &str) -> Brep {
         if e.name != "ADVANCED_FACE" && e.name != "FACE_SURFACE" { continue; }
         let (surface, normal) = e.args.get(2).and_then(r).map(surface_of).unwrap_or(("Unrecognised".into(), None));
         let reversed = matches!(e.args.get(3), Some(Val::Enum(s)) if s == "F"); // ADVANCED_FACE same_sense
-        let mut f = StepFace { reversed, id: *fid, body: face_body.get(fid).copied().unwrap_or(0), surface, normal, ..Default::default() };
+        let axis = e.args.get(2).and_then(r).and_then(axis_of);
+        let mut f = StepFace { axis, reversed, id: *fid, body: face_body.get(fid).copied().unwrap_or(0), surface, normal, ..Default::default() };
         for bound in e.args.get(1).map(refs).unwrap_or_default() {
             let Some(bd) = get(bound) else { continue }; let outer = bd.name == "FACE_OUTER_BOUND";
             let Some(lp) = bd.args.get(1).and_then(r).and_then(get) else { continue };

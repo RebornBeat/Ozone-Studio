@@ -761,6 +761,7 @@ pub enum EMEdgeType {
 
     // ── EM-SPECIFIC ──
     HarmonicCandidateOf,        // 2026-12-16: NOMINATED: this signal sits at k times the other's frequency; not judged
+    HarmonicOf,                 // 2026-12-16: a nominated harmonic the judge confirmed (site em:harmonic_of)
     TransmitsTo,                // emitter transmits to receiver
     InterferesWith,             // source interferes with signal
     PropagatesThrough,          // signal propagates through medium/path
@@ -1763,8 +1764,18 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
     for c in harmonics::candidates(&analysis.detected_signals.iter().map(|s| harmonics::S { id: s.signal_id, freq_hz: s.center_freq_hz, bandwidth_hz: s.bandwidth_hz }).collect::<Vec<_>>()) {
         let nid = |id: u64| signal_node_ids.iter().find(|(s, _)| *s == id).map(|(_, n)| *n);
         let (Some(h), Some(f0)) = (nid(c.harmonic), nid(c.carrier)) else { continue };
-        let properties = HashMap::from([("k".to_string(), serde_json::json!(c.k)), ("offset_hz".to_string(), serde_json::json!(c.offset_hz)), ("tolerance_hz".to_string(), serde_json::json!(c.tolerance_hz)), ("judged".to_string(), serde_json::json!(false))]);
-        edges.push(EMGraphEdge { edge_id, from_node: h, to_node: f0, edge_type: EMEdgeType::HarmonicCandidateOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+        let mut properties = HashMap::from([("k".to_string(), serde_json::json!(c.k)), ("offset_hz".to_string(), serde_json::json!(c.offset_hz)), ("tolerance_hz".to_string(), serde_json::json!(c.tolerance_hz)), ("judged".to_string(), serde_json::json!(run_judge))]);
+        let mut edge_type = EMEdgeType::HarmonicCandidateOf;
+        if run_judge {
+            let describe = |id: u64| analysis.detected_signals.iter().find(|s| s.signal_id == id).map(|s| format!("centre {:.6} MHz, bandwidth {:.3} kHz, {:.1} dBm, {:?} modulation, protocol {}, detected at {} s UTC", s.center_freq_hz / 1e6, s.bandwidth_hz / 1e3, s.power_dbm, s.modulation, s.protocol_hint.as_deref().unwrap_or("not stated"), s.timestamp_utc)).unwrap_or_default();
+            let q = format!("Two detected radio signals. Signal A (lower): {}. Signal B (higher): {}. B's centre is {:.1} Hz from {} times A's centre; the two bandwidths allow {:.1} Hz. Two unrelated transmitters can sit at an integer ratio: a harmonic is normally weaker than its carrier, present at the same time, and carries the same modulation with its bandwidth scaled by no more than the harmonic number. On this evidence, is B harmonic {} of A?", describe(c.carrier), describe(c.harmonic), c.offset_hz, c.k, c.tolerance_hz, c.k);
+            let ex = executor;
+            let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+            properties.insert("judgement".to_string(), judge::verdict_record("em:harmonic_of", "integer frequency ratio within the stated bandwidths", &q, yes));
+            if !yes { continue; }
+            edge_type = EMEdgeType::HarmonicOf;
+        }
+        edges.push(EMGraphEdge { edge_id, from_node: h, to_node: f0, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
         edge_id += 1;
     }
 

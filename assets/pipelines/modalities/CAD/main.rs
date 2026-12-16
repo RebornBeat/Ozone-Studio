@@ -43,6 +43,7 @@ mod capture;
 mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+mod face_axes; // 2026-12-16: parallel / perpendicular / concentric faces from normals and axes
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
 mod freeform; // 2026-12-13: spline / swept surfaces and curves for the volume
 mod solid; // 2026-12-13: native STEP solid volume (planes, cylinders, cones, spheres, tori)
@@ -476,6 +477,11 @@ pub struct FaceInfo {
     #[serde(deserialize_with = "crate::nan_null::many", default)]
     pub center_mm: [f64; 3],
     pub curvature: Option<f64>,            // for curved faces
+    /// 2026-12-16: the axis of a cylindrical / conical / toroidal face, where the reader extracts it (STEP): a point in mm and a unit direction
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_origin_mm: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_direction: Option<[f64; 3]>,
     pub adjacent_face_ids: Vec<u64>,
     pub bounding_edge_ids: Vec<u64>,
     pub is_outer: bool,
@@ -875,6 +881,8 @@ pub enum CADNodeType {
     SketchNode,                         // 2D sketch
     SolidBodyNode,                      // solid body in part
     FaceNode,                           // B-rep face
+    DirectionNode,                      // 2026-12-16: a direction shared by face normals / axes of one body
+    AxisNode,                           // 2026-12-16: a line shared by the axes of two or more faces of one body
     EdgeNode,                           // B-rep edge
     VertexNode,                         // B-rep vertex
     AssemblyConstraintNode,             // mate/align/etc.
@@ -958,6 +966,9 @@ pub enum CADEdgeType {
     // ── B-REP TOPOLOGY ──
     BoundsFace,                 // edge bounds this face
     AdjacentFace,               // face adjacent to another
+    AlignedWith,                // 2026-12-16: face -> direction its normal or axis has (two faces on one direction are parallel)
+    PerpendicularTo,            // 2026-12-16: direction <-> direction at 90 degrees
+    OnAxis,                     // 2026-12-16: face -> axis it turns about (two faces on one axis are concentric)
     ConnectsVertex,             // edge connects vertex
 
     // ── ASSEMBLY ──
@@ -2034,6 +2045,28 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             for fid in &e.adjacent_face_ids { if let Some(&fnid) = face_nid.get(fid) { if seen_bound.insert((e.edge_id, *fid)) { link!(en, fnid, CADEdgeType::BoundsFace); } } }
             for vid in [e.start_vertex_id, e.end_vertex_id] { if let Some(&vn) = vert_nid.get(&vid) { link!(en, vn, CADEdgeType::ConnectsVertex); } }
         } }
+        // PARALLEL / PERPENDICULAR / CONCENTRIC (2026-12-16): from the normals and axes the reader extracted; a face with neither takes no part
+        {
+            let input: Vec<face_axes::F> = analysis.faces.iter().filter_map(|f| match (f.normal, f.axis_direction, f.axis_origin_mm) {
+                (_, Some(dir), Some(origin)) => Some(face_axes::F { id: f.face_id, body: f.body_id, dir, origin_mm: Some(origin) }),
+                (Some(dir), _, _) if matches!(f.surface_type, SurfaceType::Plane) => Some(face_axes::F { id: f.face_id, body: f.body_id, dir, origin_mm: None }),
+                _ => None,
+            }).collect();
+            let rel = face_axes::relate(&input);
+            let mut dir_nid: Vec<u64> = Vec::new();
+            for (k, d) in rel.directions.iter().enumerate() {
+                let id = mk!(CADNodeType::DirectionNode, format!("Direction ({:.6},{:.6},{:.6}) shared by {} face(s); same within {:e}", d.dir[0], d.dir[1], d.dir[2], d.faces.len(), face_axes::ANGULAR), "direction", format!("Direction/{}/{}", d.body, k));
+                if let Some(&b) = body_nid.get(&d.body) { link!(b, id, CADEdgeType::Contains); }
+                for fid in &d.faces { if let Some(&fnid) = face_nid.get(fid) { link!(fnid, id, CADEdgeType::AlignedWith); } }
+                dir_nid.push(id);
+            }
+            for (i, j) in &rel.perpendicular { link!(dir_nid[*i], dir_nid[*j], CADEdgeType::PerpendicularTo); }
+            for (k, a) in rel.axes.iter().enumerate() {
+                let id = mk!(CADNodeType::AxisNode, format!("Axis through ({:.4},{:.4},{:.4})mm along ({:.6},{:.6},{:.6}); {} concentric face(s), same line within {}mm", a.origin_mm[0], a.origin_mm[1], a.origin_mm[2], a.dir[0], a.dir[1], a.dir[2], a.faces.len(), face_axes::LINEAR_MM), "axis", format!("Axis/{}/{}", a.body, k));
+                if let Some(&b) = body_nid.get(&a.body) { link!(b, id, CADEdgeType::Contains); }
+                for fid in &a.faces { if let Some(&fnid) = face_nid.get(fid) { link!(fnid, id, CADEdgeType::OnAxis); } }
+            }
+        }
         // ParametricDrivesFeature (2026-12-02): a parametric relation that names the feature on its left-hand side
         for rel in &analysis.parametric_relations {
             let Some(&fnode) = rel.lhs_feature_id.as_ref().and_then(|f| feat_id_to_nid.get(f)) else { continue };
@@ -3677,7 +3710,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let faces: Vec<FaceInfo> = b.faces.iter().map(|f| {
         let pts: Vec<[f64; 3]> = f.edges.iter().filter_map(|eid| b.edges.iter().find(|e| e.id == *eid)).flat_map(|e| [e.v1, e.v2]).filter_map(|v| b.vertices.get(&v).copied()).collect();
         let c = if pts.is_empty() { [f64::NAN; 3] } else { let n = pts.len() as f64; [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n, pts.iter().map(|p| p[2]).sum::<f64>() / n] };
-        FaceInfo { curvature: if f.surface == "PLANE" { Some(0.0) } else { f.cylinder_radius_mm.filter(|r| *r > 0.0).map(|r| 1.0 / r) }, face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, center_mm: f.centroid_mm.unwrap_or(c), adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
+        FaceInfo { curvature: if f.surface == "PLANE" { Some(0.0) } else { f.cylinder_radius_mm.filter(|r| *r > 0.0).map(|r| 1.0 / r) }, face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, axis_origin_mm: f.axis.map(|a| a.0), axis_direction: f.axis.map(|a| a.1), center_mm: f.centroid_mm.unwrap_or(c), adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
     }).collect();
     let edges: Vec<CADEdgeInfo> = b.edges.iter().map(|e| CADEdgeInfo { edge_id: e.id, body_id: e.faces.first().and_then(|f| face_body.get(f)).copied().unwrap_or(0), curve_type: ct(&e.curve), length_mm: e.length.unwrap_or(f64::NAN), start_vertex_id: e.v1, end_vertex_id: e.v2, adjacent_face_ids: e.faces.clone(), ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = b.vertices.iter().map(|(id, p)| VertexInfo { vertex_id: *id, position_mm: *p, adjacent_edge_ids: vedges.get(id).cloned().unwrap_or_default() }).collect();
