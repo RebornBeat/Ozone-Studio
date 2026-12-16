@@ -1922,7 +1922,7 @@ async fn create_graph(
 ) -> ProteomicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("sequence_alignments", "AlignmentNode")]);
-    let supplied = supplied_records::records(&analysis, &["ms_quantifications", "protein_dna_interactions", "sequence_alignments", "taxon_id"]);
+    let supplied = supplied_records::records(&analysis, &["processing_notes", "ms_quantifications", "protein_dna_interactions", "sequence_alignments", "taxon_id"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ProteomicsGraphNode> = Vec::new();
@@ -2466,7 +2466,8 @@ async fn create_graph(
             for x in &analysis.cleavage_sites { named.insert(x.protein_id); }
             for x in &analysis.protein_isoforms { named.insert(x.parent_protein_id); }
             for x in &analysis.protein_ligand_interactions { named.insert(x.protein_id); }
-            for pid_missing in named.into_iter().filter(|q| !prot_nid.contains_key(q)) {
+            let missing: Vec<_> = named.into_iter().filter(|q| !prot_nid.contains_key(q)).collect();   // collected first: the lazy filter would hold a borrow of prot_nid while the loop inserts into it
+            for pid_missing in missing {
                 let id = pnode!(ProteomicsNodeType::ProteinNode, format!("Protein {pid_missing}: named by an annotation of this analysis; the analysis holds no protein record with this id (no accession, sequence or organism is known)"), format!("Protein/{pid_missing}"), "unrecorded-protein", None);
                 plink!(root_id, id, ProteomicsEdgeType::Contains, none());
                 prot_nid.insert(pid_missing, id);
