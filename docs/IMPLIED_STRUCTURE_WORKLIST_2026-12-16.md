@@ -30,3 +30,28 @@ PURPOSE (2026-12-16): the IMPLIED-STRUCTURE PASS for every modality except chemi
 | video | shot -> scene grouping and track-in-scene (AppearsIn BUILT 2026-12-16) | stated times | AppearsIn:4 | PRESENT in code: check it reaches the graph |
 | IMU | gravity direction and orientation from the stated accelerometer at rest | stated samples | gravity:59, Gravity:1 | PRESENT in code: check it reaches the graph |
 | haptic | contact -> slip transitions (stated force ratio) | stated forces | slip:85, Slip:34 | PRESENT in code: check it reaches the graph |
+
+## STATUS AFTER THE PASS (2026-12-16, edits only, NOT compiled, NOT run). The table above is the state BEFORE the pass; this section is the state after.
+
+BUILT from the absent rows (7 of 8):
+- math dimensional consistency: `math/units.rs`, units read only from stated `[v] = m/s` lines, result on each ExprStudy equation row.
+- eeg asymmetry: `eeg/asymmetry.rs`, ln(right) - ln(left) per band on the HomologousTo edge.
+- sonar echo ordering: `sonar/bottom.rs`, NearerThan edges within a ping; the strongest echo is recorded as strongest, nothing is labelled "bottom".
+- proteomics shared peptides: `proteomics/shared_peptides.rs`, on the peptide node, with a conflict note when the source says unique.
+- biology pathway closure: `biology/pathway_closure.rs`. Found while reading: the parent edge was built only if the parent came earlier in the list. Fixed.
+- code recursion: `code/recursion.rs`, SCCs of same-file non-method calls, on the Function nodes.
+- kinematics closed loops: `kinematics/loops.rs`, cycle rank and one fundamental loop per closing joint.
+
+NOT BUILT from the absent rows (1): BCI session alignment. No source states a session identity or a latency window; what a session is, is the operator's decision.
+
+BUILT from the "present in code" rows, where the check found the structure did NOT reach the graph:
+- proteomics coverage from placed peptides (`proteomics/coverage.rs`); network subnet by longest prefix when no subnet id is stated (`network/cidr.rs`);
+- electromagnetic harmonics (`electromagnetic/harmonics.rs`, NOMINATED candidates only); depth plane-plane angles (`depth/plane_angles.rs`, measured, no tolerance);
+- 3D box containment (`3D/box_containment.rs`); radar per-track time order (radar/main.rs); audio beat -> bar from stated downbeats (`audio/bars.rs`);
+- image focal point / balance / mirror symmetry as a Framing node (measured by art_study, previously dropped).
+
+CHECKED, already reaches the graph: math binders, geospatial containment, dna ORFs, audio beat -> section, image box containment and zone adjacency, control feedback loops, hyperspectral NDVI, video shot -> scene and track-in-scene, haptic slip events, IMU gravity (as a SuppliedRecord), eeg artifact handling as before.
+
+CHECKED, not buildable from what is held:
+- thermal hotspot adjacency: a hotspot record has a pixel location and an area, no mask. Adjacency needs the component masks.
+- CAD parallel / perpendicular / concentric DERIVED from geometry: stated constraints reach the graph as constraint nodes; deriving them needs face normals and axes read from the B-rep, which the reader does not extract yet.
