@@ -13,7 +13,8 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct JFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
 #[derive(Debug, Clone)]
-pub struct JFn { pub name: String, pub line: usize, pub flows: Vec<JFlow> }
+pub struct JFn { pub name: String, pub line: usize, pub flows: Vec<JFlow>, /// token indices of the body's `{` and its matching `}` (for `control_blocks`)
+    pub body: (usize, usize) }
 
 #[derive(Debug, Clone)]
 enum K { Name(String), Num, Str(String), Regex, Tmpl(Vec<Tok>), P(&'static str) }
@@ -429,14 +430,15 @@ pub fn function_flows(code: &str) -> Vec<JFn> {
         if b >= t.len() || !t[b].is("{") { continue; } // an overload / ambient declaration has no body
         let end = matching(&t, b);
         let flows = body_flows(&t, b, end.min(t.len()), parameters(&t, open, close.min(t.len())));
-        out.push(JFn { name, line: t[i].line, flows });
+        out.push(JFn { name, line: t[i].line, flows, body: (b, end.min(t.len().saturating_sub(1))) });
     }
     out
 }
 
 /// A function the `function`-declaration regex of the extractor does not see: an arrow or function expression bound to a name, or a class method.
 #[derive(Debug, Clone)]
-pub struct JDef { pub name: String, pub line: usize, pub end_line: usize, pub params: Vec<String>, pub is_async: bool, pub exported: bool, pub owner: Option<String>, pub flows: Vec<JFlow> }
+pub struct JDef { pub name: String, pub line: usize, pub end_line: usize, pub params: Vec<String>, pub is_async: bool, pub exported: bool, pub owner: Option<String>, pub flows: Vec<JFlow>, /// token indices where the body starts (a `{`, or the first token of an arrow's expression) and its last token
+    pub body: (usize, usize) }
 
 /// The body at `b`: a `{` block (its flows) or, for an arrow, an expression (which is what the arrow returns). Returns (flows, index of the last body token).
 fn body_at(t: &[Tok], b: usize, params: Vec<String>) -> (Vec<JFlow>, usize) {
@@ -518,7 +520,7 @@ pub fn definitions(code: &str) -> Vec<JDef> {
                         let is_async = i > 0 && name_at(i - 1) == Some("async");
                         let start = if is_async { i - 1 } else { i };
                         let exported = start > 0 && matches!(name_at(start - 1), Some("export" | "default"));
-                        out.push(JDef { name, line: t[i].line, end_line: t[last].line, params, is_async, exported, owner: None, flows });
+                        out.push(JDef { name, line: t[i].line, end_line: t[last].line, params, is_async, exported, owner: None, flows, body: (b, last) });
                     }
                 }
             }
@@ -560,7 +562,7 @@ pub fn definitions(code: &str) -> Vec<JDef> {
             if body >= t.len() { continue; }
             let (flows, last) = body_at(&t, body, params.clone());
             let exported = i > 0 && name_at(i - 1) == Some("export");
-            out.push(JDef { name, line: t[i].line, end_line: t[last].line, params, is_async, exported, owner: None, flows });
+            out.push(JDef { name, line: t[i].line, end_line: t[last].line, params, is_async, exported, owner: None, flows, body: (body, last) });
         }
         // class methods
         if name_at(i) == Some("class") {
@@ -585,12 +587,75 @@ pub fn definitions(code: &str) -> Vec<JDef> {
                 let params = parameters(&t, k + 1, close.min(t.len()));
                 let (flows, last) = body_at(&t, b, params.clone());
                 let is_async = k > 0 && name_at(k - 1) == Some("async");
-                out.push(JDef { name, line: t[k].line, end_line: t[last].line, params, is_async, exported, owner: Some(owner.clone()), flows });
+                out.push(JDef { name, line: t[k].line, end_line: t[last].line, params, is_async, exported, owner: Some(owner.clone()), flows, body: (b, last) });
                 k = last + 1;
             }
         }
     }
     out
+}
+
+/// 2026-12-16: the CONTROL-FLOW BLOCKS inside a function body, read from the tokens (a keyword in a string, template, regex or comment is never a token of its own, so it is never a block).
+/// `from` is the body's `{`, `to` its closing `}`. A block is a control construct (`if` / `else if` / `else` / `for` / `while` / `do` / `switch` / `try` / `catch` / `finally`) and its body: the header line to the line of the
+/// matching `}`; a body with no braces is its own header line only. The cases of a `switch` are not blocks, and the `while (…)` that closes a `do { … }` belongs to the `do`. The bodies in `nested` (named
+/// definitions of their own) are skipped: their blocks are theirs. Anonymous callbacks have no definition of their own, so their blocks belong to the function that holds them.
+fn blocks_in(t: &[Tok], from: usize, to: usize, nested: &[(usize, usize)]) -> Vec<(String, usize, usize)> {
+    let to = to.min(t.len().saturating_sub(1));
+    let mut out: Vec<(String, usize, usize)> = Vec::new();
+    let mut do_whiles: Vec<usize> = Vec::new();
+    let opens = |i: usize| t.get(i).map_or(false, |x| x.is("{"));
+    // the line the body starting at `b` ends on (its matching `}`), or the header line when it has no braces
+    let body_end = |b: usize, header_line: usize| -> usize { if opens(b) { t[matching(t, b).min(t.len() - 1)].line } else { header_line } };
+    let mut k = from + 1;
+    while k < to {
+        if let Some(&(_, e)) = nested.iter().find(|(b, e)| *b <= k && k <= *e) { k = e + 1; continue; }
+        let Some(kw) = t[k].name() else { k += 1; continue };
+        if t[k - 1].is(".") || t[k - 1].is("?.") { k += 1; continue; }                                          // a member that is called `if`
+        if t.get(k + 1).map_or(false, |x| x.is(":")) && (t[k - 1].is("{") || t[k - 1].is(",")) { k += 1; continue; }   // an object key
+        let line = t[k].line;
+        match kw {
+            "if" | "for" | "while" | "switch" | "catch" => {
+                if kw == "while" && do_whiles.contains(&k) { k += 1; continue; }
+                let mut h = k + 1;
+                if kw == "for" && t.get(h).and_then(|x| x.name()) == Some("await") { h += 1; }
+                if t.get(h).map_or(false, |x| x.is("(")) { h = matching(t, h) + 1; }
+                else if !(kw == "catch" && opens(h)) { k += 1; continue; }   // `catch {` has no parameter list; anything else without `(` is not the construct
+                out.push((kw.to_string(), line, body_end(h, line)));
+            }
+            "else" => {
+                if t.get(k + 1).and_then(|x| x.name()) == Some("if") {
+                    if t.get(k + 2).map_or(false, |x| x.is("(")) { let h = matching(t, k + 2) + 1; out.push(("else if".to_string(), line, body_end(h, line))); }
+                    k += 2; continue;
+                }
+                out.push(("else".to_string(), line, body_end(k + 1, line)));
+            }
+            "do" => {
+                out.push(("do".to_string(), line, body_end(k + 1, line)));
+                if opens(k + 1) { let c = matching(t, k + 1); if t.get(c + 1).and_then(|x| x.name()) == Some("while") { do_whiles.push(c + 1); } }
+            }
+            "try" | "finally" => { if opens(k + 1) { out.push((kw.to_string(), line, body_end(k + 1, line))); } }
+            _ => {}
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Per function (every `function` declaration, arrow / function expression bound to a name, and class method): its name, the line the function starts on (the same line the definitions above report) and its
+/// control-flow blocks as (kind, first line, last line). A function that is also nested inside another definition keeps its own blocks out of the outer one.
+pub fn control_blocks(code: &str) -> Vec<(String, usize, Vec<(String, usize, usize)>)> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut line = 1usize;
+    let (t, _) = lex(&chars, 0, &mut line, false);
+    let mut bodies: Vec<(String, usize, usize, usize)> = function_flows(code).into_iter().map(|f| (f.name, f.line, f.body.0, f.body.1)).collect();
+    bodies.extend(definitions(code).into_iter().filter(|d| t.get(d.body.0).map_or(false, |x| x.is("{"))).map(|d| (d.name, d.line, d.body.0, d.body.1)));
+    let mut seen = std::collections::HashSet::new();
+    bodies.retain(|b| seen.insert((b.0.clone(), b.1)));
+    let ranges: Vec<(usize, usize)> = bodies.iter().map(|b| (b.2, b.3)).collect();
+    bodies.iter().map(|(name, line, b, e)| {
+        let nested: Vec<(usize, usize)> = ranges.iter().copied().filter(|(b2, e2)| *b2 > *b && *e2 < *e).collect();
+        (name.clone(), *line, blocks_in(&t, *b, *e, &nested))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -672,5 +737,63 @@ mod import_tests {
         assert_eq!(got[0].2, ["a", "b as c"]);
         assert_eq!(got[1].2, ["* as ns"]);
         assert_eq!(got[3].2, ["d", "e"]);
+    }
+}
+
+
+#[cfg(test)]
+mod block_tests {
+    fn of(src: &str, name: &str) -> Vec<(String, usize, usize)> {
+        super::control_blocks(src).into_iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no function {name}")).2
+    }
+    fn b(k: &str, a: usize, z: usize) -> (String, usize, usize) { (k.to_string(), a, z) }
+
+    #[test]
+    fn a_nested_if_inside_a_for() {
+        let src = "function f(xs) {\n  for (const x of xs) {\n    if (x > 1) {\n      g(x);\n    }\n  }\n}\n";
+        assert_eq!(of(src, "f"), vec![b("for", 2, 6), b("if", 3, 5)]);
+    }
+    #[test]
+    fn an_else_if_chain_is_three_blocks() {
+        let src = "function h(a) {\n  if (a == 1) {\n    x();\n  } else if (a == 2) {\n    y();\n  } else {\n    z();\n  }\n}\n";
+        assert_eq!(of(src, "h"), vec![b("if", 2, 4), b("else if", 4, 6), b("else", 6, 8)]);
+    }
+    #[test]
+    fn a_switch_is_one_block_and_its_cases_are_not() {
+        let src = "function s(v) {\n  switch (v) {\n    case 1:\n      return 1;\n    default:\n      return 2;\n  }\n}\n";
+        assert_eq!(of(src, "s"), vec![b("switch", 2, 7)]);
+    }
+    #[test]
+    fn try_catch_finally_are_three_blocks_and_a_bare_catch_counts() {
+        let src = "function t1() {\n  try {\n    a();\n  } catch (e) {\n    b();\n  } finally {\n    c();\n  }\n}\nfunction t2() {\n  try { a(); } catch { b(); }\n}\n";
+        assert_eq!(of(src, "t1"), vec![b("try", 2, 4), b("catch", 4, 6), b("finally", 6, 8)]);
+        assert_eq!(of(src, "t2"), vec![b("try", 11, 11), b("catch", 11, 11)]);
+    }
+    #[test]
+    fn keywords_in_strings_templates_regexes_and_comments_are_no_blocks() {
+        let src = "function q() {\n  const s = \"if (x) { y }\";\n  // if (z) { w }\n  /* while (k) { } */\n  const t = `for (;;) { ${1} }`;\n  const r = /if (a) {/;\n  return s + t;\n}\n";
+        assert_eq!(of(src, "q"), Vec::<(String, usize, usize)>::new());
+    }
+    #[test]
+    fn an_if_without_braces_is_its_header_line_only() {
+        let src = "function r(a) {\n  if (a) b();\n  else c();\n  while (a) a--;\n}\n";
+        assert_eq!(of(src, "r"), vec![b("if", 2, 2), b("else", 3, 3), b("while", 4, 4)]);
+    }
+    #[test]
+    fn a_do_while_is_one_block_and_a_named_inner_function_keeps_its_own() {
+        let src = "function o() {\n  do {\n    x();\n  } while (y);\n  function inner() {\n    if (z) { w(); }\n  }\n}\n";
+        assert_eq!(of(src, "o"), vec![b("do", 2, 4)]);
+        assert_eq!(of(src, "inner"), vec![b("if", 6, 6)]);
+    }
+    #[test]
+    fn arrow_functions_and_class_methods_have_blocks_and_an_anonymous_callback_belongs_to_its_holder() {
+        let src = "const k = (a) => {\n  if (a) {\n    b();\n  }\n};\nclass C {\n  m(xs) {\n    xs.forEach(function (x) {\n      if (x) { y(); }\n    });\n  }\n}\n";
+        assert_eq!(of(src, "k"), vec![b("if", 2, 4)]);
+        assert_eq!(of(src, "m"), vec![b("if", 9, 9)]);
+    }
+    #[test]
+    fn a_member_named_if_and_an_object_key_are_not_constructs() {
+        let src = "function m(o) {\n  o.if(1);\n  const p = { if: 1, for: 2 };\n  return p;\n}\n";
+        assert_eq!(of(src, "m"), Vec::<(String, usize, usize)>::new());
     }
 }

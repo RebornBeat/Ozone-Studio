@@ -44,8 +44,8 @@ fn prefix_chars_safe(s: &str, max_bytes: usize) -> &str {
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
-#[path = "../../shared/supplied_records.rs"]
 mod box_containment; // 2026-12-16: world-box containment between objects
+#[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites

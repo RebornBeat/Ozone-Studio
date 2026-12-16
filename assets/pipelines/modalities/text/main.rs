@@ -1198,27 +1198,27 @@ pub struct ZeroShotRelationRecord {
 /// Grammar edge types whose meaning matches a ZSEI relation exactly. Other edge
 /// types have no ZSEI equivalent and stay only in grammar_relationships.
 /// 2026-12-16: types whose DEFINITION is a fact about the span's own characters. Some(true) = holds, Some(false) = does not, None = the type is not one of these (a vote decides).
-fn grammar_type_by_characters(node_type: &str, text: &str) -> Option<bool> {
+fn grammar_type_by_characters(node_type: &GrammarNodeType, text: &str) -> Option<bool> {
     let t = text.trim();
     let only = |set: &str| !t.is_empty() && t.chars().all(|c| set.contains(c));
     let symbolic = |s: &str| !s.is_empty() && s.chars().all(|c| !c.is_alphanumeric() && !c.is_whitespace());
     Some(match node_type {
-        "Comma" => only(",，、"),
-        "Period" => only(".。"),
-        "Colon" => only(":："),
-        "Semicolon" => only(";；"),
-        "Exclamation" => only("!！"),
-        "QuestionMark" => only("?？"),
-        "Hyphen" => only("-‐"),
-        "Dash" => only("-–—―"),
-        "Parenthesis" => only("()[]{}（）［］｛｝"),
-        "Quotation" => only("\"'“”‘’«»„‟‹›「」『』"),
-        "Apostrophe" => only("'’ʼ"),
-        "Ellipsis" => t == "…" || (t.chars().count() >= 3 && t.chars().all(|c| c == '.')),
-        "Punctuation" | "Symbol" => symbolic(t),
-        "Letter" => t.chars().count() == 1 && t.chars().all(|c| c.is_alphabetic()),
-        "Number" => t.chars().any(|c| c.is_ascii_digit()) && t.chars().all(|c| c.is_ascii_digit() || ".,-+%:/".contains(c)),
-        "Word" | "Token" => !t.is_empty() && !t.chars().any(|c| c.is_whitespace()),
+        GrammarNodeType::Comma => only(",，、"),
+        GrammarNodeType::Period => only(".。"),
+        GrammarNodeType::Colon => only(":："),
+        GrammarNodeType::Semicolon => only(";；"),
+        GrammarNodeType::Exclamation => only("!！"),
+        GrammarNodeType::QuestionMark => only("?？"),
+        GrammarNodeType::Hyphen => only("-‐"),
+        GrammarNodeType::Dash => only("-–—―"),
+        GrammarNodeType::Parenthesis => only("()[]{}（）［］｛｝"),
+        GrammarNodeType::Quotation => only("\"'“”‘’«»„‟‹›「」『』"),
+        GrammarNodeType::Apostrophe => only("'’ʼ"),
+        GrammarNodeType::Ellipsis => t == "…" || (t.chars().count() >= 3 && t.chars().all(|c| c == '.')),
+        GrammarNodeType::Punctuation | GrammarNodeType::Symbol => symbolic(t),
+        GrammarNodeType::Letter => t.chars().count() == 1 && t.chars().all(|c| c.is_alphabetic()),
+        GrammarNodeType::Number => t.chars().any(|c| c.is_ascii_digit()) && t.chars().all(|c| c.is_ascii_digit() || ".,-+%:/".contains(c)),
+        GrammarNodeType::Word | GrammarNodeType::Token => !t.is_empty() && !t.chars().any(|c| c.is_whitespace()),
         _ => return None,
     })
 }
@@ -3755,7 +3755,7 @@ impl TextModalityPipeline {
                 let proposed = format!("{:?}", n.node_type);
                 let kids = std::mem::take(&mut n.children);
                 n.children = Box::pin(self.vote_grammar_types(sentence, kids, Some(proposed.clone()))).await;
-                let confirmed = match grammar_type_by_characters(&proposed, &n.text) {
+                let confirmed = match grammar_type_by_characters(&n.node_type, &n.text) {
                     Some(holds) => holds,
                     None if matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") || !voting => true,
                     None => {
@@ -3776,7 +3776,7 @@ impl TextModalityPipeline {
                                 if let Ok(candidate) = serde_json::from_value::<GrammarNodeType>(serde_json::json!(word)) {
                                     let name = format!("{:?}", candidate);
                                     if !matches!(name.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") {
-                                        let holds = match grammar_type_by_characters(&name, &n.text) {
+                                        let holds = match grammar_type_by_characters(&candidate, &n.text) {
                                             Some(h) => h,
                                             None => {
                                                 let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{})\n\nQUESTION: in this sentence, is the span a {name}? Judge by the span's role and form in THIS sentence; if it is not clearly a {name}, answer NO.\nAnswer YES or NO.", n.text, n.position.start_offset, n.position.end_offset);
@@ -11692,11 +11692,11 @@ mod sentence_type_tests {
 
 #[cfg(test)]
 mod grammar_type_rule_tests {
-    use super::grammar_type_by_characters as rule;
-    #[test] fn a_comma_is_a_comma_and_nothing_else() { assert_eq!(rule("Comma", ","), Some(true)); assert_eq!(rule("Comma", "and"), Some(false)); }
-    #[test] fn an_ellipsis_is_three_dots_or_the_one_character() { assert_eq!(rule("Ellipsis", "..."), Some(true)); assert_eq!(rule("Ellipsis", "…"), Some(true)); assert_eq!(rule("Ellipsis", ".."), Some(false)); }
-    #[test] fn a_number_is_digits_with_separators() { assert_eq!(rule("Number", "1,234.5"), Some(true)); assert_eq!(rule("Number", "three"), Some(false)); assert_eq!(rule("Number", "-"), Some(false)); }
-    #[test] fn a_letter_is_one_alphabetic_character() { assert_eq!(rule("Letter", "x"), Some(true)); assert_eq!(rule("Letter", "xy"), Some(false)); }
-    #[test] fn a_noun_is_not_decided_by_characters() { assert_eq!(rule("Noun", "dog"), None); assert_eq!(rule("MainClause", "it rains"), None); }
-    #[test] fn a_word_has_no_space() { assert_eq!(rule("Word", "dog"), Some(true)); assert_eq!(rule("Word", "red dog"), Some(false)); }
+    use super::{grammar_type_by_characters as rule, GrammarNodeType};
+    #[test] fn a_comma_is_a_comma_and_nothing_else() { assert_eq!(rule(&GrammarNodeType::Comma, ","), Some(true)); assert_eq!(rule(&GrammarNodeType::Comma, "and"), Some(false)); }
+    #[test] fn an_ellipsis_is_three_dots_or_the_one_character() { assert_eq!(rule(&GrammarNodeType::Ellipsis, "..."), Some(true)); assert_eq!(rule(&GrammarNodeType::Ellipsis, "…"), Some(true)); assert_eq!(rule(&GrammarNodeType::Ellipsis, ".."), Some(false)); }
+    #[test] fn a_number_is_digits_with_separators() { assert_eq!(rule(&GrammarNodeType::Number, "1,234.5"), Some(true)); assert_eq!(rule(&GrammarNodeType::Number, "three"), Some(false)); assert_eq!(rule(&GrammarNodeType::Number, "-"), Some(false)); }
+    #[test] fn a_letter_is_one_alphabetic_character() { assert_eq!(rule(&GrammarNodeType::Letter, "x"), Some(true)); assert_eq!(rule(&GrammarNodeType::Letter, "xy"), Some(false)); }
+    #[test] fn a_noun_is_not_decided_by_characters() { assert_eq!(rule(&GrammarNodeType::Noun, "dog"), None); assert_eq!(rule(&GrammarNodeType::MainClause, "it rains"), None); }
+    #[test] fn a_word_has_no_space() { assert_eq!(rule(&GrammarNodeType::Word, "dog"), Some(true)); assert_eq!(rule(&GrammarNodeType::Word, "red dog"), Some(false)); }
 }

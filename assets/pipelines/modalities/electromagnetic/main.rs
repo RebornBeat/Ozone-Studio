@@ -32,6 +32,8 @@ mod p1546_tables; // generated: the tabulated field strengths
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1083,7 +1085,7 @@ Return ONLY valid JSON array:
         let list: Vec<serde_json::Value> = emitters.iter().map(|e| serde_json::json!({
             "emitter_id": e.emitter_id,
             "signal_count": e.signal_ids.len(),
-            "mobility": format!("{:?}", e.mobility),
+            "mobility": if not_stated::is_stated(&e.mobility) { serde_json::json!(format!("{:?}", e.mobility)) } else { serde_json::Value::Null },
             "has_location": e.location.is_some(),
             "identifier": e.identifier,
         })).collect();
@@ -1717,12 +1719,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let bid = node_id;
         nodes.push(EMGraphNode {
             node_id: bid, node_type: EMNodeType::FrequencyBandNode,
-            content: format!("Band: {:.1}–{:.1}MHz peak={:.1}dB occ={:.0}% mod={:?} alloc={:?}",
+            content: format!("Band: {:.1}–{:.1}MHz peak={:.1}dB occ={:.0}% mod={} alloc={}",
                 band.start_freq_hz / 1e6, band.end_freq_hz / 1e6, band.peak_power_db,
-                band.occupancy_percent, band.modulation_type, band.allocation.as_deref().unwrap_or("unknown")),
+                band.occupancy_percent,
+                band.modulation_type.as_ref().filter(|m| not_stated::is_stated(*m)).map(|m| format!("{m:?}")).unwrap_or_else(|| "not stated".to_string()),
+                band.allocation.as_deref().filter(|a| !not_stated::is_unknown_label(a)).map(|a| format!("{a:?}")).unwrap_or_else(|| "not stated".to_string())),   // 2026-12-16: not stated is said, never "unknown"
             freq_hz: Some(band.center_freq_hz), bandwidth_hz: Some(band.bandwidth_hz),
             power_dbm: Some(band.peak_power_db),
-            modulation: band.modulation_type.as_ref().map(|m| format!("{:?}", m)),
+            modulation: band.modulation_type.as_ref().filter(|m| not_stated::is_stated(*m)).map(|m| format!("{:?}", m)),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Band/{}", project_id, graph_id, band.band_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["frequency-band".into()]; if let Some(ref a) = band.allocation { kw.push(a.to_lowercase()); } kw },
@@ -1738,9 +1742,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let sid = node_id;
         nodes.push(EMGraphNode {
             node_id: sid, node_type: EMNodeType::DetectedSignalNode,
-            content: format!("Signal: {:.2}MHz bw={:.0}kHz pwr={:.1}dBm snr={:.1}dB mod={:?} proto={:?}{}{}{}{}{}",
+            content: format!("Signal: {:.2}MHz bw={:.0}kHz pwr={:.1}dBm snr={:.1}dB mod={} proto={}{}{}{}{}{}",
                 sig.center_freq_hz / 1e6, sig.bandwidth_hz / 1e3, sig.power_dbm,
-                sig.snr_db, sig.modulation, sig.protocol_hint.as_deref().unwrap_or("?"),
+                sig.snr_db, not_stated::shown(&sig.modulation), sig.protocol_hint.as_deref().filter(|p| !not_stated::is_unknown_label(p)).map(|p| format!("{p:?}")).unwrap_or_else(|| "not stated".to_string()),
                 sig.duration_sec.map(|d| format!(" duration={d:.4}s")).unwrap_or_default(),
                 sig.features.spectral_flatness.map(|v| format!(" flatness={v:.3}")).unwrap_or_default(),
                 sig.features.am_index.map(|v| format!(" am_index={v:.3}")).unwrap_or_default(),
@@ -1749,11 +1753,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
             freq_hz: Some(sig.center_freq_hz), bandwidth_hz: Some(sig.bandwidth_hz),
             power_dbm: Some(sig.power_dbm), snr_db: Some(sig.snr_db),
             timestamp_utc: Some(sig.timestamp_utc),
-            modulation: Some(format!("{:?}", sig.modulation)),
+            modulation: if not_stated::is_stated(&sig.modulation) { Some(format!("{:?}", sig.modulation)) } else { None },
             protocol: sig.protocol_hint.clone(),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Signal/{}", project_id, graph_id, sig.signal_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["signal".into(), format!("{:?}", sig.modulation).to_lowercase()]; if let Some(ref p) = sig.protocol_hint { kw.push(p.to_lowercase()); } kw },
+            keywords: { let mut kw = vec!["signal".to_string()]; if not_stated::is_stated(&sig.modulation) { kw.push(format!("{:?}", sig.modulation).to_lowercase()); } if let Some(ref p) = sig.protocol_hint { kw.push(p.to_lowercase()); } kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -1788,7 +1792,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let mut properties = HashMap::from([("k".to_string(), serde_json::json!(c.k)), ("offset_hz".to_string(), serde_json::json!(c.offset_hz)), ("tolerance_hz".to_string(), serde_json::json!(c.tolerance_hz)), ("judged".to_string(), serde_json::json!(run_judge))]);
         let mut edge_type = EMEdgeType::HarmonicCandidateOf;
         if run_judge {
-            let describe = |id: u64| analysis.detected_signals.iter().find(|s| s.signal_id == id).map(|s| format!("centre {:.6} MHz, bandwidth {:.3} kHz, {:.1} dBm, {:?} modulation, protocol {}, detected at {} s UTC", s.center_freq_hz / 1e6, s.bandwidth_hz / 1e3, s.power_dbm, s.modulation, s.protocol_hint.as_deref().unwrap_or("not stated"), s.timestamp_utc)).unwrap_or_default();
+            let describe = |id: u64| analysis.detected_signals.iter().find(|s| s.signal_id == id).map(|s| format!("centre {:.6} MHz, bandwidth {:.3} kHz, {:.1} dBm, modulation {}, protocol {}, detected at {} s UTC", s.center_freq_hz / 1e6, s.bandwidth_hz / 1e3, s.power_dbm, not_stated::shown(&s.modulation), s.protocol_hint.as_deref().unwrap_or("not stated"), s.timestamp_utc)).unwrap_or_default();
             let q = format!("Two detected radio signals. Signal A (lower): {}. Signal B (higher): {}. B's centre is {:.1} Hz from {} times A's centre; the two bandwidths allow {:.1} Hz. Two unrelated transmitters can sit at an integer ratio: a harmonic is normally weaker than its carrier, present at the same time, and carries the same modulation with its bandwidth scaled by no more than the harmonic number. On this evidence, is B harmonic {} of A?", describe(c.carrier), describe(c.harmonic), c.offset_hz, c.k, c.tolerance_hz, c.k);
             let ex = executor;
             let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
@@ -1805,13 +1809,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let eid = node_id;
         nodes.push(EMGraphNode {
             node_id: eid, node_type: EMNodeType::SignalEmitterNode,
-            content: format!("Emitter {:?}: signals={} mobility={:?} id={:?}",
-                em.emitter_class, em.signal_ids.len(), em.mobility, em.identifier.as_deref().unwrap_or("?")),
+            content: format!("Emitter {}: signals={} mobility={} id={}",
+                not_stated::shown(&em.emitter_class), em.signal_ids.len(), not_stated::shown(&em.mobility), em.identifier.as_deref().filter(|i| !not_stated::is_unknown_label(i)).map(|i| format!("{i:?}")).unwrap_or_else(|| "not stated".to_string())),
             location: em.location,
-            emitter_class: Some(format!("{:?}", em.emitter_class)),
+            emitter_class: if not_stated::is_stated(&em.emitter_class) { Some(format!("{:?}", em.emitter_class)) } else { None },
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Emitter/{}", project_id, graph_id, em.emitter_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["emitter".into(), format!("{:?}", em.emitter_class).to_lowercase()]; if let Some(ref id) = em.identifier { kw.push(id.to_lowercase()); } kw },
+            keywords: { let mut kw = vec!["emitter".to_string()]; if not_stated::is_stated(&em.emitter_class) { kw.push(format!("{:?}", em.emitter_class).to_lowercase()); } if let Some(ref id) = em.identifier { kw.push(id.to_lowercase()); } kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -1891,12 +1895,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let aid = node_id;
         nodes.push(EMGraphNode {
             node_id: aid, node_type: EMNodeType::AntennaPatternNode,
-            content: format!("Antenna {:?}: gain={:.1}dBi E-bw={:.0}° H-bw={:?}° steer={:?} ({})",
-                ant.antenna_type, ant.gain_dbi, ant.beamwidth_e_deg, ant.beamwidth_h_deg, ant.steering_angle, ant.pattern_basis),
+            content: format!("Antenna {}: gain={:.1}dBi E-bw={:.0}° H-bw={:?}° steer={:?} ({})",
+                not_stated::shown(&ant.antenna_type), ant.gain_dbi, ant.beamwidth_e_deg, ant.beamwidth_h_deg, ant.steering_angle, ant.pattern_basis),
             freq_hz: Some(ant.frequency_hz),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Antenna/{}", project_id, graph_id, ant.pattern_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["antenna".into(), format!("{:?}", ant.antenna_type).to_lowercase()],
+            keywords: { let mut k = vec!["antenna".to_string()]; if not_stated::is_stated(&ant.antenna_type) { k.push(format!("{:?}", ant.antenna_type).to_lowercase()); } k },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(EMGraphEdge { edge_id, from_node: root_id, to_node: aid, edge_type: EMEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1908,12 +1912,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let eid = node_id;
         nodes.push(EMGraphNode {
             node_id: eid, node_type: EMNodeType::InterferenceEventNode,
-            content: format!("Interference [{:?}]: sir={:.1}dB overlap={:.0}kHz impact={:?}",
-                ev.interference_type, ev.sir_db, ev.frequency_overlap_hz / 1e3, ev.impact),
+            content: format!("Interference [{}]: sir={:.1}dB overlap={:.0}kHz impact={:?}",
+                not_stated::shown(&ev.interference_type), ev.sir_db, ev.frequency_overlap_hz / 1e3, ev.impact),
             power_dbm: Some(ev.sir_db), timestamp_utc: Some(ev.timestamp_utc),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Interference/{}", project_id, graph_id, ev.event_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["interference".into(), format!("{:?}", ev.interference_type).to_lowercase()],
+            keywords: { let mut k = vec!["interference".to_string()]; if not_stated::is_stated(&ev.interference_type) { k.push(format!("{:?}", ev.interference_type).to_lowercase()); } k },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2081,7 +2085,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
                 let Some((r, other)) = best else { continue };
                 if !asked.insert((a.signal_id.min(other), a.signal_id.max(other))) { continue; }
                 let (Some(x), Some(y)) = (by(&nodes, format!("/Signal/{}", a.signal_id)), by(&nodes, format!("/Signal/{other}"))) else { continue };
-                let describe = |id: u64| analysis.detected_signals.iter().find(|s| s.signal_id == id).map(|s| format!("{:.3} MHz, bandwidth {:.1} kHz, {:.1} dBm, {:?} modulation", s.center_freq_hz / 1e6, s.bandwidth_hz / 1e3, s.power_dbm, s.modulation)).unwrap_or_default();
+                let describe = |id: u64| analysis.detected_signals.iter().find(|s| s.signal_id == id).map(|s| format!("{:.3} MHz, bandwidth {:.1} kHz, {:.1} dBm, modulation {}", s.center_freq_hz / 1e6, s.bandwidth_hz / 1e3, s.power_dbm, not_stated::shown(&s.modulation))).unwrap_or_default();
                 let q = format!("Two radio signals on the same time base ({} samples every {} s). Signal A: {}. Signal B: {}. Their amplitude envelopes have Pearson correlation r = {:.4}. Are these two signals temporally correlated?", a.values.len(), a.sample_interval_s, describe(a.signal_id), describe(other), r);
                 let ex = executor;
                 let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;

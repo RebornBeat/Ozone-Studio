@@ -25,8 +25,10 @@
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
-#[path = "../../shared/supplied_records.rs"]
 mod plane_angles; // 2026-12-16: angle between two fitted planes
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
+#[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
 mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
@@ -1619,20 +1621,20 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
     let plane_type_map: HashMap<u64, String> = plane_type_classifications.into_iter().collect();
 
     let plane_node_ids: Vec<(u64, u64)> = analysis.extracted_planes.iter().map(|p| {
-        let plane_type_str = plane_type_map.get(&p.plane_id)
-            .cloned()
-            .unwrap_or_else(|| format!("{:?}", p.plane_type));
+        // the voted label, else the type the source states; a plane with neither is ABSENT and the text says so (it was written as "Unknown")
+        let plane_type_opt: Option<String> = plane_type_map.get(&p.plane_id).cloned().filter(|t| !not_stated::is_unknown_label(t)).or_else(|| if not_stated::is_stated(&p.plane_type) { Some(format!("{:?}", p.plane_type)) } else { None });
+        let plane_type_str = plane_type_opt.clone().unwrap_or_else(|| "not stated".to_string());
         let pid = node_id;
         nodes.push(DepthGraphNode {
             node_id: pid, node_type: DepthNodeType::ExtractedPlaneNode,
             content: format!("Plane [{}]: inliers={} area={:?}m² tilt={:.1}° normal=({:.2},{:.2},{:.2})",
                 plane_type_str, p.inlier_count, p.area_m2, p.tilt_angle_deg, p.normal[0], p.normal[1], p.normal[2]),
             centroid: Some(p.centroid), normal: Some(p.normal), area_m2: p.area_m2,
-            tilt_deg: Some(p.tilt_angle_deg), plane_type: Some(plane_type_str.clone()),
+            tilt_deg: Some(p.tilt_angle_deg), plane_type: plane_type_opt.clone(),
             bounding_box: Some(p.bounding_box.clone()),
             materialized_path: Some(format!("/Modalities/Depth/Project_{}/Graph_{}/Plane/{}", project_id, graph_id, p.plane_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["plane".into(), plane_type_str.to_lowercase()],
+            keywords: { let mut k = vec!["plane".to_string()]; if let Some(t) = &plane_type_opt { k.push(t.to_lowercase()); } k },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -1659,9 +1661,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         .map(|(id, label, reason)| (id, (label, reason))).collect();
 
     let cluster_node_ids: Vec<(u64, u64)> = analysis.point_clusters.iter().map(|c| {
-        let (class_label, class_note) = cluster_class_map.get(&c.cluster_id)
-            .cloned()
-            .unwrap_or_else(|| (c.label.clone().unwrap_or_else(|| "Unknown".into()), String::new()));
+        // the voted class, else the label the analysis states; a cluster with neither is ABSENT and the text says so (it was written as "Unknown")
+        let (class_label_opt, class_note): (Option<String>, String) = match cluster_class_map.get(&c.cluster_id).cloned() {
+            Some((l, n)) if !not_stated::is_unknown_label(&l) => (Some(l), n),
+            _ => (c.label.clone().filter(|l| !not_stated::is_unknown_label(l)), String::new()),
+        };
+        let class_label = class_label_opt.clone().unwrap_or_else(|| "not stated".to_string());
         let cid = node_id;
         nodes.push(DepthGraphNode {
             node_id: cid, node_type: DepthNodeType::PointClusterNode,
@@ -1670,11 +1675,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
                 c.bounding_box.size[0], c.bounding_box.size[1], c.bounding_box.size[2],
                 c.centroid[0], c.centroid[1], c.centroid[2]),
             point_count: Some(c.point_count as u64), centroid: Some(c.centroid),
-            bounding_box: Some(c.bounding_box.clone()), class_label: Some(class_label.clone()),
+            bounding_box: Some(c.bounding_box.clone()), class_label: class_label_opt.clone(),
             area_m2: c.surface_area_m2, volume_m3: c.volume_m3.map(|v| v as f64),
             materialized_path: Some(format!("/Modalities/Depth/Project_{}/Graph_{}/Cluster/{}", project_id, graph_id, c.cluster_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["cluster".into(), class_label.to_lowercase()],
+            keywords: { let mut k = vec!["cluster".to_string()]; if let Some(l) = &class_label_opt { k.push(l.to_lowercase()); } k },
             hotness_score: 0.0,
             embedding_hint: Some(format!("3D object: {} at ({:.1},{:.1},{:.1})", class_label, c.centroid[0], c.centroid[1], c.centroid[2])),
             properties: {
@@ -1804,12 +1809,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         let cid = node_id;
         nodes.push(DepthGraphNode {
             node_id: cid, node_type: DepthNodeType::ChangeDetectionNode,
-            content: format!("Change [{:?}]: pts={:?} magnitude={:.3}m",
-                chg.change_type, chg.point_count, chg.magnitude_m),
+            content: format!("Change [{}]: pts={:?} magnitude={:.3}m",
+                not_stated::shown(&chg.change_type), chg.point_count, chg.magnitude_m),
             centroid: Some(chg.centroid), bounding_box: Some(chg.bounding_box.clone()),
             materialized_path: Some(format!("/Modalities/Depth/Project_{}/Graph_{}/Change/{}", project_id, graph_id, chg.change_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["change".into(), format!("{:?}", chg.change_type).to_lowercase()],
+            keywords: { let mut k = vec!["change".to_string()]; if not_stated::is_stated(&chg.change_type) { k.push(format!("{:?}", chg.change_type).to_lowercase()); } k },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2332,7 +2337,7 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
             }).collect();
             // per-plane detail ExtractedPlane has no fields for (inlier indices, share, RMS, extents) — the basis carries it
             let planes_detail: Vec<serde_json::Value> = ext.planes.iter().zip(planes_typed.iter()).map(|(p, t)| serde_json::json!({
-                "plane_id": t.plane_id, "plane_type": format!("{:?}", t.plane_type), "normal": p.normal, "d": p.d, "centroid": p.centroid,
+                "plane_id": t.plane_id, "plane_type": if not_stated::is_stated(&t.plane_type) { serde_json::json!(format!("{:?}", t.plane_type)) } else { serde_json::Value::Null }, "normal": p.normal, "d": p.d, "centroid": p.centroid,
                 "inlier_count": p.inliers.len(), "share_of_finite_points": p.share, "residual_rms_m": p.rms_m, "inlier_indices": p.inliers.clone(),
                 "axis_aligned_box": { "min": t.bounding_box.min, "max": t.bounding_box.max, "center": t.bounding_box.center, "size": t.bounding_box.size },
                 "bounding_rect_u_m": [p.rect_u.0, p.rect_u.1], "bounding_rect_v_m": [p.rect_v.0, p.rect_v.1], "rect_area_m2": p.rect_area_m2,

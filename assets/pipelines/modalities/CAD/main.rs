@@ -24,6 +24,8 @@
 
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/semantic_relations.rs"]
@@ -1224,7 +1226,7 @@ Return ONLY valid JSON array:
         if features.len() < 2 { return vec![]; }
         let list: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
             "feature_id": f.feature_id, "name": &f.name,
-            "type": format!("{:?}", f.feature_type),
+            "type": if not_stated::is_stated(&f.feature_type) { serde_json::json!(format!("{:?}", f.feature_type)) } else { serde_json::Value::Null },   // a feature that states no type is null here, not the word Unknown
             "params": f.parameters,
             "children": f.child_feature_ids.len(),
         })).collect();
@@ -1618,14 +1620,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         let mid = node_id;
         nodes.push(CADGraphNode {
             node_id: mid, node_type: CADNodeType::MaterialNode,
-            content: format!("Material: {} ({:?}) ρ={:.0}kg/m³ E={:?}GPa σy={:?}MPa",
-                mat.name, mat.material_class, mat.density_kg_m3, mat.youngs_modulus_gpa, mat.yield_strength_mpa),
+            content: format!("Material: {} ({}) ρ={:.0}kg/m³ E={:?}GPa σy={:?}MPa",
+                mat.name, not_stated::shown(&mat.material_class), mat.density_kg_m3, mat.youngs_modulus_gpa, mat.yield_strength_mpa),
             material_name: Some(mat.name.clone()),
             materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/Material/{}", project_id, graph_id, mat.material_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["material".into(), mat.name.to_lowercase(), format!("{:?}", mat.material_class).to_lowercase()],
+            keywords: { let mut k = vec!["material".to_string(), mat.name.to_lowercase()]; if not_stated::is_stated(&mat.material_class) { k.push(format!("{:?}", mat.material_class).to_lowercase()); } k },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("material: {} class: {:?}", mat.name, mat.material_class)),
+            embedding_hint: Some(format!("material: {} class: {}", mat.name, not_stated::shown(&mat.material_class))),
             ..Default::default()
         });
         edges.push(CADGraphEdge { edge_id, from_node: root_id, to_node: mid, edge_type: CADEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1765,15 +1767,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         let param_summary: Vec<String> = feat.parameters.iter().map(|(k, v)| format!("{}={:.2}", k, v)).collect();
         nodes.push(CADGraphNode {
             node_id: fid, node_type: CADNodeType::FeatureNode,
-            content: format!("Feature {:?}: {} [{}] suppressed={}",
-                feat.feature_type, feat.name, param_summary.join(","), feat.is_suppressed),
-            feature_type: Some(format!("{:?}", feat.feature_type)),
+            content: format!("Feature {}: {} [{}] suppressed={}",
+                not_stated::shown(&feat.feature_type), feat.name, param_summary.join(","), feat.is_suppressed),
+            feature_type: if not_stated::is_stated(&feat.feature_type) { Some(format!("{:?}", feat.feature_type)) } else { None },   // not stated = absent (the query code reads None as untyped)
             is_suppressed: Some(feat.is_suppressed),
             // 2026-12-06: the parameters are kept as data too, not only in the text (UpdateGraph changes them)
             parameters: feat.parameters.clone(),
             materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/Feature/{}", project_id, graph_id, feat.feature_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["feature".into(), format!("{:?}", feat.feature_type).to_lowercase(), feat.name.to_lowercase()]; kw },
+            keywords: { let mut kw = vec!["feature".to_string()]; if not_stated::is_stated(&feat.feature_type) { kw.push(format!("{:?}", feat.feature_type).to_lowercase()); } kw.push(feat.name.to_lowercase()); kw },
             hotness_score: 0.0,
             ..Default::default()
         });

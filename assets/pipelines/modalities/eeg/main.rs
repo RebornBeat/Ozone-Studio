@@ -20,8 +20,8 @@
 
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records;
-#[path = "../../shared/electrodes.rs"]
 mod asymmetry; // 2026-12-16: per-band inter-hemispheric asymmetry of a homologous pair
+#[path = "../../shared/electrodes.rs"]
 mod electrodes; // 2026-12-15: 10-20 / 10-10 electrode names -> cortical area and side
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

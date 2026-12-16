@@ -1462,7 +1462,7 @@ Return ONLY valid JSON array:
             let protein_name = proteins.iter().find(|p| p.protein_id == ptm.protein_id).map(|p| p.entry_name.as_str()).unwrap_or("unknown");
             serde_json::json!({
                 "ptm_id": ptm.ptm_id,
-                "modification_type": format!("{:?}", ptm.modification_type),
+                "modification_type": not_stated::shown(&ptm.modification_type),
                 "protein": protein_name,
                 "residue_position": ptm.residue_position,
                 "amino_acid": ptm.amino_acid.to_string(),
@@ -2090,13 +2090,11 @@ async fn create_graph(
         let sid = node_id;
         nodes.push(ProteomicsGraphNode {
             node_id: sid, node_type: ProteomicsNodeType::StructureNode,
-            content: format!("Structure {:?}: pdb={:?} res={:?}Å chain={} residues={} plddt={:?}",
-                struc.structure_method, struc.pdb_id.as_deref().unwrap_or("?"),
-                struc.resolution_angstrom, struc.chain_id, struc.residue_count, struc.plddt_mean),
+            content: format!("Structure {}: pdb={:?} res={:?}Å chain={} residues={} plddt={:?}", not_stated::shown(&struc.structure_method), struc.pdb_id.as_deref().unwrap_or("?"), struc.resolution_angstrom, struc.chain_id, struc.residue_count, struc.plddt_mean),
             pdb_id: struc.pdb_id.clone(),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Structure/{}", project_id, graph_id, struc.structure_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["structure".into(), format!("{:?}", struc.structure_method).to_lowercase()]; if let Some(ref p) = struc.pdb_id { kw.push(p.to_lowercase()); } kw },
+            keywords: { let mut kw: Vec<String> = vec!["structure".into()]; if not_stated::is_stated(&struc.structure_method) { kw.push(format!("{:?}",struc.structure_method).to_lowercase()); }; if let Some(ref p) = struc.pdb_id { kw.push(p.to_lowercase()); } kw },
             hotness_score: 0.0, ..Default::default()
         });
         struct_nid.insert(struc.structure_id, sid);
@@ -2154,12 +2152,10 @@ async fn create_graph(
         let sid = node_id;
         nodes.push(ProteomicsGraphNode {
             node_id: sid, node_type: ProteomicsNodeType::BindingSiteNode,
-            content: format!("BindingSite {:?}: ligand={:?} vol={:?}Å³ drug={:?}",
-                site.site_type, site.ligand_name.as_deref().unwrap_or("?"),
-                site.volume_angstrom3, site.druggability_score),
+            content: format!("BindingSite {}: ligand={:?} vol={:?}Å³ drug={:?}", not_stated::shown(&site.site_type), site.ligand_name.as_deref().unwrap_or("?"), site.volume_angstrom3, site.druggability_score),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/BindingSite/{}", project_id, graph_id, site.site_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["binding-site".into(), format!("{:?}", site.site_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["binding-site".into()]; if not_stated::is_stated(&site.site_type) { __kw.push(format!("{:?}", site.site_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         binding_nid.insert(site.site_id, sid);
@@ -2177,13 +2173,11 @@ async fn create_graph(
         let effect: Option<&str> = ptm_effects.get(&ptm.ptm_id).map(|s| s.as_str()).or(ptm.functional_effect.as_deref()).filter(|e| !not_stated::is_unknown_label(e));   // 2026-12-16: no effect stated and none confirmed = no effect fragment (was the word "unknown")
         nodes.push(ProteomicsGraphNode {
             node_id: pid, node_type: ProteomicsNodeType::PTMNode,
-            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?}{}",
-                ptm.modification_type, ptm.amino_acid, ptm.residue_position,
-                ptm.mass_shift_da, ptm.regulatory_role, effect.map(|e| format!(" effect={e}")).unwrap_or_default()),
+            content: format!("PTM {}: pos={}{} Δmass={:?}Da role={:?}{}", not_stated::shown(&ptm.modification_type), ptm.amino_acid, ptm.residue_position, ptm.mass_shift_da, ptm.regulatory_role, effect.map(|e| format!(" effect={e}")).unwrap_or_default()),
             residue_position: Some(ptm.residue_position),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/PTM/{}", project_id, graph_id, ptm.ptm_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["ptm".into(), format!("{:?}", ptm.modification_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["ptm".into()]; if not_stated::is_stated(&ptm.modification_type) { __kw.push(format!("{:?}", ptm.modification_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         ptm_nid.insert(ptm.ptm_id, pid);
@@ -2194,7 +2188,7 @@ async fn create_graph(
                 provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
                 properties: {
                     let mut p = HashMap::new();
-                    p.insert("modification_type".into(), serde_json::json!(format!("{:?}", ptm.modification_type)));
+                    p.insert("modification_type".into(), serde_json::json!(not_stated::shown(&ptm.modification_type)));
                     p.insert("residue_position".into(), serde_json::json!(ptm.residue_position));
                     p.insert("mass_shift_da".into(), serde_json::json!(ptm.mass_shift_da));
                     p
@@ -2219,9 +2213,7 @@ async fn create_graph(
         };
         nodes.push(ProteomicsGraphNode {
             node_id: iid, node_type: ProteomicsNodeType::PPINode,
-            content: format!("PPI: {} ↔ {} type={:?} score={:.3} kd={:?}nM",
-                ppi.protein_a_accession, ppi.protein_b_accession,
-                ppi.interaction_type, ppi.combined_score, ppi.kd_nm),
+            content: format!("PPI: {} ↔ {} type={} score={:.3} kd={:?}nM", ppi.protein_a_accession, ppi.protein_b_accession, not_stated::shown(&ppi.interaction_type), ppi.combined_score, ppi.kd_nm),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/PPI/{}", project_id, graph_id, ppi.interaction_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["ppi".into(), "interaction".into(), ppi.protein_a_accession.to_lowercase(), ppi.protein_b_accession.to_lowercase()],
@@ -2274,8 +2266,7 @@ async fn create_graph(
         let cid = node_id;
         nodes.push(ProteomicsGraphNode {
             node_id: cid, node_type: ProteomicsNodeType::ComplexNode,
-            content: format!("Complex: {} [{:?}] subunits={} function={}",
-                cx.name, cx.complex_type, cx.subunit_ids.len(), cx.complex_function),
+            content: format!("Complex: {} [{}] subunits={} function={}", cx.name, not_stated::shown(&cx.complex_type), cx.subunit_ids.len(), cx.complex_function),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Complex/{}", project_id, graph_id, cx.complex_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["complex".into(), cx.name.to_lowercase()],
@@ -2546,7 +2537,7 @@ async fn create_graph(
         for li in &analysis.protein_ligand_interactions { if let Some(&pn) = prot_nid.get(&li.protein_id) {
             let key = li.ligand_chembl_id.clone().or_else(|| li.ligand_pubchem_cid.clone()).unwrap_or_else(|| li.ligand_name.to_lowercase());
             let ln = match lig_nid.get(&key) { Some(&n) => n, None => { let id = pnode!(ProteomicsNodeType::LigandNode, format!("Ligand {}", li.ligand_name), format!("Ligand/{}", key), "ligand", None); lig_nid.insert(key, id); id } };
-            let mut pr = none(); pr.insert("interaction_type".into(), serde_json::json!(format!("{:?}", li.interaction_type))); plink!(pn, ln, ProteomicsEdgeType::BindsLigand, pr);
+            let mut pr = none(); pr.insert("interaction_type".into(), serde_json::json!(not_stated::shown(&li.interaction_type))); plink!(pn, ln, ProteomicsEdgeType::BindsLigand, pr);
         } }
         // F13 (EDITED 2026-11-25): ANNOTATION TRANSFER CANDIDATES — for each ortholog pair, the motif types annotated on one protein and absent on the other are listed on the edge (`transfer_candidates_a_to_b` / `_b_to_a`) with the measured identity, for REVIEW (yes/no) — never written as annotations
         let motifs_of = |pid: u64| -> std::collections::BTreeSet<String> { analysis.structural_motifs.iter().filter(|m| m.protein_id == pid).map(|m| m.motif_type.clone()).collect() };
@@ -2991,14 +2982,12 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                         next_nid += 1;
                         graph.nodes.push(ProteomicsGraphNode {
                             node_id: nid, node_type: ProteomicsNodeType::PTMNode,
-                            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?}{}",
-                                ptm.modification_type, ptm.amino_acid, ptm.residue_position,
-                                ptm.mass_shift_da, ptm.regulatory_role, effect.as_ref().map(|e| format!(" effect={e}")).unwrap_or_default()),
+                            content: format!("PTM {}: pos={}{} Δmass={:?}Da role={:?}{}", not_stated::shown(&ptm.modification_type), ptm.amino_acid, ptm.residue_position, ptm.mass_shift_da, ptm.regulatory_role, effect.as_ref().map(|e| format!(" effect={e}")).unwrap_or_default()),
                             residue_position: Some(ptm.residue_position),
                             materialized_path: Some(format!("{prefix}/PTM/{}", ptm.ptm_id)),
                             properties: HashMap::from([("ptm".to_string(), serde_json::json!(ptm))]),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec!["ptm".into(), format!("{:?}", ptm.modification_type).to_lowercase()],
+                            keywords: { let mut __kw: Vec<String> = vec!["ptm".into()]; if not_stated::is_stated(&ptm.modification_type) { __kw.push(format!("{:?}", ptm.modification_type).to_lowercase()); } __kw },
                             hotness_score: 0.0, ..Default::default()
                         });
                         // the protein is modified by it, with the modification stated on the edge as a built graph states it
@@ -3087,9 +3076,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                         next_nid += 1;
                         graph.nodes.push(ProteomicsGraphNode {
                             node_id: iid, node_type: ProteomicsNodeType::PPINode,
-                            content: format!("PPI: {} ↔ {} type={:?} score={:.3} kd={:?}nM",
-                                interaction.protein_a_accession, interaction.protein_b_accession,
-                                interaction.interaction_type, interaction.combined_score, interaction.kd_nm),
+                            content: format!("PPI: {} ↔ {} type={} score={:.3} kd={:?}nM", interaction.protein_a_accession, interaction.protein_b_accession, not_stated::shown(&interaction.interaction_type), interaction.combined_score, interaction.kd_nm),
                             materialized_path: Some(format!("{prefix}/PPI/{}", interaction.interaction_id)),
                             properties: HashMap::from([("interaction".to_string(), serde_json::json!(interaction))]),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -3139,15 +3126,13 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                         next_nid += 1;
                         graph.nodes.push(ProteomicsGraphNode {
                             node_id: sid, node_type: ProteomicsNodeType::StructureNode,
-                            content: format!("Structure {:?}: pdb={:?} res={:?}Å chain={} residues={} plddt={:?}",
-                                structure.structure_method, structure.pdb_id.as_deref().unwrap_or("?"),
-                                structure.resolution_angstrom, structure.chain_id, structure.residue_count, structure.plddt_mean),
+                            content: format!("Structure {}: pdb={:?} res={:?}Å chain={} residues={} plddt={:?}", not_stated::shown(&structure.structure_method), structure.pdb_id.as_deref().unwrap_or("?"), structure.resolution_angstrom, structure.chain_id, structure.residue_count, structure.plddt_mean),
                             pdb_id: structure.pdb_id.clone(),
                             materialized_path: Some(format!("{prefix}/Structure/{}", structure.structure_id)),
                             properties: HashMap::from([("structure".to_string(), serde_json::json!(structure))]),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: {
-                                let mut kw = vec!["structure".into(), format!("{:?}", structure.structure_method).to_lowercase()];
+                                let mut kw: Vec<String> = vec!["structure".into()]; if not_stated::is_stated(&structure.structure_method) { kw.push(format!("{:?}",structure.structure_method).to_lowercase()); };
                                 if let Some(p) = &structure.pdb_id { kw.push(p.to_lowercase()); }
                                 kw
                             },

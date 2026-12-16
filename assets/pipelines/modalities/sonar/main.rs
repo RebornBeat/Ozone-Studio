@@ -27,6 +27,8 @@ use std::env;
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1539,16 +1541,15 @@ async fn create_graph(
         nodes.push(SonarGraphNode {
             node_id: tid,
             node_type: SonarNodeType::SonarTarget,
-            content: format!("Sonar target {:?}: range={:.0}m depth={:.1}m ts={:.1}dB vel={:.1}m/s",
-                t.classification, t.range_m, t.depth_m, t.target_strength_db, t.radial_velocity_ms),
+            content: format!("Sonar target {}: range={:.0}m depth={:.1}m ts={:.1}dB vel={:.1}m/s", not_stated::shown(&t.classification), t.range_m, t.depth_m, t.target_strength_db, t.radial_velocity_ms),
             range_m: Some(t.range_m), bearing_deg: Some(t.bearing_deg),
             depth_m: Some(t.depth_m), echo_strength_db: Some(t.target_strength_db),
             radial_velocity_ms: Some(t.radial_velocity_ms),
             timestamp: Some(t.detection_timestamp), geo_location: t.geo_location,
-            classification: Some(format!("{:?}", t.classification)),
+            classification: (if not_stated::is_stated(&t.classification) { Some(format!("{:?}",t.classification)) } else { None }),
             materialized_path: Some(format!("/Modalities/Sonar/Project_{}/Graph_{}/Target/{}", project_id, graph_id, t.target_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["target".into(), format!("{:?}", t.classification).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["target".into()]; if not_stated::is_stated(&t.classification) { __kw.push(format!("{:?}",t.classification).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         // LIVE NODE EVENT (2026-10-19, additive, same fire-and-forget
@@ -1656,13 +1657,12 @@ async fn create_graph(
             nodes.push(SonarGraphNode {
                 node_id: fid,
                 node_type: SonarNodeType::BathymetricNode,
-                content: format!("Bathy feature {:?}: depth={:.0}m relief={:.0}m",
-                    feat.feature_type, feat.depth_m, feat.height_m),
+                content: format!("Bathy feature {}: depth={:.0}m relief={:.0}m", not_stated::shown(&feat.feature_type), feat.depth_m, feat.height_m),
                 depth_m: Some(feat.depth_m),
                 geo_location: Some((feat.location.0, feat.location.1, -(feat.depth_m as f64))),
                 materialized_path: Some(format!("/Modalities/Sonar/Project_{}/Graph_{}/Bathymetry/Feature/{}", project_id, graph_id, feat.feature_id)),
                 provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                keywords: vec!["bathymetric-feature".into(), format!("{:?}", feat.feature_type).to_lowercase()],
+                keywords: { let mut __kw: Vec<String> = vec!["bathymetric-feature".into()]; if not_stated::is_stated(&feat.feature_type) { __kw.push(format!("{:?}", feat.feature_type).to_lowercase()); } __kw },
                 hotness_score: 0.0, ..Default::default()
             });
             edges.push(SonarGraphEdge { edge_id, from_node: bathy_root_id, to_node: fid, edge_type: SonarEdgeType::BathymetryOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });

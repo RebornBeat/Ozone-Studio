@@ -1297,7 +1297,7 @@ Return ONLY valid JSON array:
         if sigs.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = sigs.iter().map(|s| serde_json::json!({
             "signature_id": s.signature_id,
-            "organism_type": format!("{:?}", s.organism_type),
+            "organism_type": not_stated::shown(&s.organism_type),
             "surface_temp_c": Self::kelvin_to_celsius(s.surface_temp_k),
             "ambient_temp_c": Self::kelvin_to_celsius(s.ambient_temp_k),
             "delta_t_k": s.delta_t_k,
@@ -1374,7 +1374,7 @@ Return ONLY valid JSON array:
                         HotspotClass::Fire | HotspotClass::Combustion => ThermalAnomalyType::Fire_Precursor,
                         _ => ThermalAnomalyType::Unknown,
                     },
-                    possible_cause: Some(format!("{:?}", hotspot.classification)),
+                    possible_cause: (if not_stated::is_stated(&hotspot.classification) { Some(format!("{:?}", hotspot.classification)) } else { None }),
                     timestamp: hotspot.timestamp,
                 });
             }
@@ -2000,19 +2000,16 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         );
         nodes.push(ThermalGraphNode {
             node_id: hid, node_type: ThermalNodeType::HotspotNode,
-            content: format!("Hotspot {:?}: peak={:.1}°C +{:.1}K area={}px power≈{:.1}W",
-                hs.classification,
-                PipelineExecutor::kelvin_to_celsius(hs.peak_temp_k),
-                hs.delta_t_k, hs.area_pixels, power_w),
+            content: format!("Hotspot {}: peak={:.1}°C +{:.1}K area={}px power≈{:.1}W", not_stated::shown(&hs.classification), PipelineExecutor::kelvin_to_celsius(hs.peak_temp_k), hs.delta_t_k, hs.area_pixels, power_w),
             temperature_k: Some(hs.peak_temp_k),
             delta_t_k: Some(hs.delta_t_k),
             area_pixels: Some(hs.area_pixels), area_m2: hs.area_m2,
             pixel_location: Some(hs.pixel_location), geo_location: hs.geo_location,
-            thermal_class: Some(format!("{:?}", hs.classification)),
+            thermal_class: (if not_stated::is_stated(&hs.classification) { Some(format!("{:?}", hs.classification)) } else { None }),
             timestamp: hs.timestamp,
             materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/Hotspot/{}", project_id, graph_id, hs.hotspot_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["hotspot".into(), format!("{:?}", hs.classification).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["hotspot".into()]; if not_stated::is_stated(&hs.classification) { __kw.push(format!("{:?}", hs.classification).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2050,17 +2047,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let cid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: cid, node_type: ThermalNodeType::ColdspotNode,
-            content: format!("Coldspot {:?}: min={:.1}°C {:.1}K below bg area={}px",
-                cs.classification,
-                PipelineExecutor::kelvin_to_celsius(cs.min_temp_k),
-                cs.delta_t_k.abs(), cs.area_pixels),
+            content: format!("Coldspot {}: min={:.1}°C {:.1}K below bg area={}px", not_stated::shown(&cs.classification), PipelineExecutor::kelvin_to_celsius(cs.min_temp_k), cs.delta_t_k.abs(), cs.area_pixels),
             temperature_k: Some(cs.min_temp_k), delta_t_k: Some(cs.delta_t_k),
             area_pixels: Some(cs.area_pixels), area_m2: cs.area_m2,
             pixel_location: Some(cs.pixel_location), geo_location: cs.geo_location,
-            thermal_class: Some(format!("{:?}", cs.classification)),
+            thermal_class: (if not_stated::is_stated(&cs.classification) { Some(format!("{:?}", cs.classification)) } else { None }),
             materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/Coldspot/{}", project_id, graph_id, cs.coldspot_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["coldspot".into(), format!("{:?}", cs.classification).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["coldspot".into()]; if not_stated::is_stated(&cs.classification) { __kw.push(format!("{:?}", cs.classification).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2111,17 +2105,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let mid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: mid, node_type: ThermalNodeType::MaterialZoneNode,
-            content: format!("MaterialZone {:?}: mat={:?} T={:.1}°C ε={:.2} stability={:.2}",
-                mz.material_class,
-                mz.inferred_material.as_deref().unwrap_or("?"),
-                PipelineExecutor::kelvin_to_celsius(mz.mean_temp_k),
-                mz.emissivity_estimate, mz.temp_stability),
+            content: format!("MaterialZone {}: mat={:?} T={:.1}°C ε={:.2} stability={:.2}", not_stated::shown(&mz.material_class), mz.inferred_material.as_deref().unwrap_or("?"), PipelineExecutor::kelvin_to_celsius(mz.mean_temp_k), mz.emissivity_estimate, mz.temp_stability),
             temperature_k: Some(mz.mean_temp_k), emissivity: Some(mz.emissivity_estimate),
             area_pixels: Some(mz.area_pixels), pixel_location: Some(mz.representative_pixel),
-            thermal_class: Some(format!("{:?}", mz.material_class)),
+            thermal_class: (if not_stated::is_stated(&mz.material_class) { Some(format!("{:?}", mz.material_class)) } else { None }),
             materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/MaterialZone/{}", project_id, graph_id, mz.zone_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["material-zone".into(), format!("{:?}", mz.material_class).to_lowercase()]; if let Some(ref m) = mz.inferred_material { kw.push(m.to_lowercase()); } kw },
+            keywords: { let mut kw: Vec<String> = vec!["material-zone".into()]; if not_stated::is_stated(&mz.material_class) { kw.push(format!("{:?}",mz.material_class).to_lowercase()); }; if let Some(ref m) = mz.inferred_material { kw.push(m.to_lowercase()); } kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(ThermalGraphEdge { edge_id, from_node: root_id, to_node: mid, edge_type: ThermalEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2148,18 +2138,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let aid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: aid, node_type: ThermalNodeType::ThermalAnomalyNode,
-            content: format!("ThermalAnomaly {:?}: T={:.1}°C ΔT={:.1}K{}",
-                anomaly.anomaly_type,
-                PipelineExecutor::kelvin_to_celsius(anomaly.anomaly_temp_k),
-                anomaly.delta_t_k,
-                anomaly.possible_cause.as_deref().filter(|c| !not_stated::is_unknown_label(c)).map(|c| format!(" cause={c:?}")).unwrap_or_default()),   // 2026-12-16: not stated = left out
+            content: format!("ThermalAnomaly {}: T={:.1}°C ΔT={:.1}K{}", not_stated::shown(&anomaly.anomaly_type), PipelineExecutor::kelvin_to_celsius(anomaly.anomaly_temp_k), anomaly.delta_t_k, anomaly.possible_cause.as_deref().filter(|c| !not_stated::is_unknown_label(c)).map(|c| format!(" cause={c:?}")).unwrap_or_default()),   // 2026-12-16: not stated = left out
             temperature_k: Some(anomaly.anomaly_temp_k), delta_t_k: Some(anomaly.delta_t_k),
             pixel_location: Some(anomaly.pixel_location), geo_location: anomaly.geo_location,
-            thermal_class: Some(format!("{:?}", anomaly.anomaly_type)),
+            thermal_class: (if not_stated::is_stated(&anomaly.anomaly_type) { Some(format!("{:?}", anomaly.anomaly_type)) } else { None }),
             timestamp: anomaly.timestamp,
             materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/Anomaly/{}", project_id, graph_id, anomaly.anomaly_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["anomaly".into(), format!("{:?}", anomaly.anomaly_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["anomaly".into()]; if not_stated::is_stated(&anomaly.anomaly_type) { __kw.push(format!("{:?}", anomaly.anomaly_type).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2174,18 +2160,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let bid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: bid, node_type: ThermalNodeType::BiologicalSignatureNode,
-            content: format!("BioSig {:?}: surface={:.1}°C ΔT={:.1}K symmetry={:.2} region={:?} note={:?}",
-                bio.organism_type,
-                PipelineExecutor::kelvin_to_celsius(bio.surface_temp_k),
-                bio.delta_t_k, bio.symmetry_score,
-                bio.body_region.as_deref().unwrap_or("?"),
-                bio.medical_note.as_deref().unwrap_or("none")),
+            content: format!("BioSig {}: surface={:.1}°C ΔT={:.1}K symmetry={:.2} region={:?} note={:?}", not_stated::shown(&bio.organism_type), PipelineExecutor::kelvin_to_celsius(bio.surface_temp_k), bio.delta_t_k, bio.symmetry_score, bio.body_region.as_deref().unwrap_or("?"), bio.medical_note.as_deref().unwrap_or("none")),
             temperature_k: Some(bio.surface_temp_k), delta_t_k: Some(bio.delta_t_k),
             pixel_location: Some(bio.pixel_location),
-            thermal_class: Some(format!("{:?}", bio.organism_type)),
+            thermal_class: (if not_stated::is_stated(&bio.organism_type) { Some(format!("{:?}", bio.organism_type)) } else { None }),
             materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/BioSig/{}", project_id, graph_id, bio.signature_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["biological".into(), format!("{:?}", bio.organism_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["biological".into()]; if not_stated::is_stated(&bio.organism_type) { __kw.push(format!("{:?}", bio.organism_type).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2226,14 +2207,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let hsid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: hsid, node_type: ThermalNodeType::HeatSourceNode,
-            content: format!("HeatSource: T={:.1}°C P={:.1}W A={:.3}m² ε={:.2} class={:?}",
-                PipelineExecutor::kelvin_to_celsius(hs.temperature_k), hs.estimated_power_w, hs.area_m2, hs.emissivity, hs.source_class),
+            content: format!("HeatSource: T={:.1}°C P={:.1}W A={:.3}m² ε={:.2} class={}", PipelineExecutor::kelvin_to_celsius(hs.temperature_k), hs.estimated_power_w, hs.area_m2, hs.emissivity, not_stated::shown(&hs.source_class)),
             temperature_k: Some(hs.temperature_k), emissivity: Some(hs.emissivity),
             area_m2: Some(hs.area_m2), pixel_location: Some(hs.pixel_location), geo_location: hs.geo_location,
-            thermal_class: Some(format!("{:?}", hs.source_class)),
+            thermal_class: (if not_stated::is_stated(&hs.source_class) { Some(format!("{:?}", hs.source_class)) } else { None }),
             materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/HeatSource/{}", project_id, graph_id, hs.source_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["heat-source".into(), format!("{:?}", hs.source_class).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["heat-source".into()]; if not_stated::is_stated(&hs.source_class) { __kw.push(format!("{:?}", hs.source_class).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });

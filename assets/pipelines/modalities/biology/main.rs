@@ -28,6 +28,8 @@
 
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/xml.rs"]
@@ -2839,14 +2841,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let pnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: pnid, node_type: BiologyNodeType::CellularProcessNode,
-            content: format!("Process {:?}: {} go={:?} active={:?}",
-                proc.process_type, proc.name, proc.go_id, proc.is_active),
+            content: format!("Process {}: {} go={:?} active={:?}", not_stated::shown(&proc.process_type), proc.name, proc.go_id, proc.is_active),
             biological_id: proc.go_id.clone(),
             activity_score: proc.activity_score,
             is_pathological: proc.is_active.map(|a| !a),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Process/{}", project_id, graph_id, proc.process_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["cellular-process".into(), format!("{:?}", proc.process_type).to_lowercase(), proc.name.to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["cellular-process".into(), proc.name.to_lowercase()]; if not_stated::is_stated(&proc.process_type) { __kw.push(format!("{:?}", proc.process_type).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -2869,10 +2870,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let ctnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: ctnid, node_type: BiologyNodeType::CellTypeNode,
-            content: format!("CellType: {} [{}] state={:?} markers={:?} frac={:?} tissues={:?}",
-                ct.name, ct.ontology_id.as_deref().unwrap_or("?"), ct.functional_state,
-                ct.marker_genes.first().map(|s| s.as_str()).unwrap_or("?"),
-                ct.fraction_of_total.map(|f| format!("{:.1}%", f * 100.0)), ct.tissue_of_origin),
+            content: format!("CellType: {} [{}] state={} markers={:?} frac={:?} tissues={:?}", ct.name, ct.ontology_id.as_deref().unwrap_or("?"), not_stated::shown(&ct.functional_state), ct.marker_genes.first().map(|s| s.as_str()).unwrap_or("?"), ct.fraction_of_total.map(|f| format!("{:.1}%", f * 100.0)), ct.tissue_of_origin),
             biological_id: ct.ontology_id.clone(),
             organism: Some(analysis.organism.clone()),
             gene_count: Some(ct.marker_genes.len() as u32),
@@ -2883,7 +2881,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["cell-type".into(), ct.name.to_lowercase()]; kw.extend(ct.marker_genes.iter().map(|g| g.to_lowercase())); kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("cell type: {} state: {:?}", ct.name, ct.functional_state)),
+            embedding_hint: Some(format!("cell type: {} state: {}", ct.name, not_stated::shown(&ct.functional_state))),
             ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: ctnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2927,14 +2925,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let tnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: tnid, node_type: BiologyNodeType::TissueNode,
-            content: format!("Tissue: {} [{}] type={:?} cell_types={}",
-                tissue.name, tissue.uberon_id.as_deref().unwrap_or("?"),
-                tissue.tissue_type, tissue.cell_type_composition.len()),
+            content: format!("Tissue: {} [{}] type={} cell_types={}", tissue.name, tissue.uberon_id.as_deref().unwrap_or("?"), not_stated::shown(&tissue.tissue_type), tissue.cell_type_composition.len()),
             biological_id: tissue.uberon_id.clone(),
             scale: Some("tissue".into()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Tissue/{}", project_id, graph_id, tissue.tissue_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["tissue".into(), tissue.name.to_lowercase(), format!("{:?}", tissue.tissue_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["tissue".into(), tissue.name.to_lowercase()]; if not_stated::is_stated(&tissue.tissue_type) { __kw.push(format!("{:?}", tissue.tissue_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: tnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2958,14 +2954,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let onid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: onid, node_type: BiologyNodeType::OrganNode,
-            content: format!("Organ: {} [{}] system={:?} biomarkers={:?}",
-                organ.name, organ.uberon_id.as_deref().unwrap_or("?"),
-                organ.organ_system, organ.biomarkers.first().map(|b| b.as_str()).unwrap_or("?")),
+            content: format!("Organ: {} [{}] system={} biomarkers={:?}", organ.name, organ.uberon_id.as_deref().unwrap_or("?"), not_stated::shown(&organ.organ_system), organ.biomarkers.first().map(|b| b.as_str()).unwrap_or("?")),
             biological_id: organ.uberon_id.clone(),
             scale: Some("organ".into()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Organ/{}", project_id, graph_id, organ.organ_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["organ".into(), organ.name.to_lowercase(), format!("{:?}", organ.organ_system).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["organ".into(), organ.name.to_lowercase()]; if not_stated::is_stated(&organ.organ_system) { __kw.push(format!("{:?}", organ.organ_system).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: onid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2986,13 +2980,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let osnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: osnid, node_type: BiologyNodeType::OrganSystemNode,
-            content: format!("OrganSystem {:?}: {} organs={}",
-                os.system_type, os.name, os.organ_ids.len()),
-            biological_id: Some(format!("{:?}", os.system_type)),
+            content: format!("OrganSystem {}: {} organs={}", not_stated::shown(&os.system_type), os.name, os.organ_ids.len()),
+            biological_id: (if not_stated::is_stated(&os.system_type) { Some(format!("{:?}", os.system_type)) } else { None }),
             scale: Some("organism".into()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/System/{}", project_id, graph_id, os.system_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["organ-system".into(), format!("{:?}", os.system_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["organ-system".into()]; if not_stated::is_stated(&os.system_type) { __kw.push(format!("{:?}", os.system_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: osnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -3012,15 +3005,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let dnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: dnid, node_type: BiologyNodeType::DiseaseNode,
-            content: format!("Disease {:?}: {} [{}] genes={} evidence={}",
-                dis.disease_type, dis.disease_name,
-                dis.mondo_id.as_deref().unwrap_or("?"),
-                dis.associated_genes.len(), dis.evidence_type),
+            content: format!("Disease {}: {} [{}] genes={} evidence={}", not_stated::shown(&dis.disease_type), dis.disease_name, dis.mondo_id.as_deref().unwrap_or("?"), dis.associated_genes.len(), dis.evidence_type),
             biological_id: dis.mondo_id.clone().or_else(|| dis.omim_id.clone()),
             is_pathological: Some(true),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Disease/{}", project_id, graph_id, dis.association_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["disease".into(), dis.disease_name.to_lowercase(), format!("{:?}", dis.disease_type).to_lowercase()]; kw },
+            keywords: { let mut kw: Vec<String> = vec!["disease".into(), dis.disease_name.to_lowercase()]; if not_stated::is_stated(&dis.disease_type) { kw.push(format!("{:?}",dis.disease_type).to_lowercase()); }; kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: dnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -3041,9 +3031,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let dtnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: dtnid, node_type: BiologyNodeType::DrugTargetNode,
-            content: format!("DrugTarget: {} drug={:?} interaction={:?} indication={:?}",
-                dt.gene_symbol, dt.drug_name.as_deref().unwrap_or("?"),
-                dt.interaction_type, dt.indication.as_deref().unwrap_or("?")),
+            content: format!("DrugTarget: {} drug={:?} interaction={} indication={:?}", dt.gene_symbol, dt.drug_name.as_deref().unwrap_or("?"), not_stated::shown(&dt.interaction_type), dt.indication.as_deref().unwrap_or("?")),
             biological_id: Some(dt.gene_symbol.clone()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/DrugTarget/{}", project_id, graph_id, dt.target_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -3059,14 +3047,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let phnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: phnid, node_type: BiologyNodeType::PhenotypeNode,
-            content: format!("Phenotype {:?}: {} [{}] severity={:?} disease={}",
-                pheno.phenotype_class, pheno.name,
-                pheno.hp_id.as_deref().unwrap_or("?"), pheno.severity, pheno.is_disease_related),
+            content: format!("Phenotype {}: {} [{}] severity={:?} disease={}", not_stated::shown(&pheno.phenotype_class), pheno.name, pheno.hp_id.as_deref().unwrap_or("?"), pheno.severity, pheno.is_disease_related),
             biological_id: pheno.hp_id.clone().or_else(|| pheno.mp_id.clone()),
             is_pathological: Some(pheno.is_disease_related),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Phenotype/{}", project_id, graph_id, pheno.phenotype_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["phenotype".into(), pheno.name.to_lowercase(), format!("{:?}", pheno.phenotype_class).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["phenotype".into(), pheno.name.to_lowercase()]; if not_stated::is_stated(&pheno.phenotype_class) { __kw.push(format!("{:?}", pheno.phenotype_class).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: phnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -3079,10 +3065,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let snid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: snid, node_type: BiologyNodeType::SpeciesNode,
-            content: format!("Species: {} [{}] obs={} status={:?} family={} habitat={}",
-                sp.scientific_name, sp.common_name.as_deref().unwrap_or("?"),
-                sp.observation_count, sp.conservation_status,
-                sp.taxonomy.family.as_deref().unwrap_or("?"), sp.habitat.as_deref().unwrap_or("not stated")),
+            content: format!("Species: {} [{}] obs={} status={} family={} habitat={}", sp.scientific_name, sp.common_name.as_deref().unwrap_or("?"), sp.observation_count, not_stated::shown(&sp.conservation_status), sp.taxonomy.family.as_deref().unwrap_or("?"), sp.habitat.as_deref().unwrap_or("not stated")),
             biological_id: sp.taxonomy.ncbi_taxon_id.map(|id| id.to_string()),
             species_name: Some(sp.scientific_name.clone()),
             // 2026-12-06: the recorded habitat is kept on the node (it was only in the source record)
@@ -3129,11 +3112,10 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let einid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: einid, node_type: BiologyNodeType::EcologicalInteractionNode,
-            content: format!("EcoInteraction {:?}: {} → {} strength={:.2}",
-                ei.interaction_type, ei.species_a, ei.species_b, ei.strength),
+            content: format!("EcoInteraction {}: {} → {} strength={:.2}", not_stated::shown(&ei.interaction_type), ei.species_a, ei.species_b, ei.strength),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/EcoInteraction/{}", project_id, graph_id, ei.interaction_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["ecological-interaction".into(), format!("{:?}", ei.interaction_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["ecological-interaction".into()]; if not_stated::is_stated(&ei.interaction_type) { __kw.push(format!("{:?}",ei.interaction_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: einid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -3161,13 +3143,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let hnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: hnid, node_type: BiologyNodeType::HabitatNode,
-            content: format!("Habitat {:?}: species_richness={} threats={:?}",
-                hab.habitat_type, hab.species_richness, hab.threats.first().map(|t| t.as_str()).unwrap_or("none")),
+            content: format!("Habitat {}: species_richness={} threats={:?}", not_stated::shown(&hab.habitat_type), hab.species_richness, hab.threats.first().map(|t| t.as_str()).unwrap_or("none")),
             location: hab.location,
             scale: Some("ecological".into()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Habitat/{}", project_id, graph_id, hab.feature_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["habitat".into(), format!("{:?}", hab.habitat_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["habitat".into()]; if not_stated::is_stated(&hab.habitat_type) { __kw.push(format!("{:?}", hab.habitat_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: hnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -3217,14 +3198,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let mnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: mnid, node_type: BiologyNodeType::MetaboliteNode,
-            content: format!("Metabolite {:?}: {} [{}] lfc={:?}",
-                met.metabolite_class, met.name, met.formula.as_deref().unwrap_or("?"),
-                met.log2_fold_change.map(|l| format!("{:.2}", l))),
+            content: format!("Metabolite {}: {} [{}] lfc={:?}", not_stated::shown(&met.metabolite_class), met.name, met.formula.as_deref().unwrap_or("?"), met.log2_fold_change.map(|l| format!("{:.2}", l))),
             biological_id: met.chebi_id.clone().or_else(|| met.hmdb_id.clone()),
             activity_score: met.log2_fold_change,
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Metabolite/{}", project_id, graph_id, met.metabolite_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["metabolite".into(), met.name.to_lowercase(), format!("{:?}", met.metabolite_class).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["metabolite".into(), met.name.to_lowercase()]; if not_stated::is_stated(&met.metabolite_class) { __kw.push(format!("{:?}", met.metabolite_class).to_lowercase()); } __kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -3251,7 +3230,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             gene_target.insert(dt.gene_symbol.clone(), tn);
             let Some(key) = dt.drugbank_id.clone().or_else(|| dt.drug_name.clone()) else { continue };
             let dn = match drug_nid.get(&key) { Some(&d) => d, None => { let id = node_id; node_id += 1; nodes.push(BiologyGraphNode { node_id: id, node_type: BiologyNodeType::DrugNode, content: format!("Drug {} ({})", dt.drug_name.as_deref().unwrap_or("?"), dt.drugbank_id.as_deref().unwrap_or("no DrugBank id")), materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Drug/{}", project_id, graph_id, key)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["drug".into()], hotness_score: 0.0, ..Default::default() }); drug_nid.insert(key, id); id } };
-            edges.push(BiologyGraphEdge { edge_id, from_node: tn, to_node: dn, edge_type: BiologyEdgeType::DrugTargetedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("interaction_type".into(), serde_json::json!(format!("{:?}", dt.interaction_type))); p }, ..Default::default() }); edge_id += 1;
+            edges.push(BiologyGraphEdge { edge_id, from_node: tn, to_node: dn, edge_type: BiologyEdgeType::DrugTargetedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("interaction_type".into(), serde_json::json!(not_stated::shown(&dt.interaction_type))); p }, ..Default::default() }); edge_id += 1;
         }
         for dis in &analysis.disease_associations { if let Some(&dnid) = disease_id_to_nid.get(&dis.association_id) { for g in &dis.drug_targets { if let Some(&tn) = gene_target.get(g) {
             edges.push(BiologyGraphEdge { edge_id, from_node: dnid, to_node: tn, edge_type: BiologyEdgeType::AssociatedWith, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
@@ -3530,7 +3509,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                     BiologyUpdate::AddCellType { cell_type } => {
                         graph.nodes.push(BiologyGraphNode {
                             node_id: next_nid, node_type: BiologyNodeType::CellTypeNode,
-                            content: format!("CellType: {} state={:?}", cell_type.name, cell_type.functional_state),
+                            content: format!("CellType: {} state={}", cell_type.name, not_stated::shown(&cell_type.functional_state)),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: vec!["cell-type".into(), cell_type.name.to_lowercase()], hotness_score: 0.0, ..Default::default()
                         });

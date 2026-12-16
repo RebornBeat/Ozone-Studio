@@ -29,6 +29,8 @@ use std::env;
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
@@ -1085,7 +1087,7 @@ impl PipelineExecutor {
             "freq_min_hz": v.freq_min_hz,
             "freq_max_hz": v.freq_max_hz,
             "peak_freq_hz": v.peak_freq_hz,
-            "call_type": format!("{:?}", v.call_type),
+            "call_type": not_stated::shown(&v.call_type),
             "unit_count": v.unit_ids.len(),
             "amplitude_db": v.amplitude_db,
             "snr_db": v.snr_db,
@@ -1393,7 +1395,7 @@ Return ONLY valid JSON array:
             let n = ms.len().max(1) as f64;
             let mean = |f: &dyn Fn(&Vocalization) -> f64| ms.iter().map(|v| f(*v)).sum::<f64>() / n;
             let bearings: Vec<f64> = ms.iter().filter_map(|v| v.source_direction_deg.map(|b| b as f64)).collect();
-            let mut types: Vec<String> = ms.iter().map(|v| format!("{:?}", v.call_type)).collect();
+            let mut types: Vec<String> = ms.iter().map(|v| not_stated::shown(&v.call_type)).collect();
             types.sort();
             types.dedup();
             serde_json::json!({
@@ -1447,7 +1449,7 @@ Return ONLY valid JSON array of pairs of group numbers that are the same individ
             "start_sec": v.start_sec,
             "peak_freq_hz": v.peak_freq_hz,
             "duration_ms": v.duration_ms,
-            "call_type": format!("{:?}", v.call_type),
+            "call_type": not_stated::shown(&v.call_type),
             "bearing_deg": v.source_direction_deg,
         })).collect();
 
@@ -1739,9 +1741,7 @@ async fn create_graph(
         let spid = node_id;
         nodes.push(SoundGraphNode {
             node_id: spid, node_type: SoundNodeType::SpeciesNode,
-            content: format!("Species: {} ({}) group={:?} detections={} calls={}",
-                sp.common_name, sp.scientific_name, sp.taxonomic_group,
-                sp.detection_count, sp.vocalization_ids.len()),
+            content: format!("Species: {} ({}) group={} detections={} calls={}", sp.common_name, sp.scientific_name, not_stated::shown(&sp.taxonomic_group), sp.detection_count, sp.vocalization_ids.len()),
             species_name: Some(format!("{} ({})", sp.common_name, sp.scientific_name)),
             start_sec: Some(sp.first_detection_sec), end_sec: Some(sp.last_detection_sec),
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Species/{}", project_id, graph_id, sp.detection_id)),
@@ -1752,7 +1752,7 @@ async fn create_graph(
                 kw
             },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("species: {} scientific: {} group: {:?}", sp.common_name, sp.scientific_name, sp.taxonomic_group)),
+            embedding_hint: Some(format!("species: {} scientific: {} group: {}", sp.common_name, sp.scientific_name, not_stated::shown(&sp.taxonomic_group))),
             ..Default::default()
         });
         // LIVE NODE EVENT (2026-10-19, additive — same pattern as 3D's
@@ -1869,20 +1869,18 @@ async fn create_graph(
         let vid = node_id;
         nodes.push(SoundGraphNode {
             node_id: vid, node_type: SoundNodeType::VocalizationNode,
-            content: format!("Voc {:?}: {:.1}–{:.1}s dur={:.0}ms freq={:.0}–{:.0}Hz snr={:.1}dB units={}",
-                voc.call_type, voc.start_sec, voc.end_sec, voc.duration_ms,
-                voc.freq_min_hz, voc.freq_max_hz, voc.snr_db, voc.unit_ids.len()),
+            content: format!("Voc {}: {:.1}–{:.1}s dur={:.0}ms freq={:.0}–{:.0}Hz snr={:.1}dB units={}", not_stated::shown(&voc.call_type), voc.start_sec, voc.end_sec, voc.duration_ms, voc.freq_min_hz, voc.freq_max_hz, voc.snr_db, voc.unit_ids.len()),
             start_sec: Some(voc.start_sec), end_sec: Some(voc.end_sec),
             duration_ms: Some(voc.duration_ms),
             freq_min_hz: Some(voc.freq_min_hz), freq_max_hz: Some(voc.freq_max_hz),
             peak_freq_hz: Some(voc.peak_freq_hz),
             amplitude_db: Some(voc.amplitude_db), snr_db: Some(voc.snr_db),
-            call_type: Some(format!("{:?}", voc.call_type)),
+            call_type: (if not_stated::is_stated(&voc.call_type) { Some(format!("{:?}",voc.call_type)) } else { None }),
             bearing_deg: voc.source_direction_deg, distance_m: voc.source_distance_m,
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Voc/{}", project_id, graph_id, voc.vocalization_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: {
-                let mut kw = vec!["vocalization".into(), format!("{:?}", voc.call_type).to_lowercase()];
+                let mut kw: Vec<String> = vec!["vocalization".into()]; if not_stated::is_stated(&voc.call_type) { kw.push(format!("{:?}",voc.call_type).to_lowercase()); };
                 kw.push(format!("{:.0}hz", voc.peak_freq_hz));
                 kw
             },
@@ -1977,17 +1975,14 @@ async fn create_graph(
         let uid = node_id;
         nodes.push(SoundGraphNode {
             node_id: uid, node_type: SoundNodeType::VocalizationUnitNode,
-            content: format!("Unit {:?} #{}: {:.0}ms {:.0}–{:.0}Hz sweep={:?}kHz/ms",
-                unit.unit_type, unit.unit_index,
-                unit.duration_ms, unit.freq_start_hz, unit.freq_end_hz,
-                unit.freq_modulation_hz_per_ms.map(|r| r / 1000.0)),
+            content: format!("Unit {} #{}: {:.0}ms {:.0}–{:.0}Hz sweep={:?}kHz/ms", not_stated::shown(&unit.unit_type), unit.unit_index, unit.duration_ms, unit.freq_start_hz, unit.freq_end_hz, unit.freq_modulation_hz_per_ms.map(|r| r / 1000.0)),
             start_sec: Some(unit.start_sec), end_sec: Some(unit.end_sec),
             duration_ms: Some(unit.duration_ms),
             freq_min_hz: Some(unit.freq_start_hz), freq_max_hz: Some(unit.freq_end_hz),
             peak_freq_hz: Some(unit.peak_freq_hz), amplitude_db: Some(unit.amplitude_db),
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Unit/{}", project_id, graph_id, unit.unit_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["unit".into(), format!("{:?}", unit.unit_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["unit".into()]; if not_stated::is_stated(&unit.unit_type) { __kw.push(format!("{:?}", unit.unit_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         if let Some(&parent_vid) = voc_node_ids.get(&unit.vocalization_id) {
@@ -2082,16 +2077,13 @@ async fn create_graph(
         let pid = node_id;
         nodes.push(SoundGraphNode {
             node_id: pid, node_type: SoundNodeType::EcholocationPulseNode,
-            content: format!("EchoPulse {:?}: {:.1}ms {:.0}–{:.0}kHz peak={:.0}kHz ippi={:?}ms",
-                pulse.pulse_type, pulse.duration_ms,
-                pulse.freq_start_hz / 1000.0, pulse.freq_end_hz / 1000.0,
-                pulse.peak_freq_hz / 1000.0, pulse.pulse_interval_ms),
+            content: format!("EchoPulse {}: {:.1}ms {:.0}–{:.0}kHz peak={:.0}kHz ippi={:?}ms", not_stated::shown(&pulse.pulse_type), pulse.duration_ms, pulse.freq_start_hz / 1000.0, pulse.freq_end_hz / 1000.0, pulse.peak_freq_hz / 1000.0, pulse.pulse_interval_ms),
             start_sec: Some(pulse.start_sec), duration_ms: Some(pulse.duration_ms),
             freq_min_hz: Some(pulse.freq_start_hz), freq_max_hz: Some(pulse.freq_end_hz),
             peak_freq_hz: Some(pulse.peak_freq_hz), amplitude_db: Some(pulse.amplitude_db),
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Pulse/{}", project_id, graph_id, pulse.pulse_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["echolocation".into(), "pulse".into(), format!("{:?}", pulse.pulse_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["echolocation".into(), "pulse".into()]; if not_stated::is_stated(&pulse.pulse_type) { __kw.push(format!("{:?}", pulse.pulse_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         // Pulse → sequence
@@ -2164,15 +2156,14 @@ async fn create_graph(
         let eid = node_id;
         nodes.push(SoundGraphNode {
             node_id: eid, node_type: SoundNodeType::SoundEventNode,
-            content: format!("SoundEvent {:?}: {:.1}–{:.1}s {:.0}–{:.0}Hz peak={:.1}dB biotic={:?}",
-                ev.event_type, ev.start_sec, ev.end_sec, ev.freq_min_hz, ev.freq_max_hz, ev.peak_amplitude_db, ev.biotic),
+            content: format!("SoundEvent {}: {:.1}–{:.1}s {:.0}–{:.0}Hz peak={:.1}dB biotic={:?}", not_stated::shown(&ev.event_type), ev.start_sec, ev.end_sec, ev.freq_min_hz, ev.freq_max_hz, ev.peak_amplitude_db, ev.biotic),
             start_sec: Some(ev.start_sec), end_sec: Some(ev.end_sec),
             duration_ms: Some(ev.duration_ms), freq_min_hz: Some(ev.freq_min_hz),
             freq_max_hz: Some(ev.freq_max_hz), amplitude_db: Some(ev.peak_amplitude_db),
             bearing_deg: ev.source_direction_deg,
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Event/{}", project_id, graph_id, ev.event_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["sound-event".into(), format!("{:?}", ev.event_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["sound-event".into()]; if not_stated::is_stated(&ev.event_type) { __kw.push(format!("{:?}",ev.event_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(SoundGraphEdge { edge_id, from_node: root_id, to_node: eid, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2449,7 +2440,7 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
                 if let Some(ref voc) = ev.vocalization {
                     graph.nodes.push(SoundGraphNode {
                         node_id: next_nid, node_type: SoundNodeType::VocalizationNode,
-                        content: format!("Updated voc {:?}: {:.1}–{:.1}s {:.0}Hz", voc.call_type, voc.start_sec, voc.end_sec, voc.peak_freq_hz),
+                        content: format!("Updated voc {}: {:.1}–{:.1}s {:.0}Hz", not_stated::shown(&voc.call_type), voc.start_sec, voc.end_sec, voc.peak_freq_hz),
                         start_sec: Some(voc.start_sec), end_sec: Some(voc.end_sec),
                         peak_freq_hz: Some(voc.peak_freq_hz), amplitude_db: Some(voc.amplitude_db),
                         provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,

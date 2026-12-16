@@ -20,13 +20,15 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Hyperspectral/
 
-#[path = "../../shared/nan_null.rs"]
 mod indices;   // 2026-12-16: NDVI from the stated band values (definition + convention stated in the file)
+#[path = "../../shared/nan_null.rs"]
 mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1809,12 +1811,12 @@ impl PipelineExecutor {
                     node_id: emid,
                     node_type: HyperspectralNodeType::EndmemberNode,
                     content: format!("Endmember: {} class={} source={:?} bands={}",
-                        em.name, em.material_class, em.source, em.wavelengths_nm.len()),
+                        em.name, if not_stated::is_unknown_label(&em.material_class) { "not stated" } else { em.material_class.as_str() }, em.source, em.wavelengths_nm.len()),
                     material_name: Some(em.name.clone()),
                     band_count: Some(em.wavelengths_nm.len() as u32),
                     materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/Endmember/{}", project_id, graph_id, em.endmember_id)),
                     provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                    keywords: vec!["endmember".into(), em.material_class.clone(), em.name.to_lowercase()],
+                    keywords: { let mut k = vec!["endmember".to_string()]; if !not_stated::is_unknown_label(&em.material_class) { k.push(em.material_class.clone()); } k.push(em.name.to_lowercase()); k },
                     hotness_score: 0.0,
                     ..Default::default()
                 });
@@ -1834,8 +1836,8 @@ impl PipelineExecutor {
                 nodes.push(HyperspectralGraphNode {
                     node_id: mid,
                     node_type: HyperspectralNodeType::MaterialComponentNode,
-                    content: format!("Material: {} ({:?}) abundance={:?} pixels={}",
-                        mat.name, mat.material_class, mat.abundance_fraction, mat.pixel_count),
+                    content: format!("Material: {} ({}) abundance={:?} pixels={}",
+                        mat.name, not_stated::shown(&mat.material_class), mat.abundance_fraction, mat.pixel_count),
                     material_name: Some(mat.name.clone()),
                     abundance_fraction: mat.abundance_fraction,
                     dominant_wavelength_nm: mat.dominant_wavelength_nm,
@@ -1848,7 +1850,7 @@ impl PipelineExecutor {
                         kw
                     },
                     hotness_score: 0.0,
-                    embedding_hint: Some(format!("material: {} class: {:?}", mat.name, mat.material_class)),
+                    embedding_hint: Some(format!("material: {} class: {}", mat.name, not_stated::shown(&mat.material_class))),
                     ..Default::default()
                 });
                 edges.push(HyperspectralGraphEdge {
@@ -1915,11 +1917,11 @@ impl PipelineExecutor {
                     node_id: sid,
                     node_type: HyperspectralNodeType::SpectralSignatureNode,
                     // the whole spectrum is on the node (reflectance, else the file's own radiance / counts), every band, so it is readable from the graph alone
-                    content: format!("Spectral sig{}: bands={} mean_r={:.3} features={} materials={:?}; {}=[{}]",
+                    content: format!("Spectral sig{}: bands={} mean_r={:.3} features={}{}; {}=[{}]",
                         sig.classification_label.as_ref().map(|l| format!(" {l}")).unwrap_or_default(),
                         sig.reflectance_values.len().max(sig.radiance_values.as_ref().map_or(0, |r| r.len())), mean_r,
                         sig.absorption_features.len(),
-                        sig.identified_materials.first().map(|s| s.as_str()).unwrap_or("unknown"),
+                        sig.identified_materials.first().map(|s| format!(" materials={:?}", s.as_str())).unwrap_or_else(|| " materials=not stated".to_string()),   // 2026-12-16: no material identified is said so; "unknown" was a name nobody stated
                         if sig.reflectance_values.is_empty() { "radiance" } else { "reflectance" },
                         if sig.reflectance_values.is_empty() { sig.radiance_values.iter().flatten().map(|v| v.to_string()).collect::<Vec<_>>().join(",") } else { sig.reflectance_values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",") }),
                     pixel_location: sig.pixel_location,
@@ -2257,12 +2259,12 @@ impl PipelineExecutor {
                 nodes.push(HyperspectralGraphNode {
                     node_id: stid,
                     node_type: HyperspectralNodeType::PlantStressNode,
-                    content: format!("Plant stress {:?}: severity={:?} area={:.1}%",
-                        stress.stress_type, stress.severity, stress.affected_area_fraction * 100.0),
+                    content: format!("Plant stress {}: severity={:?} area={:.1}%",
+                        not_stated::shown(&stress.stress_type), stress.severity, stress.affected_area_fraction * 100.0),
                     abundance_fraction: Some(stress.affected_area_fraction),
                     materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/Stress/{}", project_id, graph_id, stress.indicator_id)),
                     provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                    keywords: vec!["plant-stress".into(), format!("{:?}", stress.stress_type).to_lowercase()],
+                    keywords: { let mut k = vec!["plant-stress".to_string()]; if not_stated::is_stated(&stress.stress_type) { k.push(format!("{:?}", stress.stress_type).to_lowercase()); } k },
                     hotness_score: 0.0,
                     ..Default::default()
                 });

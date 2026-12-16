@@ -31,6 +31,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1972,15 +1974,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
     let root_id = node_id;
     nodes.push(HapticGraphNode {
         node_id: root_id, node_type: HapticNodeType::HapticScene,
-        content: format!("Haptic scene [{:?}]: contacts={} pressure_maps={} slip={} vib={} materials={}",
-            analysis.sensor_model, analysis.contact_events.len(), analysis.pressure_maps.len(),
-            analysis.slip_events.len(), analysis.vibration_events.len(), analysis.material_identification.len()),
+        content: format!("Haptic scene [{}]: contacts={} pressure_maps={} slip={} vib={} materials={}", not_stated::shown(&analysis.sensor_model), analysis.contact_events.len(), analysis.pressure_maps.len(), analysis.slip_events.len(), analysis.vibration_events.len(), analysis.material_identification.len()),
         force_n: Some(analysis.peak_force_n),
         pressure_pa: Some(analysis.peak_pressure_pa),
         materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["haptic".into(), "contact".into(), format!("{:?}", analysis.sensor_model).to_lowercase()],
+        keywords: { let mut __kw: Vec<String> = vec!["haptic".into(), "contact".into()]; if not_stated::is_stated(&analysis.sensor_model) { __kw.push(format!("{:?}",analysis.sensor_model).to_lowercase()); } __kw },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;
@@ -1990,14 +1990,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let cid = node_id;
         nodes.push(HapticGraphNode {
             node_id: cid, node_type: HapticNodeType::ContactEventNode,
-            content: format!("Contact [{:?}]: dur={:.3}s force={:.2}N area={:.1}mm²",
-                ev.contact_type, ev.duration_sec, ev.peak_force_n, ev.contact_area_mm2),
+            content: format!("Contact [{}]: dur={:.3}s force={:.2}N area={:.1}mm²", not_stated::shown(&ev.contact_type), ev.duration_sec, ev.peak_force_n, ev.contact_area_mm2),
             force_n: Some(ev.peak_force_n), contact_area_mm2: Some(ev.contact_area_mm2),
             timestamp_sec: Some(ev.start_time_sec), duration_sec: Some(ev.duration_sec),
             location_world: ev.contact_location_world,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Contact/{}", project_id, graph_id, ev.event_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["contact".into(), format!("{:?}", ev.contact_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["contact".into()]; if not_stated::is_stated(&ev.contact_type) { __kw.push(format!("{:?}",ev.contact_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: cid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2156,13 +2155,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let slid = node_id;
         nodes.push(HapticGraphNode {
             node_id: slid, node_type: HapticNodeType::SlipEventNode,
-            content: format!("Slip [{:?}]: dur={:.3}s fn={:.2}N fs={:.2}N vel={:?}mm/s",
-                sl.slip_type, sl.duration_sec, sl.normal_force_at_slip_n, sl.shear_force_at_slip_n, sl.slip_velocity_mm_per_sec),
+            content: format!("Slip [{}]: dur={:.3}s fn={:.2}N fs={:.2}N vel={:?}mm/s", not_stated::shown(&sl.slip_type), sl.duration_sec, sl.normal_force_at_slip_n, sl.shear_force_at_slip_n, sl.slip_velocity_mm_per_sec),
             force_n: Some(sl.shear_force_at_slip_n), timestamp_sec: Some(sl.start_time_sec),
             duration_sec: Some(sl.duration_sec), friction_coefficient: sl.pre_slip_friction_coeff,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Slip/{}", project_id, graph_id, sl.slip_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["slip".into(), format!("{:?}", sl.slip_type).to_lowercase()], hotness_score: 0.0, ..Default::default()
+            keywords: { let mut __kw: Vec<String> = vec!["slip".into()]; if not_stated::is_stated(&sl.slip_type) { __kw.push(format!("{:?}",sl.slip_type).to_lowercase()); } __kw }, hotness_score: 0.0, ..Default::default()
         });
         edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: slid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; node_id += 1;
@@ -2174,13 +2172,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let vid = node_id;
         nodes.push(HapticGraphNode {
             node_id: vid, node_type: HapticNodeType::VibrationEventNode,
-            content: format!("Vibration [{:?}]: peak={:.3} rms={:.3} dom_freq={:.1}Hz",
-                ve.trigger, ve.peak_amplitude, ve.rms_amplitude, ve.dominant_freq_hz),
+            content: format!("Vibration [{}]: peak={:.3} rms={:.3} dom_freq={:.1}Hz", not_stated::shown(&ve.trigger), ve.peak_amplitude, ve.rms_amplitude, ve.dominant_freq_hz),
             dominant_freq_hz: Some(ve.dominant_freq_hz), timestamp_sec: Some(ve.start_time_sec),
             duration_sec: Some(ve.duration_sec), force_n: ve.contact_force_n,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/VibEvent/{}", project_id, graph_id, ve.event_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["vibration".into(), format!("{:?}", ve.trigger).to_lowercase()], hotness_score: 0.0, ..Default::default()
+            keywords: { let mut __kw: Vec<String> = vec!["vibration".into()]; if not_stated::is_stated(&ve.trigger) { __kw.push(format!("{:?}",ve.trigger).to_lowercase()); } __kw }, hotness_score: 0.0, ..Default::default()
         });
         edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: vid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
@@ -2232,8 +2229,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let tcid = node_id;
         nodes.push(HapticGraphNode {
             node_id: tcid, node_type: HapticNodeType::TextureClassificationNode,
-            content: format!("TextureClass: {} [{}] {:?} score={:.2}",
-                tc.material_name, tc.surface_finish, tc.roughness_class, tc.match_score),
+            content: format!("TextureClass: {} [{}] {} score={:.2}", tc.material_name, tc.surface_finish, not_stated::shown(&tc.roughness_class), tc.match_score),
             material_name: Some(tc.material_name.clone()), roughness_ra_um: None,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/TextureClass", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2254,14 +2250,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let mcid = node_id;
         nodes.push(HapticGraphNode {
             node_id: mcid, node_type: HapticNodeType::MaterialCandidateNode,
-            content: format!("Material [{:?}]: {} score={:.2} E={:?}Pa",
-                mc.category, mc.material_name, mc.match_score, mc.youngs_modulus_estimate_pa),
+            content: format!("Material [{}]: {} score={:.2} E={:?}Pa", not_stated::shown(&mc.category), mc.material_name, mc.match_score, mc.youngs_modulus_estimate_pa),
             material_name: Some(mc.material_name.clone()),
             stiffness_n_per_mm: mc.youngs_modulus_estimate_pa.map(|e| (e / 1e6) as f32),
             roughness_ra_um: mc.roughness_estimate_ra_um,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Material/{}", project_id, graph_id, mc.candidate_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["material".into(), mc.material_name.to_lowercase(), format!("{:?}", mc.category).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["material".into(), mc.material_name.to_lowercase()]; if not_stated::is_stated(&mc.category) { __kw.push(format!("{:?}",mc.category).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: mcid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2282,13 +2277,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
             let mcid = node_id;
             nodes.push(HapticGraphNode {
                 node_id: mcid, node_type: HapticNodeType::MaterialCandidateNode,
-                content: format!("Material [{:?}]: {} (model-proposed, voted) E={:?}Pa", mc.category, mc.material_name, mc.youngs_modulus_estimate_pa),
+                content: format!("Material [{}]: {} (model-proposed, voted) E={:?}Pa", not_stated::shown(&mc.category), mc.material_name, mc.youngs_modulus_estimate_pa),
                 material_name: Some(mc.material_name.clone()),
                 stiffness_n_per_mm: mc.youngs_modulus_estimate_pa.map(|e| (e / 1e6) as f32),
                 roughness_ra_um: mc.roughness_estimate_ra_um,
                 materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Material/proposed-{}", project_id, graph_id, k)),
                 provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                keywords: vec!["material".into(), "model-proposed".into(), mc.material_name.to_lowercase(), format!("{:?}", mc.category).to_lowercase()],
+                keywords: { let mut __kw: Vec<String> = vec!["material".into(), "model-proposed".into(), mc.material_name.to_lowercase()]; if not_stated::is_stated(&mc.category) { __kw.push(format!("{:?}",mc.category).to_lowercase()); } __kw },
                 hotness_score: 0.0, ..Default::default()
             });
             edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: mcid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
@@ -2389,12 +2384,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let gaid = node_id;
         nodes.push(HapticGraphNode {
             node_id: gaid, node_type: HapticNodeType::GripAnalysisNode,
-            content: format!("Grip [{:?}]: contacts={} force={:.2}N stability={:.2} closure={}",
-                ga.grasp_type, ga.num_contact_points, ga.grip_force_n, ga.grip_stability, ga.force_closure),
+            content: format!("Grip [{}]: contacts={} force={:.2}N stability={:.2} closure={}", not_stated::shown(&ga.grasp_type), ga.num_contact_points, ga.grip_force_n, ga.grip_stability, ga.force_closure),
             force_n: Some(ga.grip_force_n), friction_coefficient: Some(ga.slip_margin),
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Grip", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["grip".into(), format!("{:?}", ga.grasp_type).to_lowercase()], hotness_score: 0.0, ..Default::default()
+            keywords: { let mut __kw: Vec<String> = vec!["grip".into()]; if not_stated::is_stated(&ga.grasp_type) { __kw.push(format!("{:?}",ga.grasp_type).to_lowercase()); } __kw }, hotness_score: 0.0, ..Default::default()
         });
         edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: gaid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
@@ -2732,7 +2726,7 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
             for ev in &new_contacts {
                 graph.nodes.push(HapticGraphNode {
                     node_id: next_nid, node_type: HapticNodeType::ContactEventNode,
-                    content: format!("Updated contact [{:?}]: force={:.2}N area={:.1}mm²", ev.contact_type, ev.peak_force_n, ev.contact_area_mm2),
+                    content: format!("Updated contact [{}]: force={:.2}N area={:.1}mm²", not_stated::shown(&ev.contact_type), ev.peak_force_n, ev.contact_area_mm2),
                     force_n: Some(ev.peak_force_n), contact_area_mm2: Some(ev.contact_area_mm2),
                     timestamp_sec: Some(ev.start_time_sec), duration_sec: Some(ev.duration_sec),
                     provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,

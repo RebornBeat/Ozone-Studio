@@ -36,6 +36,8 @@ mod files;     // 2026-12-14: Nmap XML, NetFlow / IPFIX, Zeek conn.log, `ip neig
 mod xml;
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 mod mrt;      // 2026-12-03: native MRT (RFC 6396) routing-table reader
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
@@ -2025,7 +2027,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["network".into(), "topology".into(), format!("{:?}", analysis.topology_type).to_lowercase()],
+        keywords: { let mut __kw: Vec<String> = vec!["network".into(), "topology".into()]; if not_stated::is_stated(&analysis.topology_type) { __kw.push(format!("{:?}", analysis.topology_type).to_lowercase()); } __kw },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;
@@ -2108,12 +2110,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         let znid = node_id;
         nodes.push(NetworkGraphNode {
             node_id: znid, node_type: NetworkNodeType::SecurityZoneNode,
-            content: format!("Zone: {} [{:?}] subnets={} dmz={} internet={}",
-                zone.name, zone.trust_level, zone.subnet_ids.len(), zone.is_dmz, zone.is_internet_facing),
+            content: format!("Zone: {} [{}] subnets={} dmz={} internet={}", zone.name, not_stated::shown(&zone.trust_level), zone.subnet_ids.len(), zone.is_dmz, zone.is_internet_facing),
             is_internal: Some(zone.trust_level == TrustLevel::Internal || zone.trust_level == TrustLevel::Trusted),
             materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Zone/{}", project_id, graph_id, zone.zone_id)),
             provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
-            keywords: vec!["security-zone".into(), zone.name.to_lowercase(), format!("{:?}", zone.trust_level).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["security-zone".into(), zone.name.to_lowercase()]; if not_stated::is_stated(&zone.trust_level) { __kw.push(format!("{:?}", zone.trust_level).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(NetworkGraphEdge { edge_id, from_node: root_id, to_node: znid, edge_type: NetworkEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2136,21 +2137,17 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         let primary_ip = host.ip_addresses.first().cloned().unwrap_or_default();
         nodes.push(NetworkGraphNode {
             node_id: hnid, node_type: NetworkNodeType::HostNode,
-            content: format!("Host {:?}/{:?}: {} [{}] ports={} os={:?}",
-                host.host_type, host.criticality,
-                primary_ip, host.hostname.as_deref().unwrap_or("?"),
-                host.open_ports.len(),
-                host.os_guess.as_ref().map(|o| o.os_family.as_str()).unwrap_or("?")),
+            content: format!("Host {}/{}: {} [{}] ports={} os={:?}", not_stated::shown(&host.host_type), not_stated::shown(&host.criticality), primary_ip, host.hostname.as_deref().unwrap_or("?"), host.open_ports.len(), host.os_guess.as_ref().map(|o| o.os_family.as_str()).unwrap_or("?")),
             ip_address: Some(primary_ip.clone()),
-            host_type: Some(format!("{:?}", host.host_type)),
-            criticality: Some(format!("{:?}", host.criticality)),
+            host_type: (if not_stated::is_stated(&host.host_type) { Some(format!("{:?}",host.host_type)) } else { None }),
+            criticality: (if not_stated::is_stated(&host.criticality) { Some(format!("{:?}",host.criticality)) } else { None }),
             geo_location: host.geo_location,
             asn: host.asn,
             is_internal: Some(host.is_internal),
             materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Host/{}", project_id, graph_id, host.host_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: {
-                let mut kw = vec!["host".into(), format!("{:?}", host.host_type).to_lowercase()];
+                let mut kw: Vec<String> = vec!["host".into()]; if not_stated::is_stated(&host.host_type) { kw.push(format!("{:?}",host.host_type).to_lowercase()); };
                 kw.push(primary_ip.clone());
                 if let Some(ref hn) = host.hostname { kw.push(hn.to_lowercase()); }
                 kw
@@ -2270,18 +2267,16 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         let svnid = node_id;
         nodes.push(NetworkGraphNode {
             node_id: svnid, node_type: NetworkNodeType::ServiceNode,
-            content: format!("Service: {} {:?}/{}:{} tls={} auth={} health={:?} rps={:?}",
-                svc.name, svc.application_protocol, svc.protocol_str(), svc.port,
-                svc.tls_enabled, svc.auth_required, svc.health_status, svc.request_rate_per_sec.map(|r| format!("{:.1}", r))),
+            content: format!("Service: {} {}/{}:{} tls={} auth={} health={} rps={:?}", svc.name, not_stated::shown(&svc.application_protocol), svc.protocol_str(), svc.port, svc.tls_enabled, svc.auth_required, not_stated::shown(&svc.health_status), svc.request_rate_per_sec.map(|r| format!("{:.1}", r))),
             service_name: Some(svc.name.clone()),
             port: Some(svc.port),
             protocol: Some(format!("{:?}", svc.protocol)),
-            health_status: Some(format!("{:?}", svc.health_status)),
+            health_status: (if not_stated::is_stated(&svc.health_status) { Some(format!("{:?}",svc.health_status)) } else { None }),
             is_internal: Some(!svc.is_exposed_externally),
             materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Service/{}", project_id, graph_id, svc.service_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: {
-                let mut kw = vec!["service".into(), svc.name.to_lowercase(), format!("{:?}", svc.application_protocol).to_lowercase()];
+                let mut kw: Vec<String> = vec!["service".into(), svc.name.to_lowercase()]; if not_stated::is_stated(&svc.application_protocol) { kw.push(format!("{:?}",svc.application_protocol).to_lowercase()); };
                 if svc.is_exposed_externally { kw.push("external".into()); }
                 kw
             },
@@ -3218,9 +3213,9 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                         let primary_ip = host.ip_addresses.first().cloned().unwrap_or_default();
                         graph.nodes.push(NetworkGraphNode {
                             node_id: next_nid, node_type: NetworkNodeType::HostNode,
-                            content: format!("Host {:?}: {} [{}]", host.host_type, primary_ip, host.hostname.as_deref().unwrap_or("?")),
-                            ip_address: Some(primary_ip), host_type: Some(format!("{:?}", host.host_type)),
-                            criticality: Some(format!("{:?}", host.criticality)),
+                            content: format!("Host {}: {} [{}]", not_stated::shown(&host.host_type), primary_ip, host.hostname.as_deref().unwrap_or("?")),
+                            ip_address: Some(primary_ip), host_type: (if not_stated::is_stated(&host.host_type) { Some(format!("{:?}",host.host_type)) } else { None }),
+                            criticality: (if not_stated::is_stated(&host.criticality) { Some(format!("{:?}",host.criticality)) } else { None }),
                             is_internal: Some(host.is_internal), geo_location: host.geo_location,
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: vec!["host".into()], hotness_score: 0.0, ..Default::default()
@@ -3251,10 +3246,10 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                     NetworkUpdate::AddService { service } => {
                         graph.nodes.push(NetworkGraphNode {
                             node_id: next_nid, node_type: NetworkNodeType::ServiceNode,
-                            content: format!("Service: {} {:?}/{}:{}", service.name, service.application_protocol, service.protocol_str(), service.port),
+                            content: format!("Service: {} {}/{}:{}", service.name, not_stated::shown(&service.application_protocol), service.protocol_str(), service.port),
                             service_name: Some(service.name.clone()), port: Some(service.port),
                             protocol: Some(format!("{:?}", service.protocol)),
-                            health_status: Some(format!("{:?}", service.health_status)),
+                            health_status: (if not_stated::is_stated(&service.health_status) { Some(format!("{:?}",service.health_status)) } else { None }),
                             is_internal: Some(!service.is_exposed_externally),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: vec!["service".into(), service.name.to_lowercase()], hotness_score: 0.0, ..Default::default()

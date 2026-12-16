@@ -22,8 +22,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::env;
 
-#[path = "../../shared/supplied_records.rs"]
 mod bars; // 2026-12-16: the bar a beat falls in, from stated downbeats
+#[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;

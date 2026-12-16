@@ -26,6 +26,8 @@ use std::collections::HashMap;
 use std::env;
 
 mod cells; // 2026-12-16: peak cells of the range-Doppler map
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1717,8 +1719,8 @@ async fn create_graph(
                 node_id: tid,
                 node_type: RadarNodeType::RadarTarget,
                 content: format!(
-                    "Target {:?}: range={:.0}m vel={:?}m/s rcs={:?}dBsm az={:?}°",
-                    target.classification,
+                    "Target {}: range={:.0}m vel={:?}m/s rcs={:?}dBsm az={:?}°",
+                    not_stated::shown(&target.classification),
                     target.range_m,
                     target.radial_velocity_ms,
                     target.rcs_dbsm,
@@ -1731,7 +1733,7 @@ async fn create_graph(
                 radial_velocity_ms: target.radial_velocity_ms,
                 timestamp: target.detection_timestamp,
                 geo_location: target.geo_location,
-                classification: Some(format!("{:?}", target.classification)),
+                classification: if not_stated::is_stated(&target.classification) { Some(format!("{:?}", target.classification)) } else { None },   // 2026-12-16: not stated = absent
                 materialized_path: Some(format!(
                     "/Modalities/Radar/Project_{}/Graph_{}/Target/{}",
                     project_id, graph_id, target.target_id
@@ -1739,10 +1741,7 @@ async fn create_graph(
                 provisional: false,
                 provisional_status: ProvisionalStatus::Validated,
                 version: 1,
-                keywords: vec![
-                    "target".into(),
-                    format!("{:?}", target.classification).to_lowercase(),
-                ],
+                keywords: { let mut k = vec!["target".to_string()]; if not_stated::is_stated(&target.classification) { k.push(format!("{:?}", target.classification).to_lowercase()); } k },
                 hotness_score: 0.0,
                 provenance: EdgeProvenance::DerivedFromPrompt,
                 ..Default::default()
@@ -2026,8 +2025,8 @@ async fn create_graph(
                 node_id: feat_node_id,
                 node_type: RadarNodeType::SARFeatureNode,
                 content: format!(
-                    "SAR feature {:?} rcs={:.1}dBsm px=({},{})",
-                    feat.feature_type, feat.rcs_dbsm, feat.pixel_x, feat.pixel_y
+                    "SAR feature {} rcs={:.1}dBsm px=({},{})",
+                    not_stated::shown(&feat.feature_type), feat.rcs_dbsm, feat.pixel_x, feat.pixel_y
                 ),
                 rcs_dbsm: Some(feat.rcs_dbsm),
                 // 2026-12-06: the measured pixel position is kept as data, not only in the content text (SARFeaturesInRegion reads it)
@@ -2044,10 +2043,7 @@ async fn create_graph(
                 provisional: false,
                 provisional_status: ProvisionalStatus::Validated,
                 version: 1,
-                keywords: vec![
-                    "sar-feature".into(),
-                    format!("{:?}", feat.feature_type).to_lowercase(),
-                ],
+                keywords: { let mut k = vec!["sar-feature".to_string()]; if not_stated::is_stated(&feat.feature_type) { k.push(format!("{:?}", feat.feature_type).to_lowercase()); } k },
                 hotness_score: 0.0,
                 provenance: EdgeProvenance::DerivedFromPrompt,
                 ..Default::default()
@@ -2075,15 +2071,12 @@ async fn create_graph(
             node_id: wid,
             node_type: RadarNodeType::WeatherCell,
             content: format!(
-                "Weather {:?}: Z={:.1}dBZ vel={:.1}m/s",
-                weather.precipitation_type, weather.reflectivity_dbz, weather.radial_velocity_ms.map_or("not stated".to_string(), |v| v.to_string())
+                "Weather {}: Z={:.1}dBZ vel={}m/s",
+                not_stated::shown(&weather.precipitation_type), weather.reflectivity_dbz, weather.radial_velocity_ms.map_or("not stated".to_string(), |v| v.to_string())
             ),
             radial_velocity_ms: weather.radial_velocity_ms,
             // 2026-12-06: the measured reflectivity is kept as data, not only in the content text (WeatherCellsAbove reads it)
-            properties: HashMap::from([
-                ("reflectivity_dbz".to_string(), serde_json::json!(weather.reflectivity_dbz)),
-                ("precipitation_type".to_string(), serde_json::json!(format!("{:?}", weather.precipitation_type))),
-            ]),
+            properties: { let mut m = HashMap::from([("reflectivity_dbz".to_string(), serde_json::json!(weather.reflectivity_dbz))]); if not_stated::is_stated(&weather.precipitation_type) { m.insert("precipitation_type".to_string(), serde_json::json!(format!("{:?}", weather.precipitation_type))); } m },
             geo_location: Some((weather.center_location.0, weather.center_location.1, 0.0)),
             materialized_path: Some(format!(
                 "/Modalities/Radar/Project_{}/Graph_{}/Weather/{}",
@@ -2092,10 +2085,7 @@ async fn create_graph(
             provisional: false,
             provisional_status: ProvisionalStatus::Validated,
             version: 1,
-            keywords: vec![
-                "weather".into(),
-                format!("{:?}", weather.precipitation_type).to_lowercase(),
-            ],
+            keywords: { let mut k = vec!["weather".to_string()]; if not_stated::is_stated(&weather.precipitation_type) { k.push(format!("{:?}", weather.precipitation_type).to_lowercase()); } k },
             hotness_score: 0.0,
             provenance: EdgeProvenance::DerivedFromPrompt,
             ..Default::default()
@@ -2227,7 +2217,7 @@ async fn create_graph(
         for region in &analysis.clutter_regions {
             let rn = node_id;
             node_id += 1;
-            nodes.push(RadarGraphNode { node_id: rn, node_type: RadarNodeType::ClutterRegion, content: format!("Clutter {:?} range {:.0}-{:.0}m azimuth {:.1}-{:.1}deg mean RCS {:.1}dB", region.clutter_type, region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db), materialized_path: Some(format!("/Modalities/Radar/Project_{}/Graph_{}/Clutter/{}", project_id, graph_id, region.region_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["radar".into(), "clutter".into()], hotness_score: 0.0, provenance: EdgeProvenance::DerivedFromPrompt, ..Default::default() });
+            nodes.push(RadarGraphNode { node_id: rn, node_type: RadarNodeType::ClutterRegion, content: format!("Clutter {} range {:.0}-{:.0}m azimuth {:.1}-{:.1}deg mean RCS {:.1}dB", not_stated::shown(&region.clutter_type), region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db), materialized_path: Some(format!("/Modalities/Radar/Project_{}/Graph_{}/Clutter/{}", project_id, graph_id, region.region_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["radar".into(), "clutter".into()], hotness_score: 0.0, provenance: EdgeProvenance::DerivedFromPrompt, ..Default::default() });
             edges.push(RadarGraphEdge { edge_id, from_node: root_id, to_node: rn, edge_type: RadarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
             edge_id += 1;
             if !run_judge { continue; }
@@ -2239,9 +2229,9 @@ async fn create_graph(
                 let suffix = format!("/Target/{}", t.target_id);
                 let Some(tn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
                 let q = format!(
-                    "A radar target at range {:.0} m, azimuth {:.1} deg, RCS {:?} dBsm (None = not measured), SNR {:.1} dB lies inside a {:?} clutter region (range {:.0}-{:.0} m, azimuth {:.1}-{:.1} deg, \
+                    "A radar target at range {:.0} m, azimuth {:.1} deg, RCS {:?} dBsm (None = not measured), SNR {:.1} dB lies inside a clutter region of type {} (range {:.0}-{:.0} m, azimuth {:.1}-{:.1} deg, \
                      mean RCS {:.1} dB). Does this clutter interfere with the measurement of this target?",
-                    t.range_m, az, t.rcs_dbsm, t.snr_db, region.clutter_type, region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db);
+                    t.range_m, az, t.rcs_dbsm, t.snr_db, not_stated::shown(&region.clutter_type), region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db);
                 let ex = executor;
                 let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                 let record = judge::verdict_record("radar:interferes_with", "target inside the clutter region", &q, yes);
@@ -2339,7 +2329,7 @@ async fn create_graph(
                     let east_km = (lon - w.center_location.1) * 111.32 * w.center_location.0.to_radians().cos();
                     if north_km.abs() > w.extent_km.1 as f64 / 2.0 || east_km.abs() > w.extent_km.0 as f64 / 2.0 { continue; }
                     let (Some(tn), Some(wn)) = (by(&nodes, format!("/Target/{}", t.target_id)), by(&nodes, format!("/Weather/{}", w.pattern_id))) else { continue };
-                    let q = format!("A radar target at range {:.0} m lies {:.1} km north and {:.1} km east of the centre of a {:?} weather pattern ({:.1} dBZ, extent {:?} km). Is this target return associated with that weather?", t.range_m, north_km, east_km, w.precipitation_type, w.reflectivity_dbz, w.extent_km);
+                    let q = format!("A radar target at range {:.0} m lies {:.1} km north and {:.1} km east of the centre of a weather pattern of precipitation type {} ({:.1} dBZ, extent {:?} km). Is this target return associated with that weather?", t.range_m, north_km, east_km, not_stated::shown(&w.precipitation_type), w.reflectivity_dbz, w.extent_km);
                     let ex = executor;
                     let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                     let record = judge::verdict_record("radar:associated_weather", "target inside the weather pattern extent", &q, yes);

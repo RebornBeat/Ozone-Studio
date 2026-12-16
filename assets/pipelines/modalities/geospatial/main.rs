@@ -1768,17 +1768,15 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let rn_id = node_id;
         nodes.push(GeoGraphNode {
             node_id: rn_id, node_type: GeoNodeType::RouteNode,
-            content: format!("Route [{:?}]: {:?} len={:.0}m speed={:?}kmh class={:?}",
-                r.route_type, r.name.as_deref().unwrap_or("unnamed"), r.length_m,
-                r.speed_kmh, r.road_class),
+            content: format!("Route [{}]: {:?} len={:.0}m speed={:?}kmh class={:?}", not_stated::shown(&r.route_type), r.name.as_deref().unwrap_or("unnamed"), r.length_m, r.speed_kmh, r.road_class),
             length_m: Some(r.length_m),
-            route_type: Some(format!("{:?}", r.route_type)),
+            route_type: (if not_stated::is_stated(&r.route_type) { Some(format!("{:?}",r.route_type)) } else { None }),
             name: r.name.clone(),
             // Use midpoint as representative point
             point: r.geometry.points.get(r.geometry.points.len() / 2).cloned(),
             materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Route/{}", project_id, graph_id, r.route_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["route".into(), format!("{:?}", r.route_type).to_lowercase()]; if let Some(ref n) = r.name { kw.push(n.to_lowercase()); } kw },
+            keywords: { let mut kw: Vec<String> = vec!["route".into()]; if not_stated::is_stated(&r.route_type) { kw.push(format!("{:?}",r.route_type).to_lowercase()); }; if let Some(ref n) = r.name { kw.push(n.to_lowercase()); } kw },
             hotness_score: 0.0,
             // 2026-11-27: the FULL line (GeoJSON) is kept on the node (was stripped)
             attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "LineString", "coordinates": r.geometry.points.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()}))]),
@@ -1809,17 +1807,15 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let lid = node_id;
         nodes.push(GeoGraphNode {
             node_id: lid, node_type: GeoNodeType::LocationNode,
-            content: format!("Location [{:?}]: {:?} ({:.5},{:.5}) acc={:?}m",
-                loc.location_type, loc.name.as_deref().unwrap_or("unnamed"),
-                loc.point.lat, loc.point.lon, loc.accuracy_m),
+            content: format!("Location [{}]: {:?} ({:.5},{:.5}) acc={:?}m", not_stated::shown(&loc.location_type), loc.name.as_deref().unwrap_or("unnamed"), loc.point.lat, loc.point.lon, loc.accuracy_m),
             point: Some(loc.point.clone()),
             elevation_m: loc.elevation_m,
             name: loc.name.clone(),
             materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Location/{}", project_id, graph_id, loc.location_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["location".into(), format!("{:?}", loc.location_type).to_lowercase()]; if let Some(ref n) = loc.name { kw.push(n.to_lowercase()); } kw },
+            keywords: { let mut kw: Vec<String> = vec!["location".into()]; if not_stated::is_stated(&loc.location_type) { kw.push(format!("{:?}",loc.location_type).to_lowercase()); }; if let Some(ref n) = loc.name { kw.push(n.to_lowercase()); } kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("location:{} type: {:?} at ({:.4},{:.4})", loc.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), loc.location_type, loc.point.lat, loc.point.lon)),   // 2026-12-16: an unnamed location is not named "unknown"
+            embedding_hint: Some(format!("location:{} type: {} at ({:.4},{:.4})", loc.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), not_stated::shown(&loc.location_type), loc.point.lat, loc.point.lon)),   // 2026-12-16: an unnamed location is not named "unknown"
             timestamp: loc.timestamp,
             ..Default::default()
         });
@@ -1894,8 +1890,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     }
 
     // ── TRAJECTORIES ──
-    // TrajectoryPointNode (declared, not built, 2026-12-16): a series is ONE node (operator rule). A fix here carries only timestamp, position, speed, heading and accuracy: per-sample measurements with no
-    // stated name, stop or waypoint flag, so no fix qualifies for a node of its own. It is built when TrajectoryPoint gains a STATED attribute of that kind (BLOCKED: data absent, not skipped).
+    // TrajectoryPointNode (2026-12-16): a series is ONE node (operator rule), so only the two ENDS of a trajectory get one (see below); a fix with a stated name, stop or waypoint flag would also qualify, and
+    // TrajectoryPoint states none today.
     for traj in &analysis.trajectories {
         let tid = node_id;
         nodes.push(GeoGraphNode {
@@ -1933,6 +1929,31 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             }
         }
         node_id += 1;
+        // THE TWO ENDS (2026-12-16): the first and the last fix of a stated trajectory are facts of the series itself (its start and its end), not a choice, so each is a TrajectoryPointNode with the attributes the fix states.
+        // A series is still ONE node (the trajectory above carries every point); no other fix gets a node, and a one-fix trajectory has only a start.
+        for (role, fix) in [("start", traj.points.first()), ("end", if traj.points.len() > 1 { traj.points.last() } else { None })] {
+            let Some(tp) = fix else { continue };
+            let pid = node_id;
+            node_id += 1;
+            let mut attributes: HashMap<String, serde_json::Value> = HashMap::new();
+            attributes.insert("role".to_string(), serde_json::json!(role));
+            attributes.insert("trajectory_id".to_string(), serde_json::json!(traj.trajectory_id));
+            if let Some(v) = tp.speed_ms { attributes.insert("speed_ms".to_string(), serde_json::json!(v)); }
+            if let Some(v) = tp.heading_deg { attributes.insert("heading_deg".to_string(), serde_json::json!(v)); }
+            if let Some(v) = tp.accuracy_m { attributes.insert("accuracy_m".to_string(), serde_json::json!(v)); }
+            nodes.push(GeoGraphNode {
+                node_id: pid, node_type: GeoNodeType::TrajectoryPointNode,
+                content: format!("Trajectory {role} fix: lat {:.6}, lon {:.6} at t={}", tp.point.lat, tp.point.lon, tp.timestamp),
+                point: Some(tp.point.clone()), timestamp: Some(tp.timestamp),
+                materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Trajectory/{}/{}", project_id, graph_id, traj.trajectory_id, role)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                keywords: vec!["trajectory-fix".into(), role.to_string()],
+                hotness_score: 0.0, attributes,
+                ..Default::default()
+            });
+            edges.push(GeoGraphEdge { edge_id, from_node: tid, to_node: pid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+        }
     }
 
     // ── TERRAIN MODELS ──
@@ -2013,8 +2034,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let fid = node_id;
         nodes.push(GeoGraphNode {
             node_id: fid, node_type: GeoNodeType::FloodZoneNode,
-            content: format!("FloodZone [{:?}]: risk={:?} return={:?}yr area={:.2}km²",
-                fz.zone_type, fz.risk_level, fz.return_period_years, fz.polygon.area_m2 / 1e6),
+            content: format!("FloodZone [{}]: risk={:?} return={:?}yr area={:.2}km²", not_stated::shown(&fz.zone_type), fz.risk_level, fz.return_period_years, fz.polygon.area_m2 / 1e6),
             area_km2: Some(fz.polygon.area_m2 / 1e6),
             materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/FloodZone/{}", project_id, graph_id, fz.zone_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2040,12 +2060,11 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let cid = node_id;
         nodes.push(GeoGraphNode {
             node_id: cid, node_type: GeoNodeType::ChangeRegionNode,
-            content: format!("GeoChange [{:?}]: before={:?} after={:?} area={:.2}km²",
-                chg.change_type, chg.before_date, chg.after_date, chg.area_changed_km2),
+            content: format!("GeoChange [{}]: before={:?} after={:?} area={:.2}km²", not_stated::shown(&chg.change_type), chg.before_date, chg.after_date, chg.area_changed_km2),
             area_km2: Some(chg.area_changed_km2),
             materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Change/{}", project_id, graph_id, chg.change_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["change".into(), format!("{:?}", chg.change_type).to_lowercase()],
+            keywords: { let mut __kw: Vec<String> = vec!["change".into()]; if not_stated::is_stated(&chg.change_type) { __kw.push(format!("{:?}", chg.change_type).to_lowercase()); } __kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: cid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });

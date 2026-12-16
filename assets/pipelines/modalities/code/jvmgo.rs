@@ -14,7 +14,11 @@ impl Tok {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Def { pub name: String, pub line: usize, pub end_line: usize, pub owner: Option<String>, pub calls: Vec<String>, pub params: Vec<String>, pub public: bool, pub complexity: usize }
+pub struct Def { pub name: String, pub line: usize, pub end_line: usize, pub owner: Option<String>, pub calls: Vec<String>, pub params: Vec<String>, pub public: bool, pub complexity: usize,
+    /// 2026-12-16: control-flow blocks in the body as (kind, first line, last line), filled by `parse` from the body range below
+    pub blocks: Vec<(String, usize, usize)>,
+    /// token indices of the body: its `{` (or a Kotlin expression body's `=`) and its last token; None for a function with no body
+    pub body: Option<(usize, usize)> }
 #[derive(Debug, Clone, Default)]
 pub struct Type { pub name: String, pub kind: String, pub line: usize, pub end_line: usize }
 #[derive(Debug, Clone, Default)]
@@ -156,10 +160,96 @@ fn dotted(t: &[Tok], mut i: usize) -> (String, Option<String>, usize) {
     (path, None, i)
 }
 
+/// Go: is the `{` at `j` the start of a composite literal in a statement header (`[]int{1, 2}`, `map[string]int{…}`, `struct{}{}`) and so not the construct's body? A `{` after `]` directly is an index
+/// (`if ok[i] {`), not a literal. Go requires parentheses around any other composite literal in a header, and those are stepped over whole.
+fn go_literal_brace(t: &[Tok], j: usize) -> bool {
+    if j == 0 { return false; }
+    if t[j - 1].is('}') || matches!(t[j - 1].name(), Some("struct" | "interface")) { return true; }
+    if t[j - 1].name().is_none() || j < 2 || !t[j - 2].is(']') { return false; }
+    // `… ] Type {`: the `[` that opens this `]`
+    let mut d = 0i32;
+    let mut s = j - 2;
+    loop {
+        if t[s].is(']') { d += 1; } else if t[s].is('[') { d -= 1; if d == 0 { break; } }
+        if s == 0 { return false; }
+        s -= 1;
+    }
+    let empty_or_length = t.get(s + 1).is_some_and(|x| x.is(']')) || (matches!(t.get(s + 1).map(|x| &x.k), Some(K::Num)) && t.get(s + 2).is_some_and(|x| x.is(']')));
+    empty_or_length || (s > 0 && t[s - 1].name() == Some("map"))
+}
+
+/// 2026-12-16: the CONTROL-FLOW BLOCKS inside a function body, from the tokens (strings and comments are never tokens of their own). `from` is the body's `{` (a Kotlin expression body's `=`), `to` its last token.
+/// A block is a control construct and its body: the header line to the line of the matching `}`; a body with no braces is its own header line only. Java: `if` / `else if` / `else` / `for` / `while` / `do` / `switch` /
+/// `try` / `catch` / `finally`; Kotlin: the same with `when` for `switch`; Go: `if` / `else if` / `else` / `for` / `switch` / `select`. The cases of a `switch` / `select` and the arms of a `when` are not blocks, and the
+/// `while (…)` closing a `do { … }` belongs to the `do`. `nested` bodies (definitions of their own) are skipped; closures and lambdas have none of their own, so their blocks belong to the function holding them.
+fn blocks_in(t: &[Tok], from: usize, to: usize, nested: &[(usize, usize)], lang: &str) -> Vec<(String, usize, usize)> {
+    let to = to.min(t.len().saturating_sub(1));
+    let kinds: &[&str] = match lang { "go" => &["if", "for", "switch", "select"], "kotlin" => &["if", "for", "while", "when", "catch"], _ => &["if", "for", "while", "switch", "catch"] };
+    let name = |i: usize| t.get(i).and_then(|x| x.name());
+    let is = |i: usize, c: char| t.get(i).is_some_and(|x| x.is(c));
+    // the line a body starting at `b` ends on (its matching `}`), or the header line when it has no braces
+    let body_end = |b: usize, header_line: usize| -> usize { if is(b, '{') { t[close_of(t, b).min(t.len() - 1)].line } else { header_line } };
+    // where the body of the construct whose keyword is at `kw` begins
+    let body_start = |kw: usize| -> Option<usize> {
+        if lang == "go" {
+            let mut j = kw + 1;
+            while j <= to {
+                if is(j, '(') || is(j, '[') { j = close_of(t, j) + 1; continue; }
+                if is(j, '{') { if go_literal_brace(t, j) { j = close_of(t, j) + 1; continue; } return Some(j); }
+                if is(j, '}') { return None; }
+                j += 1;
+            }
+            None
+        } else if is(kw + 1, '(') { Some(close_of(t, kw + 1) + 1) } else { Some(kw + 1) }
+    };
+    let mut out: Vec<(String, usize, usize)> = Vec::new();
+    let mut do_whiles: Vec<usize> = Vec::new();
+    let mut k = from + 1;
+    while k <= to {
+        if let Some(&(_, e)) = nested.iter().find(|(b, e)| *b <= k && k <= *e) { k = e + 1; continue; }
+        let Some(kw) = name(k) else { k += 1; continue };
+        if is(k - 1, '.') { k += 1; continue; }
+        let line = t[k].line;
+        match kw {
+            "if" | "for" | "while" | "switch" | "select" | "when" | "catch" if kinds.contains(&kw) => {
+                if kw == "while" && do_whiles.contains(&k) { k += 1; continue; }
+                if let Some(b) = body_start(k) { out.push((kw.to_string(), line, body_end(b, line))); }
+            }
+            "else" => {
+                if lang == "kotlin" && is(k + 1, '-') && is(k + 2, '>') { k += 1; continue; }   // `else ->` is the last arm of a `when`
+                if name(k + 1) == Some("if") {
+                    if let Some(b) = body_start(k + 1) { out.push(("else if".to_string(), line, body_end(b, line))); }
+                    k += 2; continue;
+                }
+                out.push(("else".to_string(), line, body_end(k + 1, line)));
+            }
+            "do" if lang != "go" => {
+                out.push(("do".to_string(), line, body_end(k + 1, line)));
+                if is(k + 1, '{') { let c = close_of(t, k + 1); if name(c + 1) == Some("while") { do_whiles.push(c + 1); } }
+            }
+            "try" | "finally" if lang != "go" => {
+                let b = if kw == "try" && is(k + 1, '(') { close_of(t, k + 1) + 1 } else { k + 1 };   // try-with-resources
+                if is(b, '{') { out.push((kw.to_string(), line, body_end(b, line))); }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    out
+}
+
 pub fn parse(src: &str, lang: &str) -> File {
     let t = lex(src, lang);
     let mut out = File::default();
     match lang { "go" => go(&t, &mut out), "kotlin" => kotlin(&t, &mut out), _ => java(&t, &mut out) }
+    // control-flow blocks, once every definition (and so every nested one) is known: a nested definition's blocks are its own, not its holder's
+    let ranges: Vec<(usize, usize)> = out.functions.iter().filter_map(|f| f.body).collect();
+    for f in out.functions.iter_mut() {
+        if let Some((b, e)) = f.body {
+            let nested: Vec<(usize, usize)> = ranges.iter().copied().filter(|(b2, e2)| *b2 > b && *e2 < e).collect();
+            f.blocks = blocks_in(&t, b, e, &nested, lang);
+        }
+    }
     out.functions.sort_by_key(|f| f.line);
     out.types.sort_by_key(|x| x.line);
     out
@@ -206,7 +296,7 @@ fn go(t: &[Tok], out: &mut File) {
                 }
                 let end = body.map(|b| close_of(t, b));
                 out.functions.push(Def { name: n.to_string(), line: t[i].line, end_line: end.map(|e| t[e].line).unwrap_or(sig_line), owner,
-                    calls: end.map(|e| calls_in(t, body.unwrap_or(e), e)).unwrap_or_default(), params: parameter_names(t, open, "go"), public: n.starts_with(char::is_uppercase), complexity: end.map(|e| complexity_of(t, body.unwrap_or(e), e, "go")).unwrap_or(1) });
+                    calls: end.map(|e| calls_in(t, body.unwrap_or(e), e)).unwrap_or_default(), params: parameter_names(t, open, "go"), public: n.starts_with(char::is_uppercase), complexity: end.map(|e| complexity_of(t, body.unwrap_or(e), e, "go")).unwrap_or(1), blocks: Vec::new(), body: body.zip(end) });
                 i = end.unwrap_or(b) + 1;
                 continue;
             }
@@ -303,7 +393,7 @@ fn kotlin(t: &[Tok], out: &mut File) {
         let owner = ranges.iter().filter(|(_, a, z)| *a < i && i < *z).min_by_key(|(_, a, z)| z - a).map(|r| r.0.clone());
         let private = (i.saturating_sub(4)..i).any(|k| name(k) == Some("private"));
         out.functions.push(Def { name: n, line: t[i].line, end_line: to.map(|e| t[e].line).unwrap_or(header_line), owner,
-            calls: match (from, to) { (Some(a), Some(z)) => calls_in(t, a, z + 1), _ => Vec::new() }, params, public: !private, complexity: match (from, to) { (Some(a), Some(z)) => complexity_of(t, a, z + 1, "kotlin"), _ => 1 } });
+            calls: match (from, to) { (Some(a), Some(z)) => calls_in(t, a, z + 1), _ => Vec::new() }, params, public: !private, complexity: match (from, to) { (Some(a), Some(z)) => complexity_of(t, a, z + 1, "kotlin"), _ => 1 }, blocks: Vec::new(), body: from.zip(to) });
         i = j;
     }
 }
@@ -375,7 +465,7 @@ fn java_body(t: &[Tok], open: usize, end: usize, owner: &str, is_enum: bool, out
                     let last = if is(b, '{') { close_of(t, b) } else { b };
                     let public = (member..k).any(|j| name(j) == Some("public"));
                     out.functions.push(Def { name: n.to_string(), line: t[k].line, end_line: t[last].line, owner: Some(owner.to_string()),
-                        calls: if is(b, '{') { calls_in(t, b, last) } else { Vec::new() }, params: parameter_names(t, k + 1, "java"), public, complexity: if is(b, '{') { complexity_of(t, b, last, "java") } else { 1 } });
+                        calls: if is(b, '{') { calls_in(t, b, last) } else { Vec::new() }, params: parameter_names(t, k + 1, "java"), public, complexity: if is(b, '{') { complexity_of(t, b, last, "java") } else { 1 }, blocks: Vec::new(), body: if is(b, '{') { Some((b, last)) } else { None } });
                     // methods of anonymous and local classes inside this body
                     if is(b, '{') { java_inner(t, b, last, out); }
                     k = last + 1; member = k; continue;
@@ -442,5 +532,52 @@ mod tests {
         assert_eq!(f.functions[0].owner.as_deref(), Some("K"));
         assert_eq!(f.imports[0], ("a.b.C".to_string(), Some("D".to_string()), 1));
         assert!(f.functions[1].calls.contains(&"map".to_string()));
+    }
+}
+
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+    fn blocks(src: &str, lang: &str, func: &str) -> Vec<(String, usize, usize)> {
+        parse(src, lang).functions.into_iter().find(|f| f.name == func).unwrap_or_else(|| panic!("no function {func}")).blocks
+    }
+    fn b(k: &str, a: usize, z: usize) -> (String, usize, usize) { (k.to_string(), a, z) }
+
+    #[test]
+    fn java_nested_chains_switch_try_do_and_text_that_only_looks_like_code() {
+        let src = "class A {\n  void m(int[] xs) {\n    for (int x : xs) {\n      if (x > 1) {\n        g(x);\n      } else if (x < 0) {\n        h();\n      } else {\n        k();\n      }\n    }\n    switch (n) {\n      case 1: a(); break;\n      default: b();\n    }\n    try {\n      w();\n    } catch (Exception e) {\n      z();\n    } finally {\n      y();\n    }\n    String s = \"if (a) { b }\"; // while (c) { }\n    if (ok) go();\n    do {\n      q();\n    } while (r);\n  }\n}\n";
+        assert_eq!(blocks(src, "java", "m"), vec![b("for", 3, 11), b("if", 4, 6), b("else if", 6, 8), b("else", 8, 10), b("switch", 12, 15), b("try", 16, 18), b("catch", 18, 20), b("finally", 20, 22), b("if", 24, 24), b("do", 25, 27)]);
+    }
+    #[test]
+    fn java_try_with_resources_and_an_anonymous_class_method_keeps_its_own_blocks() {
+        let src = "class A {\n  void m() {\n    try (var r = open()) {\n      use(r);\n    }\n    Runnable q = new Runnable() {\n      public void run() {\n        if (x) { y(); }\n      }\n    };\n  }\n}\n";
+        assert_eq!(blocks(src, "java", "m"), vec![b("try", 3, 5)]);
+        assert_eq!(blocks(src, "java", "run"), vec![b("if", 8, 8)]);
+    }
+    #[test]
+    fn go_for_range_literal_if_else_switch_select_and_an_indexed_condition() {
+        let src = "package p\nfunc f(xs []int) {\n\tfor _, x := range []int{1, 2} {\n\t\tif x > 1 {\n\t\t\tg()\n\t\t} else {\n\t\t\th()\n\t\t}\n\t}\n\tswitch v := y.(type) {\n\tcase int:\n\t\ta()\n\t}\n\tselect {\n\tcase <-c:\n\t}\n\tif ok[0] { z() }\n}\n";
+        assert_eq!(blocks(src, "go", "f"), vec![b("for", 3, 9), b("if", 4, 6), b("else", 6, 8), b("switch", 10, 13), b("select", 14, 16), b("if", 17, 17)]);
+    }
+    #[test]
+    fn go_else_if_chain_and_a_closure_belongs_to_its_function() {
+        let src = "package p\nfunc g(a int) {\n\tif a == 1 {\n\t\tx()\n\t} else if a == 2 {\n\t\ty()\n\t}\n\tgo func() {\n\t\tfor {\n\t\t\tz()\n\t\t}\n\t}()\n}\n";
+        assert_eq!(blocks(src, "go", "g"), vec![b("if", 3, 5), b("else if", 5, 7), b("for", 9, 11)]);
+    }
+    #[test]
+    fn kotlin_when_arms_and_else_arm_are_not_blocks_but_if_else_try_catch_are() {
+        let src = "class K {\n    fun m(xs: List<Int>): Int {\n        for (x in xs) {\n            if (x > 1) {\n                g(x)\n            } else {\n                h()\n            }\n        }\n        val r = when (n) {\n            1 -> a()\n            else -> b()\n        }\n        try {\n            w()\n        } catch (e: Exception) {\n            z()\n        }\n        return r\n    }\n}\n";
+        assert_eq!(blocks(src, "kotlin", "m"), vec![b("for", 3, 9), b("if", 4, 6), b("else", 6, 8), b("when", 10, 13), b("try", 14, 16), b("catch", 16, 18)]);
+    }
+    #[test]
+    fn kotlin_expression_body_with_a_braceless_if_is_a_header_line() {
+        let src = "fun pick(a: Int) = if (a > 0) 1 else 2\n";
+        assert_eq!(blocks(src, "kotlin", "pick"), vec![b("if", 1, 1), b("else", 1, 1)]);
+    }
+    #[test]
+    fn a_function_with_no_body_has_no_blocks() {
+        let src = "interface I {\n  void m();\n}\n";
+        assert_eq!(blocks(src, "java", "m"), Vec::<(String, usize, usize)>::new());
     }
 }

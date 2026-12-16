@@ -22,6 +22,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/BCI/
 
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1694,15 +1696,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         let sid = node_id;
         nodes.push(BCIGraphNode {
             node_id: sid, node_type: BCINodeType::NeuralSignalNode,
-            content: format!("NeuralSig {:?}: ch={} region={:?} rate={:.1}Hz snr={:.1}dB qual={:?}",
-                sig.signal_type, sig.channel_id, sig.electrode_location,
+            content: format!("NeuralSig {:?}: ch={} region={} rate={:.1}Hz snr={:.1}dB qual={:?}",
+                sig.signal_type, sig.channel_id, sig.electrode_location.as_ref().map(|r| not_stated::shown(r)).unwrap_or_else(|| "not stated".to_string()),
                 sig.mean_firing_rate_hz, sig.snr_db, sig.recording_quality),
             channel_id: Some(sig.channel_id.clone()),
-            brain_region: sig.electrode_location.as_ref().map(|r| format!("{:?}", r)),
+            brain_region: sig.electrode_location.as_ref().filter(|r| not_stated::is_stated(*r)).map(|r| format!("{:?}", r)),
             firing_rate_hz: Some(sig.mean_firing_rate_hz),
             materialized_path: Some(format!("/Modalities/BCI/Project_{}/Graph_{}/Signal/{}", project_id, graph_id, sig.signal_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["neural".into(), format!("{:?}", sig.signal_type).to_lowercase()]; if let Some(ref r) = sig.electrode_location { kw.push(format!("{:?}", r).to_lowercase()); } kw },
+            keywords: { let mut kw = vec!["neural".into(), format!("{:?}", sig.signal_type).to_lowercase()]; if let Some(ref r) = sig.electrode_location.as_ref().filter(|r| not_stated::is_stated(*r)) { kw.push(format!("{:?}", r).to_lowercase()); } kw },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -1756,8 +1758,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
                     edges.push(BCIGraphEdge { edge_id, from_node: root_id, to_node: en, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
                     edge_id += 1;
                     let (region, basis) = match (&sig.electrode_location, placed.as_ref()) {
-                        (Some(r), _) => (Some(format!("{r:?}")), "stated by the source"),
-                        (None, Some(p)) => (Some(p.region.to_string()), "10-20 / 10-10 electrode naming convention"),
+                        (Some(r), _) if not_stated::is_stated(r) => (Some(format!("{r:?}")), "stated by the source"),
+                        // not stated (absent, or the Unknown variant): the area the electrode's NAME places it in, a definition; else no region
+                        (_, Some(p)) => (Some(p.region.to_string()), "10-20 / 10-10 electrode naming convention"),
                         _ => (None, ""),
                     };
                     if let Some(region) = region {
@@ -1791,15 +1794,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         let uid = node_id;
         nodes.push(BCIGraphNode {
             node_id: uid, node_type: BCINodeType::SpikeUnitNode,
-            content: format!("SpikeUnit {:?}: ch={} region={:?} rate={:.1}Hz ISI_cv={:.2} qual={:?}",
-                unit.unit_type, unit.channel_id, unit.brain_region,
+            content: format!("SpikeUnit {:?}: ch={} region={} rate={:.1}Hz ISI_cv={:.2} qual={:?}",
+                unit.unit_type, unit.channel_id, not_stated::shown(&unit.brain_region),
                 unit.mean_firing_rate_hz, unit.interspike_interval_cv, unit.isolation_quality),
             channel_id: Some(unit.channel_id.clone()),
-            brain_region: Some(format!("{:?}", unit.brain_region)),
+            brain_region: if not_stated::is_stated(&unit.brain_region) { Some(format!("{:?}", unit.brain_region)) } else { None },
             firing_rate_hz: Some(unit.mean_firing_rate_hz),
             materialized_path: Some(format!("/Modalities/BCI/Project_{}/Graph_{}/Unit/{}", project_id, graph_id, unit.unit_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["spike-unit".into(), format!("{:?}", unit.unit_type).to_lowercase(), format!("{:?}", unit.brain_region).to_lowercase()],
+            keywords: { let mut k = vec!["spike-unit".to_string(), format!("{:?}", unit.unit_type).to_lowercase()]; if not_stated::is_stated(&unit.brain_region) { k.push(format!("{:?}", unit.brain_region).to_lowercase()); } k },
             hotness_score: 0.0,
             ..Default::default()
         });
@@ -1812,7 +1815,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
             edge_id, from_node: uid, to_node: uid,
             edge_type: BCIEdgeType::FiredIn, weight: 1.0,
             provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
-            properties: { let mut p = HashMap::new(); p.insert("brain_region".into(), serde_json::json!(format!("{:?}", unit.brain_region))); p },
+            properties: { let mut p = HashMap::new(); if not_stated::is_stated(&unit.brain_region) { p.insert("brain_region".into(), serde_json::json!(format!("{:?}", unit.brain_region))); } p },
             ..Default::default()
         });
         edge_id += 1; node_id += 1;
@@ -2199,7 +2202,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         }
         // LABELLERS nothing called (model proposals, already vote-guarded): only for what the source did NOT state, and only when judging is on
         if run_judge {
-            let unknown: Vec<NeuralSignal> = analysis.neural_signals.iter().filter(|s| s.electrode_location.is_none()).cloned().collect();
+            let unknown: Vec<NeuralSignal> = analysis.neural_signals.iter().filter(|s| s.electrode_location.as_ref().map_or(true, |r| !not_stated::is_stated(r))).cloned().collect();   // not stated = absent or the Unknown variant
             if !unknown.is_empty() {
                 for (sid, region) in executor.infer_brain_regions(&unknown).await {
                     if let Some(n) = nodes.iter_mut().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Signal/{sid}")))) { n.properties.insert("judged_brain_region".to_string(), serde_json::json!(region)); n.content.push_str(&format!(" | brain region (model-proposed, voted): {region}")); }
