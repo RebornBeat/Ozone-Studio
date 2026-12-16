@@ -27,6 +27,7 @@
 //! - Nodes: Expression, ProofStep, Variable, Axiom, Theorem, Assumption, Definition
 //! - Edges: Uses, Derives, Requires, Implies, Defines, AssumesIn, DischargesIn
 
+mod units; // 2026-12-16: dimensional consistency from stated `[x] = unit` declarations
 mod structure; // 2026-12-15: LaTeX / ASCII structure (calculus, sums, limits, matrices, piecewise, quantifiers, sets)
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -1475,7 +1476,10 @@ async fn execute_action(input: Value) -> Result<Value, String> {
     let result = match input.action {
         MathAction::ExprStudy { lines, diffs } => {
             let mut eqs: Vec<(usize, mexpr::Expr)> = Vec::new(); let mut rows = Vec::new();
+            // 2026-12-16: unit declarations (`[v] = m/s`) are read first, wherever they stand; an equation then carries a dimension check. With no declaration in the input, no check is claimed.
+            let declared: std::collections::HashMap<String, Result<units::Dim, String>> = lines.iter().filter_map(|l| units::declaration(l)).collect();
             for (k, line) in lines.iter().enumerate() {
+                if let Some((symbol, dim)) = units::declaration(line) { rows.push(match dim { Ok(d) => serde_json::json!({"line": k, "text": line, "status": "unit_declaration", "symbol": symbol, "dimension": units::show(&d)}), Err(why) => serde_json::json!({"line": k, "text": line, "status": "unit_declaration_unread", "symbol": symbol, "error": why}) }); continue; }
                 let (lhs_s, rhs_s) = match line.split_once('=') { Some((l, r)) if !r.starts_with('=') && !l.ends_with(['<', '>', '!']) => (l.trim(), Some(r.trim())), _ => (line.trim(), None) };
                 let lhs = match mexpr::parse(lhs_s) { Ok(e) => e, Err(e) => { rows.push(serde_json::json!({"line": k, "text": line, "status": "unparsed", "error": e})); continue; } };
                 let rhs = match rhs_s.map(mexpr::parse) { Some(Ok(e)) => Some(e), Some(Err(e)) => { rows.push(serde_json::json!({"line": k, "text": line, "status": "unparsed", "error": e})); continue; } None => None };
@@ -1485,6 +1489,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
                 let mut t = Vec::new(); mexpr::tree(&lhs, None, &mut t); if let Some(r) = &rhs { let root = t.len(); mexpr::tree(r, None, &mut t); let _ = root; }
                 let sols: Vec<serde_json::Value> = match &rhs { Some(r) => ids.iter().map(|v| match mexpr::solve_linear(&lhs, r, v) { Some(x) => serde_json::json!({"symbol": v, "solution": mexpr::to_string(&x), "method": "exact linear"}), None => match mexpr::solve_polynomial(&lhs, r, v) { Ok(p) => serde_json::json!({"symbol": v, "solution": null, "polynomial": p, "method": "polynomial roots (numeric, residuals stated)"}), Err(why) => serde_json::json!({"symbol": v, "solution": null, "reason": format!("not linear in this symbol; {why}")}) } }).collect(), None => vec![] };
                 rows.push(serde_json::json!({"line": k, "text": line, "status": "ok", "is_equation": rhs.is_some(), "lhs": mexpr::to_string(&lhs), "rhs": rhs.as_ref().map(mexpr::to_string), "simplified": mexpr::to_string(&simp), "simplify_log": lg, "symbols": ids, "tree": t.iter().map(|(i, p, l)| serde_json::json!({"i": i, "parent": p, "label": l})).collect::<Vec<_>>(), "solutions": sols}));
+                if !declared.is_empty() { if let (Some(r), Some(row)) = (&rhs, rows.last_mut()) { row["dimension_check"] = units::check(&lhs, r, &declared); } }
                 eqs.push((k, whole));
             }
             let dres: Vec<serde_json::Value> = diffs.iter().map(|(ex, var)| match mexpr::parse(ex) {

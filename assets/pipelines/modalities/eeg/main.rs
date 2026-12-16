@@ -21,6 +21,7 @@
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records;
 #[path = "../../shared/electrodes.rs"]
+mod asymmetry; // 2026-12-16: per-band inter-hemispheric asymmetry of a homologous pair
 mod electrodes; // 2026-12-15: 10-20 / 10-10 electrode names -> cortical area and side
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -2451,11 +2452,16 @@ async fn create_graph(
     // Homologous electrode pairs (2026-12-16): channels at mirror positions across the midline, from the same naming convention that places them (electrodes::homologue). One edge per pair, left -> right.
     {
         let chans: Vec<(u64, String)> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.node_id, electrodes::clean(&n.label))).collect();
+        let raw: HashMap<u64, String> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.node_id, n.label.clone())).collect();   // band powers are keyed by the channel's own label
+        let bands_of = |id: u64| -> Vec<asymmetry::Band> { raw.get(&id).map(|label| analysis.band_powers.iter().filter(|b| &b.channel == label).map(|b| (b.band.name.clone(), b.band.low_freq as f32, b.band.high_freq as f32, b.absolute_power)).collect()).unwrap_or_default() };
         for (id, name) in &chans {
             let Some(h) = electrodes::homologue(name) else { continue };
             if electrodes::place(name).map_or(true, |p| p.hemisphere != "left") { continue; }
             if let Some((hid, _)) = chans.iter().find(|(_, other)| other.eq_ignore_ascii_case(&h)) {
                 let mut props = HashMap::new(); props.insert("basis".to_string(), Value::from("10-20 / 10-10 mirror pairs: odd (left) with the next even (right) number"));
+                let (index, gaps) = asymmetry::index(&bands_of(*id), &bands_of(*hid));
+                if !index.is_empty() { props.insert("band_asymmetry".to_string(), Value::Object(index)); }
+                if !gaps.is_empty() { props.insert("band_asymmetry_gaps".to_string(), serde_json::json!(gaps)); }
                 edges.push(EEGGraphEdge { edge_id: edges.len() as u64 + 1, from_node: *id, to_node: *hid, edge_type: EEGEdgeType::HomologousTo, weight: 1.0, properties: props });
             }
         }

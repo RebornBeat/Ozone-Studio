@@ -31,6 +31,7 @@ use std::collections::HashMap;
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
 mod structure;   // 2026-11-26: WIRED — native PDB / mmCIF / FASTA parsing, chain geometry, every CA–CA contact, secondary structure, mass, pI, global alignment (was written but never declared, so never compiled or used)
+mod shared_peptides; // 2026-12-16: peptides with evidence in more than one protein
 mod seqprops;   // 2026-11-25: native protein sequence properties (port of the Biopython ProtParam methods; RDKit/Biopython removed path)
 use std::env;
 
@@ -2023,14 +2024,21 @@ async fn create_graph(
     }
 
     // ── PEPTIDE NODES (2026-12-15; they were loose records): a peptide placed in a protein, its modifications as nodes of their own ──
+    let by_sequence = shared_peptides::proteins_by_sequence(analysis.peptide_evidence.iter().map(|p| (p.sequence.as_str(), p.protein_id)));   // 2026-12-16
     for pe in &analysis.peptide_evidence {
         let nid = node_id;
+        let mut peptide_props: HashMap<String, serde_json::Value> = HashMap::new();
+        if let Some(ps) = by_sequence.get(&pe.sequence.to_ascii_uppercase()).filter(|ps| ps.len() > 1) {
+            peptide_props.insert("shared_between_proteins".to_string(), serde_json::json!(ps.iter().filter_map(|p| prot_nid.get(p)).collect::<Vec<_>>()));
+            peptide_props.insert("proteins_with_this_sequence".to_string(), serde_json::json!(ps.len()));
+            if pe.is_unique { peptide_props.insert("uniqueness_conflict".to_string(), serde_json::json!("the source marks this peptide unique; this evidence list places the same sequence in more than one protein")); }
+        }
         let mods: Vec<String> = pe.identified_modifications.iter().map(|m| format!("{}@{} ({:+.4})", m.mod_type, m.position_in_peptide, m.delta_mass)).collect();
         nodes.push(ProteomicsGraphNode {
             node_id: nid, node_type: ProteomicsNodeType::PeptideNode,
             content: format!("Peptide {} residues {}-{} charge {} mass {:.4} Da score {} spectra {}{}{}", pe.sequence, pe.start_residue, pe.end_residue, pe.charge, pe.mass_da, pe.score, pe.spectrum_count, if pe.is_unique { " unique" } else { " shared" }, if mods.is_empty() { String::new() } else { format!(" mods [{}]", mods.join(", ")) }),
             accession: None, gene_name: None, sequence_length: Some(pe.sequence.len() as u32), residue_position: Some(pe.start_residue), molecular_weight_da: Some(pe.mass_da), score: Some(pe.score), abundance: None,
-            go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, properties: HashMap::new(), provisional: false, provisional_status: ProvisionalStatus::Validated,
+            go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, properties: peptide_props, provisional: false, provisional_status: ProvisionalStatus::Validated,
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Peptide/{}", project_id, graph_id, pe.peptide_id)), created_by_step: None, updated_by_step: None, version: 1, version_notes: Vec::new(),
             keywords: vec!["peptide".into(), pe.sequence.to_lowercase()], embedding_hint: None, hotness_score: 0.0, source_chunk_index: None, source_start_char: None, source_end_char: None,
         });

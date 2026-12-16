@@ -35,6 +35,7 @@ mod xml; // the shared native XML reader (also URDF / GPX / KML)
 mod biopax; // 2026-12-02: native BioPAX Level 3 reader
 mod gmt; // 2026-12-02: native GMT gene-set reader
 mod peaks; // 2026-12-14: native BED / narrowPeak reader
+mod pathway_closure; // 2026-12-16: pathway hierarchy (order-independent) and transitive gene membership
 mod scrna;   // 2026-12-16: native 10x / MatrixMarket single-cell count matrix reader
 mod metabolites; // 2026-12-14: native MetaboLights metabolite table reader
 mod sbml; // 2026-12-02: native SBML reader — species / reactions / stated modifier roles
@@ -2765,15 +2766,27 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
                     .send().await;
             });
         }
-        // Parent pathway hierarchy
-        if let Some(ref parent_id) = pw.parent_pathway_id {
-            if let Some(&parent_nid) = pathway_id_to_nid.get(parent_id) {
-                edges.push(BiologyGraphEdge { edge_id, from_node: parent_nid, to_node: pid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+        pathway_id_to_nid.insert(pw.pathway_id.clone(), pid);
+        node_id += 1;
+    }
+
+    // Pathway hierarchy, AFTER every pathway node exists (2026-12-16: it was built inside the loop above, so a child listed before its parent lost its edge), and the gene membership it implies.
+    {
+        let ps: Vec<pathway_closure::P> = analysis.pathways.iter().map(|p| pathway_closure::P { id: &p.pathway_id, parent: p.parent_pathway_id.as_deref(), subs: &p.sub_pathway_ids, genes: &p.gene_symbols }).collect();
+        for (parent, child) in pathway_closure::edges(&ps) {
+            if let (Some(&a), Some(&b)) = (pathway_id_to_nid.get(&parent), pathway_id_to_nid.get(&child)) {
+                edges.push(BiologyGraphEdge { edge_id, from_node: a, to_node: b, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
                 edge_id += 1;
             }
         }
-        pathway_id_to_nid.insert(pw.pathway_id.clone(), pid);
-        node_id += 1;
+        for (id, c) in pathway_closure::closure(&ps) {
+            if c.descendants.is_empty() { continue; }
+            let Some(&nid) = pathway_id_to_nid.get(&id) else { continue };
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == nid) {
+                n.content.push_str(&format!(" | closure: {} pathways below, {} distinct genes stated here or below", c.descendants.len(), c.genes.len()));
+                for g in &c.genes { let k = g.to_lowercase(); if !n.keywords.contains(&k) { n.keywords.push(k); } }
+            }
+        }
     }
 
     // ── CELLULAR PROCESS NODES ──

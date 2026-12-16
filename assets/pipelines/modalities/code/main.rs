@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
+mod recursion; // 2026-12-16: recursion = strongly connected components of the same-file call graph
 mod ports;     // 2026-12-16: listening ports the code STATES (producer provenance for the service-port <-> code cross-modal link)
 mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
 mod jvmgo;     // 2026-12-13: native definitions for Java, Go and Kotlin
@@ -4589,6 +4590,19 @@ async fn build_graph_nodes_edges(
                     props
                 },
             });
+        }
+    }
+
+    // RECURSION (2026-12-16): cycles of the same-file, non-method call edges built just above. Method calls are left out: `x.new()` resolved by bare name to a free `new` would invent a self-call.
+    {
+        let calls: Vec<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, CodeEdgeType::Calls) && e.properties.get("is_method").and_then(|v| v.as_bool()) == Some(false)).map(|e| (e.from_node, e.to_node)).collect();
+        for members in recursion::components(&calls) {
+            let names: Vec<String> = nodes.iter().filter(|n| members.contains(&n.node_id)).map(|n| n.name.clone()).collect();
+            for n in nodes.iter_mut().filter(|n| members.contains(&n.node_id)) {
+                n.properties.insert("recursion".to_string(), serde_json::json!(if members.len() == 1 { "self" } else { "mutual" }));
+                n.properties.insert("recursion_members".to_string(), serde_json::json!(names));
+                n.properties.insert("recursion_basis".to_string(), serde_json::json!("cycle in same-file calls resolved by name; method calls not included"));
+            }
         }
     }
 

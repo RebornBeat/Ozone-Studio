@@ -59,6 +59,7 @@ mod xml;    // 2026-11-26: shared native XML reader
 mod mjcf;   // 2026-12-03: native MJCF reader
 mod models; // 2026-12-03: native SDF and OpenSim readers (same shape as mjcf)
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
+mod loops; // 2026-12-16: closed kinematic loops from the stated link / joint graph
 mod c3d;   // 2026-12-16: native C3D motion-capture reader (parameters kept whole, markers per frame, residual < 0 = absent)
 mod urdf;   // 2026-11-26: native URDF reader
 mod chain;     // 2026-12-13: FK / Jacobian / IK / workspace from stated geometry
@@ -1762,6 +1763,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     let mut supplied = supplied_records::records(&analysis, &["joint_moments", "reachable_poses", "mechanism_joints", "cam_motion", "processing_notes"]);
     // 2026-12-16: a centre-of-mass path is a SERIES: ONE COMTrajectoryNode carries every sample (the list used to make one untyped record per sample); absent when the analysis has none
     if !analysis.center_of_mass_trajectory.is_empty() { if let Ok(v) = serde_json::to_value(&analysis.center_of_mass_trajectory) { supplied.push(("center_of_mass_trajectory".to_string(), v)); } }
+    // 2026-12-16: closed loops the joints imply (absent when the mechanism is a tree and every joint is resolved)
+    if let Some(v) = loops::closed_loops(&analysis.joints.iter().map(|j| loops::J { id: j.joint_id, parent: j.parent_link_id, child: j.child_link_id }).collect::<Vec<_>>()) { supplied.push(("closed_loops".to_string(), v)); }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<KinematicsGraphNode> = Vec::new();

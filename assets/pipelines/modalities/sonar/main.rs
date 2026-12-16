@@ -39,6 +39,7 @@ mod segy;   // 2026-12-16: native SEG-Y reader (headers, trace walk, gaps listed
 mod kmall;  // 2026-12-16: native Kongsberg KMALL datagram reader (counted, not decoded)
 mod pd0;    // 2026-12-16: native Teledyne RDI PD0 ADCP reader (layout from the manufacturer's manual; checksum verified on a real file)
 mod xtf;    // 2026-12-16: native XTF header + packet reader (counted, not decoded)
+mod bottom; // 2026-12-16: range order of the echoes of one ping
 mod ek80;   // 2026-12-14: native Simrad EK80 .raw reader
 
 #[path = "../../shared/semantic_relations.rs"]
@@ -748,6 +749,7 @@ pub enum SonarEdgeType {
 
     // ── SONAR-SPECIFIC ──
     DetectedAtRange,                    // echo detected at range/bearing
+    NearerThan,                         // 2026-12-16: within one ping, this echo returned from a shorter range than the next
     ReflectsWithAcousticSignature,      // backscatter matches acoustic signature
     ReconstructsTo,                     // sonar data reconstructs 3D geometry
     PenetratesTo,                       // sub-bottom penetration
@@ -1820,6 +1822,8 @@ async fn create_graph(
             for (freq, mut echoes) in channels {
                 echoes.sort_by(|a, b| a.pulse_index.cmp(&b.pulse_index));
                 let track = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarTrack, format!("Track/{freq}"), format!("Channel {freq} Hz: {} echoes, ping {} to {}", echoes.len(), echoes.first().map_or(0, |e| e.pulse_index), echoes.last().map_or(0, |e| e.pulse_index)));
+                let ordered = bottom::pings(&echoes.iter().map(|e| bottom::E { id: e.echo_id, ping: e.pulse_index, range_m: e.range_m, strength_db: e.echo_strength_db }).collect::<Vec<_>>());
+                let mut echo_nid: HashMap<u64, u64> = HashMap::new();
                 let mut last: Option<u64> = None;
                 for e in echoes {
                     let en = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarEcho, format!("Echo/{}", e.echo_id),
@@ -1827,6 +1831,15 @@ async fn create_graph(
                     link(&mut edges, &mut edge_id, en, track, SonarEdgeType::PartOf, prop("ping", serde_json::json!(e.pulse_index)));
                     if let Some(prev) = last { link(&mut edges, &mut edge_id, prev, en, SonarEdgeType::Precedes, HashMap::new()); }
                     last = Some(en);
+                    echo_nid.insert(e.echo_id, en);
+                }
+                for p in ordered {
+                    for w in p.by_range.windows(2) {
+                        let (Some(&a), Some(&b)) = (echo_nid.get(&w[0]), echo_nid.get(&w[1])) else { continue };
+                        let mut pr = prop("ping", serde_json::json!(p.ping));
+                        if let Some(s) = p.strongest.and_then(|id| echo_nid.get(&id)) { pr.insert("strongest_echo_of_the_ping".to_string(), serde_json::json!(s)); }
+                        link(&mut edges, &mut edge_id, a, b, SonarEdgeType::NearerThan, pr);
+                    }
                 }
             }
         }
