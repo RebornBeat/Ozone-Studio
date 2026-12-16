@@ -1626,6 +1626,7 @@ async fn judge_borderline_bonds(m: &mut molparse::ParsedMol, judge_on: bool) {
             "In a molecular geometry, atom {a} ({ea}) and atom {b} ({eb}) are {d:.3} Å apart. The distance rule bonds atoms closer than the sum of \
              their covalent radii + 0.45 Å = {cutoff:.3} Å here, so this pair sits at the edge of the rule. Is there a COVALENT BOND between them?");
         let yes = judge::confirm(|p: String| model_call::ask("chemistry", "borderline_bond", p, 20), &q, true).await;
+        let _ = judge::verdict_record("chemistry:borderline_bond", "interatomic distance within 0.15 A of the covalent-radius cutoff", &q, yes);   // 2026-12-16: the verdict was never recorded
         match (yes, present) {
             (true, None) => {
                 if m.bond_dir.len() == m.bonds.len() && !m.bond_dir.is_empty() { m.bond_dir.push(None); } // keep the per-bond table aligned
@@ -2232,6 +2233,7 @@ async fn create_graph(
                     let described: Vec<String> = ring.atoms.iter().filter_map(|&a| molecule.atoms.get(a)).map(|x| format!("{}{}", x.element, if x.formal_charge != 0 { format!("({:+})", x.formal_charge) } else { String::new() })).collect();
                     let q = format!("A ring of {} atoms ({}) in a molecule with formula {}. A rule based on the Hückel 4n+2 count says this ring is {}aromatic, but the ring has a charged atom or an S / P / Se / As atom, where the rule leans on an assumption about its electrons. Is this ring AROMATIC?", ring.size, described.join(" "), molecule.formula, if ring.is_aromatic { "" } else { "not " });
                     let yes = judge::confirm(|p: String| model_call::ask("chemistry", "ring_aromaticity", p, 20), &q, true).await;
+                    let _ = judge::verdict_record("chemistry:ring_aromaticity", "Huckel 4n+2 on a ring with a charged or hypervalent atom", &q, yes);   // 2026-12-16: the verdict was never recorded
                     basis = format!("rule nominated {}aromatic; judged {} (strength {})", if ring.is_aromatic { "" } else { "non-" }, if yes { "AROMATIC" } else { "NOT aromatic" }, k_validation::configured_strength());
                     aromatic = yes;
                 } else { basis = format!("rule nominated {}aromatic; contested (charged or hypervalent ring atom), not judged", if ring.is_aromatic { "" } else { "non-" }); }

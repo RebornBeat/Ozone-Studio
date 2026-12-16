@@ -1843,6 +1843,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
                      {:.4}. Is there a MEANINGFUL dominant axis of dynamic acceleration in this window (rather than motion spread across axes)?",
                     w.window_id, sd[0], sd[1], sd[2], ratio);
                 let yes = judge::confirm(move |p: String| async move { executor.llm_zero_shot(&p, 20).await }, &q, true).await;
+                let _ = judge::verdict_record("imu:dominant_axis", "second-largest / largest accelerometer standard deviation >= 0.9 (near tie)", &q, yes);   // 2026-12-16: the verdict was never recorded
                 Some((yes, format!("near-tie judged: {} (strength {})", if yes { "a meaningful dominant axis" } else { "NO meaningful dominant axis" }, k_validation::configured_strength())))
             } else { None };
             for ax in (0..3).filter(|&i| sd[i] == top && top > 0.0) {
