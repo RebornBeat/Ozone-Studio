@@ -110,19 +110,25 @@ pub fn summary_of<T: serde::Serialize>(value: &T) -> String {
 
 
 // ── 2026-12-16: AN UNRESOLVED PROPOSAL IS KEPT FOR REVIEW, NEVER LOST ─────────────────────────────────────────────────────────
-/// Append one row to `<OZONE_ZSEI_DATA_DIR or zsei_data>/model_calls/unresolved_review.jsonl`: a proposal the strength-N vote did not confirm, with the evidence it was judged on. The thing itself stays ABSENT from the graph
-/// (or `Unknown` where its type has no absent form); this file is the review queue that says what was proposed and why it was not kept. A write failure is reported on stderr, never swallowed.
+/// A proposal the strength-N vote did not confirm goes to the review store we ALREADY have: one row appended to `<OZONE_ZSEI_DATA_DIR or zsei_data>/model_calls/confetti_catch.jsonl`, in the shape every pipeline's
+/// `catch_confetti` writes (ts, site, attempt, trace_id, parent_span, raw_chars, raw, status `caught_for_review`). The host's meta loop (`review_confetti_catches_once`, orchestrator/method_graph.rs) reads that file
+/// and queues each row as an open item, nothing picked, nothing dropped. `raw` holds what was proposed and the evidence it was judged on; `kind` says it is an unconfirmed proposal (a vote said NO), not a garbled reply.
+/// The thing itself stays ABSENT from the graph (or `Unknown` where its type has no absent form). A write failure is reported on stderr, never swallowed.
 pub fn record_unresolved(site: &str, proposed: &str, evidence: &str) {
     use std::io::Write;
     let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-    let path = std::path::Path::new(&dir).join("model_calls").join("unresolved_review.jsonl");
+    let path = std::path::Path::new(&dir).join("model_calls").join("confetti_catch.jsonl");
+    let raw = serde_json::json!({ "proposed": proposed, "evidence": evidence }).to_string();
     let row = serde_json::json!({
         "ts": chrono::Utc::now().to_rfc3339(),
         "site": site,
-        "proposed": proposed,
-        "evidence": evidence,
+        "attempt": 0,
+        "kind": "unconfirmed_proposal",
         "trace_id": std::env::var("OZONE_TRACE_ID").ok().filter(|s| !s.is_empty()),
-        "status": "unresolved_for_review",
+        "parent_span": std::env::var("OZONE_PARENT_SPAN").ok().filter(|s| !s.is_empty()),
+        "raw_chars": raw.chars().count(),
+        "raw": raw,
+        "status": "caught_for_review",
     });
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
     match std::fs::OpenOptions::new().create(true).append(true).open(&path) {

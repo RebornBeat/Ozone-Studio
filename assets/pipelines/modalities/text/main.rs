@@ -3744,7 +3744,8 @@ impl TextModalityPipeline {
 
     /// 2026-12-16: GRAMMAR NODE TYPES ARE NOMINATIONS. The model names a type for each span of its grammar tree (and for the subject / object slots); a type that is only a label on a span is voted on, strength-N, with the
     /// sentence, the span and its parent (accuracy first: one vote set per node). Where a type's definition is a fact about the span's own CHARACTERS (a Comma is ",", a Number is digits) a rule decides, exactly, with no vote.
-    /// A node that fails is NOT dropped (confetti doctrine): it keeps its span and its children, becomes `Unknown`, and the proposed type is recorded in `properties.proposed_type`.
+    /// A node that fails is NOT dropped (confetti doctrine): the model is asked what the span IS (site text_grammar_type_resolution), that answer takes the same rule / vote, and only if nothing is confirmed does the
+    /// node keep its span and its children as `Unknown`, with the proposed type in `properties.proposed_type` and a row in the review queue (confetti_catch.jsonl, site text_grammar_type_unresolved).
     /// `OZONE_TEXT_GRAMMAR_TYPE_VOTES=0` switches the votes off (the rules still apply).
     fn vote_grammar_types<'a>(&'a self, sentence: &'a str, nodes: Vec<GrammarNode>, parent: Option<String>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<GrammarNode>> + 'a>> {
         Box::pin(async move {
@@ -3764,8 +3765,38 @@ impl TextModalityPipeline {
                     }
                 };
                 if !confirmed {
-                    n.properties.proposed_type = Some(proposed);
-                    n.node_type = GrammarNodeType::Unknown;
+                    // AN UNKNOWN IS AN UNRESOLVED QUESTION (2026-12-16): the model is asked what the span IS (one more proposal), and that proposal takes the same rule / vote. Only when nothing is confirmed does the node stay
+                    // `Unknown`; it is then written to the review queue (confetti: caught for review, never dropped).
+                    let mut resolved: Option<GrammarNodeType> = None;
+                    if voting && !matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") {
+                        let ask = serde_json::json!({ "prompt": format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\"\nThe type {proposed} was not confirmed for this span. What grammar type is the span, in THIS sentence? Answer with ONE type name in PascalCase (for example NounPhrase, MainClause, Preposition, Comma), or none.", n.text), "max_tokens": 12, "temperature": 0.0 });
+                        if let Ok(reply) = self.llm_execute_at("text_grammar_type_resolution", 9, ask).await {
+                            let word = reply.get("response").and_then(|r| r.as_str()).unwrap_or("").trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+                            if !word.is_empty() && word != proposed && !word.eq_ignore_ascii_case("none") {
+                                if let Ok(candidate) = serde_json::from_value::<GrammarNodeType>(serde_json::json!(word)) {
+                                    let name = format!("{:?}", candidate);
+                                    if !matches!(name.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") {
+                                        let holds = match grammar_type_by_characters(&name, &n.text) {
+                                            Some(h) => h,
+                                            None => {
+                                                let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{})\n\nQUESTION: in this sentence, is the span a {name}? Judge by the span's role and form in THIS sentence; if it is not clearly a {name}, answer NO.\nAnswer YES or NO.", n.text, n.position.start_offset, n.position.end_offset);
+                                                self.confirm_times_yes(q, k_validation::configured_strength()).await
+                                            }
+                                        };
+                                        if holds { resolved = Some(candidate); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    n.properties.proposed_type = Some(proposed.clone());
+                    match resolved {
+                        Some(kind) => { n.node_type = kind; }
+                        None => {
+                            n.node_type = GrammarNodeType::Unknown;
+                            catch_confetti("text_grammar_type_unresolved", 0, &serde_json::json!({ "sentence": sentence, "span": n.text, "proposed": proposed, "start": n.position.start_offset, "end": n.position.end_offset }).to_string());
+                        }
+                    }
                 }
                 out.push(n);
             }
