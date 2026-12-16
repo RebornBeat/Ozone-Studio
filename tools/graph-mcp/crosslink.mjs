@@ -23,6 +23,17 @@ const TYPED = [
   { a: ["sonar"], b: ["geospatial"], type: "GeoreferencedAt", from: "a" },
   { a: ["3D", "3d", "mesh"], b: ["audio", "speech", "music"], type: "SoundDescribes", from: "b" },
   { a: ["3D", "3d", "mesh"], b: ["hyperspectral"], type: "MaterialFrom126", from: "a" },
+  // 2026-12-16 (cross-modal relation rules that did not exist; each only LABELS a link the exact-handle / identifier / spatiotemporal nominator already nominated and the judge confirmed)
+  { a: ["audio", "speech"], b: ["text", "document"], type: "TranscribedTo", from: "a" },
+  { a: ["video"], b: ["text", "document"], type: "TranscribedAs", from: "a" },
+  { a: ["math", "chemistry", "dna", "image"], b: ["code"], type: "ImplementedBy", from: "a" },
+  { a: ["math"], b: ["image"], type: "RepresentedBy", from: "a" },
+  { a: ["image"], b: ["math", "chemistry"], type: "Represents", from: "a" },
+  { a: ["image"], b: ["text", "document"], type: "Describes", from: "b" },
+  { a: ["bci", "BCI"], b: ["kinematics"], type: "CommandsRobotJoint", from: "a" },
+  { a: ["bci", "BCI"], b: ["eeg"], type: "ExtendedFromEEG", from: "a" },
+  { a: ["thermal"], b: ["biology"], type: "AffectsBiologicalProcess", from: "a" },
+  { a: ["sound"], b: ["sound"], type: "SameIndividualAs", from: "a" },
   { a: ["3D", "3d", "mesh"], b: ["kinematics"], type: "ExportsToMJCF", from: "a", when: (A, B) => /\.(xml|mjcf)$/i.test(String(B.subject ?? "")) },
 ];
 function typedRule(A, B) {
@@ -48,6 +59,29 @@ async function judgeLink(site, question, context) {
     return { judged: true, yes: j.answer === "YES" };
   } catch (e) { return { judged: false, why: String(e.message ?? e) }; }
 }
+// STEP C (2026-12-16): a declared cross-modal REFERENCE node (CrossModalRef, CrossModalMaterialRef, CrossModalCommandRef ...) is a placeholder inside one graph; when a judged Link joins it to a node of the
+// other graph the Link states `resolves_placeholder` and the side: the placeholder is resolved by the Link (both node ids), without rewriting the recorded graph file.
+const placeholderOf = (n) => /^CrossModal\w*Ref$/.test(String(n?.node_type ?? ""));
+// SPATIOTEMPORAL NOMINATOR (2026-12-16, step A): a sensor record and a geospatial region / point are linked ONLY on STATED evidence: an ABSOLUTE time (UTC / epoch seconds, never a relative clock, because
+// every recording's own clock starts at 0 and would overlap every other) overlapping, AND a stated position inside the other's stated box (or two boxes intersecting). Both must state both; a record that states only one is
+// counted in `not_verifiable`, never linked by default. It NOMINATES; the judge decides (relationship_judgement).
+const SENSORS = new Set(["radar", "sonar", "electromagnetic", "thermal", "sound", "IMU", "imu", "audio", "image", "video", "depth", "hyperspectral"]);
+const TKEYS = [["start_utc", "end_utc"], ["utc_start", "utc_end"], ["start_epoch_s", "end_epoch_s"], ["start_time_utc", "end_time_utc"]], TPOINT = ["utc", "timestamp_utc", "epoch_s", "time_utc"];
+function absTime(n) {
+  const p = n.properties ?? {};
+  const val = (v) => typeof v === "number" ? (v >= 1e9 && v < 4e9 ? v : null) : typeof v === "string" ? (Number.isFinite(Date.parse(v)) ? Date.parse(v) / 1000 : null) : null;
+  for (const [a, b] of TKEYS) { const x = val(p[a]), y = val(p[b]); if (x != null && y != null) return [Math.min(x, y), Math.max(x, y)]; }
+  for (const k of TPOINT) { const x = val(p[k]); if (x != null) return [x, x]; }
+  return null;
+}
+function geoOf(n) {
+  const p = n.properties ?? {}; const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+  const lat = num(p.lat ?? p.latitude), lon = num(p.lon ?? p.longitude);
+  if (lat != null && lon != null) return { box: [lon, lat, lon, lat] };
+  const b = [num(p.min_lon), num(p.min_lat), num(p.max_lon), num(p.max_lat)];
+  return b.every((x) => x != null) ? { box: b } : null;
+}
+const boxesMeet = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 async function loadGraph(id) {
   const c = await getContainer(id);
@@ -91,14 +125,31 @@ export async function crosslink(input) {
       }
       if (verdict.judged && !verdict.yes) { rejected.push({ handle: h, a: `${x.node_type} ${x.name}`, b: `${y.node_type} ${y.name}` }); continue; }   // NO: no edge; reported, not hidden
       if (verdict.judged) yes++; else unjudged.push({ handle: h, why: verdict.why });
-      const id = nodes.push({ node_type: "Link", name: h, content: `${A.g.kind}:${x.node_type} "${x.name}" = ${B.g.kind}:${y.node_type} "${y.name}"`, properties: { handle: h, a_node: x.node_id, a_type: x.node_type, a_name: x.name, b_node: y.node_id, b_type: y.node_type, b_name: y.name, judged: verdict.judged, ...(rule ? { relationship: rule.type, relationship_from: rule.swap ? "b" : "a" } : {}) } });
+      const id = nodes.push({ node_type: "Link", name: h, content: `${A.g.kind}:${x.node_type} "${x.name}" = ${B.g.kind}:${y.node_type} "${y.name}"`, properties: { handle: h, a_node: x.node_id, a_type: x.node_type, a_name: x.name, b_node: y.node_id, b_type: y.node_type, b_name: y.name, judged: verdict.judged, ...(placeholderOf(x) || placeholderOf(y) ? { resolves_placeholder: true, placeholder_side: placeholderOf(x) ? "a" : "b" } : {}), ...(rule ? { relationship: rule.type, relationship_from: rule.swap ? "b" : "a" } : {}) } });
       edges.push({ from_node: 1, to_node: id, edge_type: "Contains" });
+    }
+  }
+  // SPATIOTEMPORAL pass: only a geospatial graph against a sensor graph (the region the sensor looked at), stated absolute time AND stated position on both sides
+  const notVerifiable = []; let spatiotemporal = 0;
+  if ((A.g.modality === "geospatial" && SENSORS.has(B.g.modality)) || (B.g.modality === "geospatial" && SENSORS.has(A.g.modality))) {
+    for (const x of A.g.nodes) for (const y of B.g.nodes) {
+      const [tx, ty, gx, gy] = [absTime(x), absTime(y), geoOf(x), geoOf(y)];
+      if (!gx || !gy) continue;                                   // no position on one side: nothing to compare
+      if (!tx || !ty) { notVerifiable.push({ a: `${x.node_type} ${x.name}`, b: `${y.node_type} ${y.name}`, why: "one side states no absolute time" }); continue; }
+      if (!(tx[0] <= ty[1] && ty[0] <= tx[1]) || !boxesMeet(gx.box, gy.box)) continue;
+      const h = `st:${x.node_id}-${y.node_id}`; let verdict = { judged: false, why: "judge switched off by the caller" };
+      if (judge) verdict = await judgeLink("relationship_judgement", `Does the sensor record B (graph ${B.g.kind}) belong to the place and time of record A (graph ${A.g.kind})? Nominated because B's stated position lies in A's stated box and their stated absolute times overlap.`, `A: ${brief(x, A.g)}\nB: ${brief(y, B.g)}\nA time (UTC s): ${tx.join("..")}; B time: ${ty.join("..")}; A box: ${gx.box.join(",")}; B box: ${gy.box.join(",")}`);
+      if (verdict.judged && !verdict.yes) { rejected.push({ handle: h, a: `${x.node_type} ${x.name}`, b: `${y.node_type} ${y.name}` }); continue; }
+      if (verdict.judged) yes++; else unjudged.push({ handle: h, why: verdict.why });
+      const id = nodes.push({ node_type: "Link", name: h, content: `${A.g.kind}:${x.node_type} "${x.name}" ~ ${B.g.kind}:${y.node_type} "${y.name}" (stated time and position coincide)`, properties: { handle: h, nominator: "spatiotemporal", a_node: x.node_id, a_type: x.node_type, a_name: x.name, b_node: y.node_id, b_type: y.node_type, b_name: y.name, judged: verdict.judged, time_a: tx, time_b: ty, box_a: gx.box, box_b: gy.box, ...(rule ? { relationship: rule.type, relationship_from: rule.swap ? "b" : "a" } : {}) } });
+      edges.push({ from_node: 1, to_node: id, edge_type: "Contains" }); spatiotemporal++;
     }
   }
   const links = nodes.length - 1;
   // the TYPED container edge needs at least one link the judge CONFIRMED; nominated-only links give the plain RelatedTo edge
   const typed = rule && yes > 0 ? rule.type : null;
   const out = { typed_relationship: typed, graph_a: { id: a, kind: A.g.kind, subject: A.g.subject, handles: ha.m.size }, graph_b: { id: b, kind: B.g.kind, subject: B.g.subject, handles: hb.m.size }, links, judged_yes: yes, rejected_by_judge: rejected, nominated_unjudged: unjudged.length, unjudged_reasons: [...new Set(unjudged.map((u) => u.why))], skipped_handles: ha.skipped + hb.skipped,
+    not_verifiable_spatiotemporal: notVerifiable, spatiotemporal_links: spatiotemporal,
     not_computed: ["geometric correspondence (a shared name is not proof the shapes match; compare bbox/volume with mesh_study/cad_study)", "fuzzy / translated names", "positional alignment between CAD and PCB coordinate frames", "STEP C (resolving a CrossModalRef placeholder node inside a recorded graph to its target) is NOT done: the Link nodes of the CrossLink graph carry both node ids and both containers get the typed edge, but the recorded graph files themselves are not rewritten", "time-based nominators (a video frame at a timestamp = an image keyframe; sensor coordinates and time inside a region) need each modality's own stated time / position properties and are NOT built here"] };
   if (input.record !== false) {
     const rec = await recordGraph({ modality: "crosslink", kind: "crosslink", subject: `${A.g.subject}+${B.g.subject}`, nodes, edges, summary: [`CrossLink ${A.g.kind}(${a}) <-> ${B.g.kind}(${b}): ${links} exact-handle links.`] });

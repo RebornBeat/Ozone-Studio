@@ -103,6 +103,8 @@ pub fn classify(rel: &str) -> EdgeClass {
         "DescribesCode", "DescribesImage", "DescribesAudio", "DescribesVideo", "RecordedDuring", "ExtendedFromEEG",
         "ExtendedFromEEGGraph", "TrajectoryIn3DScene", "ContributesTo3DScene", "ContributesTo3DGeometry", "DepthFused",
         "FusedFromRadar", "FusedFromSonar", "ThermalSurface", "ThermalSurface3D", "HapticContact", "Custom",
+        // 2026-12-16 (step D): the typed relations tools/graph-mcp/crosslink.mjs writes between containers that this list did not name, so span-out / fan-out did not follow them as cross-modal
+        "GeocodedFrom", "FormsImageOf", "SoundDescribes", "MaterialFrom126", "ExportsToMJCF", "AffectsBiologicalProcess",
     ];
     if CROSS_EXACT.contains(&r) || r.starts_with("LinkedTo") || r.starts_with("LinksTo") || r.starts_with("FusedWith")
         || r.starts_with("Feeds") || r.starts_with("Depicts") || r.starts_with("Commands") || r.ends_with("In3DScene")

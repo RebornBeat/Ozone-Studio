@@ -1,0 +1,32 @@
+PURPOSE (2026-12-16): the IMPLIED-STRUCTURE PASS for every modality except chemistry (done: call sites 181-185). For each modality: what structure its own DEFINITIONS imply that the graph may not hold yet, the stated evidence a builder may read, and whether the crate source already mentions it (grep count, a heuristic: a hit is not proof it reaches the graph; 0 hits is proof the word is absent, not that nothing equivalent exists under another name). Nothing here is built: the operator ordered no builds / tests, and blind code across twenty crates without a compiler is a worse risk than a recorded, definition-first worklist. Each ABSENT row is built as a pure function with a definition test in its own file, then wired, nominator + judge where meaning is a guess (register in CALL_SITE_EXPANSION_REVIEW as rows 196+).
+
+| modality | structure the definitions imply | evidence it needs | keyword hits in the crate (0 = absent) | status |
+|---|---|---|---|---|
+| math | free vs bound variables: a quantifier / sum / integral BINDS its variable over a scope; a variable not bound is free | scope of the binder in the parsed tree (structure.rs) | free_var:0, bound_var:0, binds:3, Binds:5, BoundBy:0 | PRESENT in code: check it reaches the graph |
+| math | dimensional consistency: both sides of an equation carry the same units | units stated in the expression | dimension:0, unit_check:0 | ABSENT: to build |
+| eeg | artifact segments: stated flat-line / amplitude-over-threshold intervals (the threshold is a stated setting) | amplitude vs the stated threshold | artifact:37, Artifact:12 | PRESENT in code: check it reaches the graph |
+| eeg | inter-hemispheric asymmetry per homologous pair (band power left minus right) | HomologousTo edge + band power per channel | asymmetry:0, Asymmetry:0 | ABSENT: to build |
+| BCI | decoded command -> controller input of the same session (time-aligned) | stated session clock | session_clock:0, same_session:0 | ABSENT: to build |
+| sonar | water-column echo -> bottom echo ordering per ping (range order is a stated measurement) | range of echoes per ping | bottom_echo:0, BottomEcho:0 | ABSENT: to build |
+| geospatial | containment: a location inside a region (point in polygon), region inside region | the stated geometries; ring test | point_in_polygon:18, ContainedIn:0, Within:27, within_region:0 | PRESENT in code: check it reaches the graph |
+| proteomics | sequence coverage of a protein by its identified peptides (covered residues / length) | stated peptide start-end on the stated sequence | coverage:10, Coverage:0 | PRESENT in code: check it reaches the graph |
+| proteomics | shared peptides: a peptide that maps to more than one protein (protein-inference ambiguity) | peptide->protein evidence list | shared_peptide:0, SharedPeptide:0, razor:0 | ABSENT: to build |
+| dna | reverse-complement pairs and ORFs (start .. stop codon in frame) | the sequence | reverse_complement:5, ORF:41, orf:71 | PRESENT in code: check it reaches the graph |
+| biology | pathway membership closure (a gene in a pathway of a pathway) | stated pathway hierarchy | pathway_closure:0, ancestor:0 | ABSENT: to build |
+| audio | beat -> bar -> section nesting (beats inside a bar inside a section by stated times) | stated beat / section times | beat:29, Beat:6 | PRESENT in code: check it reaches the graph |
+| image | region containment and adjacency from the stated boxes | stated boxes | ContainedIn:0, Overlaps:3, overlap:0 | PRESENT in code: check it reaches the graph |
+| image | symmetry (the SymmetryAnalysis the analysis states) | stated analysis | symmetry:12, Symmetry:3 | PRESENT in code: check it reaches the graph |
+| thermal | hotspot adjacency / connected components above a stated threshold | stated threshold on the temperature grid | hotspot:64, Hotspot:24, connected_components:0 | PRESENT in code: check it reaches the graph |
+| control | closed-loop vs open-loop: a feedback path from output to input (cycle in the signal graph) | stated signal connections | feedback_loop:6, FeedbackLoop:10, cycle:0 | PRESENT in code: check it reaches the graph |
+| network | subnet membership: an address inside a stated prefix (CIDR) | stated address and prefix | cidr:33, CIDR:3, subnet:72, Subnet:38 | PRESENT in code: check it reaches the graph |
+| code | call-graph cycles (strongly connected components = recursion) | stated calls | strongly:0, scc:0, recursion:0, Recursion:0 | ABSENT: to build |
+| radar | a track through range-Doppler cells in time order | stated detections with stated times | RangeDopplerCell:1, track_cells:0 | PRESENT in code: check it reaches the graph |
+| hyperspectral | spectral indices (NDVI = (NIR - Red) / (NIR + Red)) from the stated bands | stated band centres and values | ndvi:4, NDVI:9, spectral_index:6 | PRESENT in code: check it reaches the graph |
+| electromagnetic | harmonics of a carrier (f_k = k f_0) as in sound HarmonicOf | stated carrier frequencies | harmonic:0, Harmonic:1 | PRESENT in code: check it reaches the graph |
+| kinematics | closed kinematic loops (a chain whose end returns to its base): Grubler count of loops | stated joints and links | loop_closure:0, closed_chain:0, Grubler:0, grubler:0 | ABSENT: to build |
+| CAD | parallel / perpendicular / concentric relations between stated faces and axes | stated geometry | parallel:0, perpendicular:1, concentric:0 | PRESENT in code: check it reaches the graph |
+| depth | plane-plane relations (parallel, perpendicular) between fitted planes | fitted plane normals | parallel:2, perpendicular:5 | PRESENT in code: check it reaches the graph |
+| 3D | bounding-box containment / adjacency between objects | stated transforms and boxes | ContainedIn:3, adjacent:0, Adjacent:2 | PRESENT in code: check it reaches the graph |
+| video | shot -> scene grouping and track-in-scene (AppearsIn BUILT 2026-12-16) | stated times | AppearsIn:4 | PRESENT in code: check it reaches the graph |
+| IMU | gravity direction and orientation from the stated accelerometer at rest | stated samples | gravity:59, Gravity:1 | PRESENT in code: check it reaches the graph |
+| haptic | contact -> slip transitions (stated force ratio) | stated forces | slip:85, Slip:34 | PRESENT in code: check it reaches the graph |
