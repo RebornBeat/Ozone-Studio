@@ -1973,6 +1973,37 @@ impl PipelineExecutor {
                 node_id += 1;
                 (sig.signature_id, sid)
             }).collect();
+            // 2026-12-16: a match to a library entry that is not one of this analysis's endmembers used to leave nothing in the graph. One SpectralLibraryEntry node per (library, entry), each matching signature joined to it.
+            {
+                let mut entry_nid: HashMap<(String, String), u64> = HashMap::new();
+                for sig in &analysis.spectral_signatures {
+                    let Some(lm) = sig.library_match.as_ref() else { continue };
+                    if analysis.endmembers.iter().any(|e| e.name == lm.matched_entry && endmember_node_ids.iter().any(|(id, _)| *id == e.endmember_id)) { continue; }
+                    let Some(&(_, sig_nid)) = sig_node_ids.iter().find(|(id, _)| *id == sig.signature_id) else { continue };
+                    let key = (lm.library_name.clone(), lm.matched_entry.clone());
+                    let nid = match entry_nid.get(&key) {
+                        Some(&n) => n,
+                        None => {
+                            let n = nodes.iter().map(|x| x.node_id).max().unwrap_or(0).max(node_id) + 1;
+                            node_id = n + 1;
+                            nodes.push(HyperspectralGraphNode {
+                                node_id: n,
+                                node_type: HyperspectralNodeType::SpectralLibraryEntry,
+                                content: format!("Library entry: {} (library {})", lm.matched_entry, lm.library_name),
+                                materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/LibraryEntry/{}", project_id, graph_id, n)),
+                                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                                keywords: vec!["library-entry".into(), lm.matched_entry.to_lowercase()],
+                                ..Default::default()
+                            });
+                            entry_nid.insert(key, n);
+                            n
+                        }
+                    };
+                    let properties = HashMap::from([("match_score".to_string(), serde_json::json!(lm.match_score)), ("match_method".to_string(), serde_json::json!(&lm.match_method)), ("library".to_string(), serde_json::json!(&lm.library_name))]);
+                    edges.push(HyperspectralGraphEdge { edge_id, from_node: sig_nid, to_node: nid, edge_type: HyperspectralEdgeType::MatchesEndmember, weight: lm.match_score, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
             // SimilarSpectralCurve (2026-12-03, JUDGED): each signature's NEAREST other signature by spectral angle (same wavelengths only) is nominated
             if run_judge {
                 let angle = |a: &[f32], b: &[f32]| -> Option<f64> {
@@ -2727,17 +2758,17 @@ impl PipelineExecutor {
 
                     let material_name = if let Some(ref lib) = library {
                         // Compute SAM match against library
-                        lib.iter().map(|em| {
+                        lib.iter().filter_map(|em| {
                             let dot: f32 = spectrum.iter().zip(em.reflectance.iter()).map(|(a, b)| a * b).sum();
                             let ma: f32 = spectrum.iter().map(|v| v * v).sum::<f32>().sqrt();
                             let mb: f32 = em.reflectance.iter().map(|v| v * v).sum::<f32>().sqrt();
-                            let score = if ma < 1e-8 || mb < 1e-8 { 0.0 }
-                                else { (dot / (ma * mb)).clamp(-1.0, 1.0).acos() };
-                            (score, em.name.clone())
+                            // 2026-12-16: a zero-norm spectrum has NO spectral angle. It was scored 0.0, which is a perfect match, so an empty entry won every identification.
+                            if !(ma >= 1e-8 && mb >= 1e-8 && dot.is_finite()) || em.reflectance.len() != spectrum.len() { return None; }
+                            Some(((dot / (ma * mb)).clamp(-1.0, 1.0).acos(), em.name.clone()))
                         })
                         .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
                         .map(|(_, name)| name)
-                        .unwrap_or_else(|| "unidentified (empty spectral library)".to_string())
+                        .unwrap_or_else(|| "unidentified (no library entry has the spectrum's length and a non-zero norm)".to_string())
                     } else {
                         // LLM-based identification
                         let abs_summary: Vec<_> = features.iter().map(|f| serde_json::json!({

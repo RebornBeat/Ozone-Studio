@@ -17,6 +17,7 @@
 //! - Edges: Contains, BondedTo, ReactsWith, Produces, CatalyzedBy
 
 mod smarts;       // 2026-12-15: native SMARTS subset (atoms, bonds, branches; no ring closures, no recursion)
+mod resonance; // 2026-12-16: resonance forms under one stated convention
 mod maccs;        // 2026-12-16: the 166 public MACCS keys from the published file (computed ones + a named gap for every key the engine cannot evaluate)
 mod structure;    // 2026-12-16: stereocentres, tautomer sites, fragments, pharmacophore features, reaction centres (call sites 181-185)
 mod crippen;      // 2026-12-15: Wildman-Crippen logP and molar refractivity from the published table
@@ -91,6 +92,9 @@ pub enum ChemistryAction {
 
     /// Analyze chemical reaction
     AnalyzeReaction {
+        /// 2026-12-16: judge a NOMINATED atom mapping (site `mapping_review`); a stated mapping is never judged
+        #[serde(default)]
+        judge: bool,
         reaction: ReactionData,
         #[serde(default)]
         balance: bool,
@@ -1168,13 +1172,14 @@ async fn execute_action(input: Value) -> Result<Value, String> {
         }
 
         ChemistryAction::AnalyzeReaction {
+            judge,
             reaction,
             balance,
             predict_mechanism,
             compute_thermodynamics,
         } => {
             let analysis =
-                analyze_reaction(&reaction, balance, predict_mechanism, compute_thermodynamics)
+                analyze_reaction(&reaction, balance, predict_mechanism, compute_thermodynamics, judge)
                     .await?;
             ("AnalyzeReaction", ChemistryResult::Reaction(analysis))
         }
@@ -1728,6 +1733,7 @@ async fn analyze_reaction(
     balance: bool,
     predict_mechanism: bool,
     compute_thermodynamics: bool,
+    judge_on: bool,
 ) -> Result<ReactionAnalysis, String> {
     // Only the element balance is computable from structure. Mechanism,
     // thermodynamics, kinetics, atom mapping and reaction class need a
@@ -1794,7 +1800,7 @@ async fn analyze_reaction(
     };
     // 2026-12-16 (call site 185): atom mapping and reaction centres from the atom-map numbers the reaction SMILES STATES ([CH3:1]); none stated = none computed (a mapping by maximum common
     // substructure would be nominated and judged, never assumed). reaction_centers holds the MAP NUMBERS of the atoms whose set of bonds differs between the sides.
-    let (mapping, centres) = {
+    let (mut mapping, mut centres) = {
         let parse = |list: &[MoleculeData]| -> Option<Vec<molparse::ParsedMol>> { list.iter().map(|m| match m { MoleculeData::SMILES(s) => molparse::parse_smiles(s).ok(), _ => None }).collect() };
         match (parse(&reaction.reactants), parse(&reaction.products)) {
             (Some(r), Some(p)) => match structure::reaction_centres(&r, &p) {
@@ -1811,6 +1817,25 @@ async fn analyze_reaction(
             _ => { notes.push("atom mapping and reaction centres not computed: a species is not a SMILES".to_string()); (None, vec![]) }
         }
     };
+    // 2026-12-16: the nominated mapping goes to its judge when judging is asked. NO withdraws it (the proposal stays readable in the notes); a mapping the input states is never put to a vote.
+    if judge_on && notes.iter().any(|n| n.starts_with("atom mapping NOMINATED")) {
+        if let Some(map) = &mapping {
+            let element = |list: &[MoleculeData], mol: usize, atom: usize| -> String {
+                match list.get(mol) { Some(MoleculeData::SMILES(s)) => molparse::parse_smiles(s).ok().and_then(|m| m.atoms.get(atom).map(|a| a.element.clone())).unwrap_or_else(|| "?".into()), _ => "?".into() }
+            };
+            let pairs: Vec<String> = map.iter().map(|x| format!("{}[{}] {} -> {}[{}] {}", x.reactant_molecule, x.reactant_atom, element(&reaction.reactants, x.reactant_molecule, x.reactant_atom), x.product_molecule, x.product_atom, element(&reaction.products, x.product_molecule, x.product_atom))).collect();
+            let q = format!("Reaction: {reaction_smiles}\nProposed atom mapping (species[atom index, from 0] element, reactant -> product):\n{}\nReaction centres it implies (1-based positions in the list above): {:?}\nIs this atom mapping chemically plausible: every atom keeps its element, and bonds change only where the reaction acts?", pairs.join("\n"), centres);
+            let yes = judge::confirm(|p: String| model_call::ask("chemistry", "mapping_review", p, 20), &q, true).await;
+            let _ = judge::verdict_record("mapping_review", "greedy common-substructure extension", &q, yes);
+            if yes {
+                notes.push("the nominated atom mapping was judged plausible (site mapping_review)".to_string());
+            } else {
+                notes.push(format!("the nominated atom mapping was judged NOT plausible (site mapping_review) and is withdrawn; the proposal was: {}", pairs.join("; ")));
+                mapping = None;
+                centres = Vec::new();
+            }
+        }
+    }
     Ok(ReactionAnalysis {
         reaction_id: format!("rxn_{}", generate_graph_id()),
         reaction_smiles,
@@ -2161,6 +2186,9 @@ async fn create_graph(
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::ResonanceSite, format!("Resonance {}", r.kind), format!("the pair on atom {} delocalises over atom {} = atom {} ({})", r.donor, r.middle, r.acceptor, r.kind), HashMap::from([("donor".to_string(), Value::from(r.donor)), ("middle".to_string(), Value::from(r.middle)), ("acceptor".to_string(), Value::from(r.acceptor)), ("kind".to_string(), Value::from(r.kind.clone()))]));
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "resonance site of the molecule");
                 for x in [r.donor, r.middle, r.acceptor] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "atom of the resonance site"); } }
+            }
+            if let Some(forms) = st.resonance_forms.clone() {   // 2026-12-16: the forms the sites imply, on the molecule node
+                if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("resonance_forms".to_string(), forms); }
             }
             if let Some(mx) = &st.maccs { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("maccs_bits_set".to_string(), pj(serde_json::to_value(&mx.bits))); mn.properties.insert("maccs_keys_computed".to_string(), pj(serde_json::to_value(&mx.computed))); mn.properties.insert("maccs_keys_not_computed".to_string(), pj(serde_json::to_value(&mx.gaps))); } }
             // the SMARTS group library's hits ride on the molecule node (the hand-written group nodes above stay the typed groups: nothing is duplicated, nothing dropped)

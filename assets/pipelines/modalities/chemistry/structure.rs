@@ -32,6 +32,9 @@ pub struct StructureFeatures {
     pub fragments: Vec<Fragment>,
     pub features: Vec<PharmFeature>,
     pub resonance_sites: Vec<ResonanceSite>,
+    /// 2026-12-16: the forms those sites imply under resonance.rs's stated convention; absent when only the drawn form exists
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resonance_forms: Option<serde_json::Value>,
     pub smarts_groups: Vec<GroupHit>,
     /// the 166 public MACCS keys: computed ones and a named gap for every key the native engine cannot evaluate (maccs.rs)
     pub maccs: Option<crate::maccs::Maccs>,
@@ -257,7 +260,7 @@ pub fn features(m: &ParsedMol) -> StructureFeatures {
     let (smarts_groups, group_gaps) = smarts_groups(m);
     notes.push("hydrophobic regions follow a stated CONVENTION (carbon atoms bonded only to carbon and hydrogen, connected, at least HYDROPHOBIC_MIN atoms), not a measurement".to_string());
     notes.push("resonance sites are the X-M=Y delocalisation pattern; the number of contributing forms is not enumerated".to_string());
-    StructureFeatures { stereocentres, stated_marks_off_definition: off, double_bond_stereo: double_bond_stereo(m), tautomer_sites, fragments: fragments(m), features, resonance_sites: resonance_sites(m), smarts_groups, group_gaps, maccs: Some(crate::maccs::compute(m)), feature_distances, notes }
+    StructureFeatures { stereocentres, stated_marks_off_definition: off, double_bond_stereo: double_bond_stereo(m), tautomer_sites, fragments: fragments(m), features, resonance_sites: resonance_sites(m), resonance_forms: crate::resonance::forms(m, 256), smarts_groups, group_gaps, maccs: Some(crate::maccs::compute(m)), feature_distances, notes }
 }
 
 /// Reaction centres and atom mapping from STATED atom-map numbers. Each species is a parsed SMILES; an atom's map number is its label `map:N`.
