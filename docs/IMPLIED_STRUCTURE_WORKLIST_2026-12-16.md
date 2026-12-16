@@ -55,3 +55,7 @@ CHECKED, already reaches the graph: math binders, geospatial containment, dna OR
 CHECKED, not buildable from what is held:
 - thermal hotspot adjacency: a hotspot record has a pixel location and an area, no mask. Adjacency needs the component masks.
 - CAD parallel / perpendicular / concentric DERIVED from geometry: stated constraints reach the graph as constraint nodes; deriving them needs face normals and axes read from the B-rep, which the reader does not extract yet.
+
+UPDATE, later on 2026-12-16 (edits only, not compiled): the two "not buildable from what is held" entries are closed.
+- CAD: STEP surfaces state their axes; `CAD/face_axes.rs` groups faces into DirectionNode / AxisNode (AlignedWith, PerpendicularTo, OnAxis). FreeCAD / IGES faces carry no axis yet.
+- Thermal: the entry was WRONG. The masks existed (run-length pixels per region) and 4-neighbour contact was already computed; `draw_regions` drew the nodes and never read the relations. `thermal/region_links.rs` draws them.

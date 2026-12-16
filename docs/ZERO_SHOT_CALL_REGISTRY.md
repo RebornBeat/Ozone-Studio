@@ -1093,3 +1093,25 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 | `loop_condition` | host step loop (While / Until) | the step's own continue condition on the last round's output | strength-N yes/no | treated as not holding |
 | `loop_pause_judge` | host step loop, two identical rounds | (a) is the work complete, (b) would another round change it | strength-N yes/no each | neither: the task pauses |
 | `context_left_needed` | host step context, when the budgets left something out | one window-share block read back from the left-out containers: does it hold information the step needs? | strength-N yes/no per block | nothing added; unread ids recorded |
+
+
+## Judge sites that were in the code and not in this registry (found by scanning `verdict_record` names, 2026-12-16)
+
+All are strength-N yes/no through `shared/judge.rs`. None has been measured on a known-answer set yet. `dna:relation_judge`, `geospatial:llm_zero_shot` and `math:step_relation` are call labels of the sites below them, not separate sites.
+
+| site | where | what is nominated | on NO |
+|---|---|---|---|
+| `audio:chord` | audio `AnalyzeMusic` | best triad template, Pearson r > 0.6 | the chord is not asserted; the verdict is on the record |
+| `audio:section_boundary` | audio `AnalyzeMusic` | a chroma-novelty peak | the two sections are merged |
+| `chemistry:ring_aromaticity` | chemistry `CreateGraph` | Huckel 4n+2 on a ring with a charged or hypervalent atom | the ring is not aromatic |
+| `dna:similar` | dna `CreateGraph` | strongest shared 8-mer fraction | no edge |
+| `em:harmonic_of` | electromagnetic `CreateGraph` | integer frequency ratio within the stated bandwidths | no edge |
+| `imu:dominant_axis` | IMU `CreateGraph` | two axes with a standard-deviation ratio >= 0.9 | no dominant axis is claimed |
+| `mapping_review` | chemistry `AnalyzeReaction` | a greedy common-substructure atom mapping | the mapping is withdrawn |
+| `math:ambiguous_reading` | math parser | an arrow or bar the parser read one way | the other reading |
+| `math:unread_fragment` | math parser | each kind an unread fragment could be | the next kind is asked; none = stays unread |
+| `math:implies` | math `CreateGraph` | consecutive proof steps | no edge |
+| `math:generalizes` | math `CreateGraph` | two statements with a common variable | no edge |
+| `math:contradicts` | math `CreateGraph` | two statements with a common variable | no edge |
+| `math:similar` | math `CreateGraph` | two statements with a common variable | no edge |
+| `sonar:seabed_echo` | sonar `CreateGraph` | the strongest echo of each ping, asked once per channel | no `SeabedReturnOf` edges |
