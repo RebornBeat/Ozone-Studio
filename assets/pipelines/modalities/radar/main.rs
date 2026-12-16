@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+mod cells; // 2026-12-16: peak cells of the range-Doppler map
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -1693,6 +1694,17 @@ async fn create_graph(
         });
         edge_id += 1;
         node_id += 1;
+        // PEAK CELLS (2026-12-16): the grid stays one node; a cell is a node only where it is a peak at or above the threshold the map states (cells.rs)
+        for pk in cells::peaks(&rdm.power_map_db, rdm.detection_threshold_db) {
+            let cid = node_id;
+            let properties = HashMap::from([("range_bin".to_string(), serde_json::json!(pk.range_bin)), ("doppler_bin".to_string(), serde_json::json!(pk.doppler_bin)), ("power_db".to_string(), serde_json::json!(pk.power_db)), ("threshold_db".to_string(), serde_json::json!(rdm.detection_threshold_db))]);
+            nodes.push(RadarGraphNode { node_id: cid, node_type: RadarNodeType::RangeDopplerCell, content: format!("Peak cell: range bin {} doppler bin {} at {} dB (map threshold {} dB)", pk.range_bin, pk.doppler_bin, pk.power_db, rdm.detection_threshold_db),
+                materialized_path: Some(format!("/Modalities/Radar/Project_{}/Graph_{}/RDM/Cell/{}-{}", project_id, graph_id, pk.range_bin, pk.doppler_bin)), provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                keywords: vec!["range-doppler".into(), "peak-cell".into()], hotness_score: 0.0, provenance: EdgeProvenance::DerivedFromPrompt, properties, ..Default::default() });
+            edges.push(RadarGraphEdge { edge_id, from_node: rdm_id, to_node: cid, edge_type: RadarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            node_id += 1;
+        }
     }
 
     // ── TARGET NODES ──

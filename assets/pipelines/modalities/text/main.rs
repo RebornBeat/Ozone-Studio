@@ -1115,6 +1115,9 @@ pub struct GrammarProperties {
     pub comparison: Option<String>,
     pub polarity: Option<String>,
     pub subtype: Option<String>,
+    /// 2026-12-16: the type the model PROPOSED for a span when it was not confirmed (the node is then `Unknown`, kept with its span and children for review)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1194,6 +1197,32 @@ pub struct ZeroShotRelationRecord {
 
 /// Grammar edge types whose meaning matches a ZSEI relation exactly. Other edge
 /// types have no ZSEI equivalent and stay only in grammar_relationships.
+/// 2026-12-16: types whose DEFINITION is a fact about the span's own characters. Some(true) = holds, Some(false) = does not, None = the type is not one of these (a vote decides).
+fn grammar_type_by_characters(node_type: &str, text: &str) -> Option<bool> {
+    let t = text.trim();
+    let only = |set: &str| !t.is_empty() && t.chars().all(|c| set.contains(c));
+    let symbolic = |s: &str| !s.is_empty() && s.chars().all(|c| !c.is_alphanumeric() && !c.is_whitespace());
+    Some(match node_type {
+        "Comma" => only(",，、"),
+        "Period" => only(".。"),
+        "Colon" => only(":："),
+        "Semicolon" => only(";；"),
+        "Exclamation" => only("!！"),
+        "QuestionMark" => only("?？"),
+        "Hyphen" => only("-‐"),
+        "Dash" => only("-–—―"),
+        "Parenthesis" => only("()[]{}（）［］｛｝"),
+        "Quotation" => only("\"'“”‘’«»„‟‹›「」『』"),
+        "Apostrophe" => only("'’ʼ"),
+        "Ellipsis" => t == "…" || (t.chars().count() >= 3 && t.chars().all(|c| c == '.')),
+        "Punctuation" | "Symbol" => symbolic(t),
+        "Letter" => t.chars().count() == 1 && t.chars().all(|c| c.is_alphabetic()),
+        "Number" => t.chars().any(|c| c.is_ascii_digit()) && t.chars().all(|c| c.is_ascii_digit() || ".,-+%:/".contains(c)),
+        "Word" | "Token" => !t.is_empty() && !t.chars().any(|c| c.is_whitespace()),
+        _ => return None,
+    })
+}
+
 fn grammar_edge_to_zsei(edge_type: &str) -> Option<&'static str> {
     match edge_type {
         "PartOf" => Some("PartOf"),
@@ -3711,6 +3740,37 @@ impl TextModalityPipeline {
             }
             Err(_) => (None, 0),
         }
+    }
+
+    /// 2026-12-16: GRAMMAR NODE TYPES ARE NOMINATIONS. The model names a type for each span of its grammar tree (and for the subject / object slots); a type that is only a label on a span is voted on, strength-N, with the
+    /// sentence, the span and its parent (accuracy first: one vote set per node). Where a type's definition is a fact about the span's own CHARACTERS (a Comma is ",", a Number is digits) a rule decides, exactly, with no vote.
+    /// A node that fails is NOT dropped (confetti doctrine): it keeps its span and its children, becomes `Unknown`, and the proposed type is recorded in `properties.proposed_type`.
+    /// `OZONE_TEXT_GRAMMAR_TYPE_VOTES=0` switches the votes off (the rules still apply).
+    fn vote_grammar_types<'a>(&'a self, sentence: &'a str, nodes: Vec<GrammarNode>, parent: Option<String>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<GrammarNode>> + 'a>> {
+        Box::pin(async move {
+            let voting = std::env::var("OZONE_TEXT_GRAMMAR_TYPE_VOTES").map(|v| v != "0").unwrap_or(true);
+            let mut out = Vec::with_capacity(nodes.len());
+            for mut n in nodes {
+                let proposed = format!("{:?}", n.node_type);
+                let kids = std::mem::take(&mut n.children);
+                n.children = self.vote_grammar_types(sentence, kids, Some(proposed.clone())).await;
+                let confirmed = match grammar_type_by_characters(&proposed, &n.text) {
+                    Some(holds) => holds,
+                    None if matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") || !voting => true,
+                    None => {
+                        let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{}){}\n\nQUESTION: in this sentence, is the span a {proposed}? Judge by the span's role and form in THIS sentence; if it is not clearly a {proposed}, answer NO.\nAnswer YES or NO.",
+                            n.text, n.position.start_offset, n.position.end_offset, parent.as_deref().map(|p| format!("\nIT SITS INSIDE A {p}")).unwrap_or_default());
+                        self.confirm_times_yes(q, k_validation::configured_strength()).await
+                    }
+                };
+                if !confirmed {
+                    n.properties.proposed_type = Some(proposed);
+                    n.node_type = GrammarNodeType::Unknown;
+                }
+                out.push(n);
+            }
+            out
+        })
     }
 
     /// Require `n` CONSECUTIVE YES answers. Aborts on the first non-YES.
@@ -7955,6 +8015,8 @@ Return ONLY valid JSON:
                             });
                         }
 
+                        // 2026-12-16: the slot a span was put in (subject, object, modifier ...) is a type the model named: voted on like the OMEX tree's types
+                        let grammar_nodes = self.vote_grammar_types(&sent.content, grammar_nodes, None).await;
                         sent.grammar_nodes = grammar_nodes;
                         // GRAMMAR EDGE JUDGEMENT (2026-12-01; the doctrine: a model proposal is a nomination, a strength-N yes/no decides): each
                         // proposed relationship (subject → object under the extracted edge type, with the verb) is voted on with the sentence
@@ -8439,6 +8501,8 @@ Return ONLY valid JSON with a single one-word answer:
                     .and_then(|t| Self::json_to_grammar_node(t, &corrected))
                     .map(|n| vec![n])
                     .unwrap_or_default();
+                // 2026-12-16: every type the model named on a span is voted on (or decided by the span's characters) before it stays
+                let grammar_nodes = self.vote_grammar_types(&corrected, grammar_nodes, None).await;
 
                 let knowledge_refs = sv
                     .get("knowledge_refs")
@@ -11592,4 +11656,16 @@ mod sentence_type_tests {
         assert!(matches!(got[0], (1, super::SentenceType::Interrogative)));
         assert!(super::parse_sentence_types("no json").is_empty());
     }
+}
+
+
+#[cfg(test)]
+mod grammar_type_rule_tests {
+    use super::grammar_type_by_characters as rule;
+    #[test] fn a_comma_is_a_comma_and_nothing_else() { assert_eq!(rule("Comma", ","), Some(true)); assert_eq!(rule("Comma", "and"), Some(false)); }
+    #[test] fn an_ellipsis_is_three_dots_or_the_one_character() { assert_eq!(rule("Ellipsis", "..."), Some(true)); assert_eq!(rule("Ellipsis", "…"), Some(true)); assert_eq!(rule("Ellipsis", ".."), Some(false)); }
+    #[test] fn a_number_is_digits_with_separators() { assert_eq!(rule("Number", "1,234.5"), Some(true)); assert_eq!(rule("Number", "three"), Some(false)); assert_eq!(rule("Number", "-"), Some(false)); }
+    #[test] fn a_letter_is_one_alphabetic_character() { assert_eq!(rule("Letter", "x"), Some(true)); assert_eq!(rule("Letter", "xy"), Some(false)); }
+    #[test] fn a_noun_is_not_decided_by_characters() { assert_eq!(rule("Noun", "dog"), None); assert_eq!(rule("MainClause", "it rains"), None); }
+    #[test] fn a_word_has_no_space() { assert_eq!(rule("Word", "dog"), Some(true)); assert_eq!(rule("Word", "red dog"), Some(false)); }
 }
