@@ -4500,6 +4500,33 @@ async fn build_graph_nodes_edges(
             properties: HashMap::new(),
         });
 
+        // 2026-12-16: a class's own METHODS and FIELDS were in the analysis and never in the graph. Each method becomes a Method node on the class (a method already present as a Function node of the
+        // same name and start line is NOT built twice); the fields are carried whole on the class node (nothing dropped, no per-field node type is declared).
+        if !class.fields.is_empty() { if let Some(cn) = nodes.iter_mut().find(|n| n.node_id == class_node_id) { cn.properties.insert("fields".to_string(), serde_json::to_value(&class.fields).unwrap_or(serde_json::Value::Null)); } }
+        let mut next_id = node_id + 1;
+        for mth in &class.methods {
+            if nodes.iter().any(|n| matches!(n.node_type, CodeNodeType::Function) && n.name == mth.name && n.position.as_ref().map_or(false, |p| p.start_line == mth.start_line)) { continue; }
+            let method_node_id = next_id; next_id += 1;
+            nodes.push(CodeGraphNode {
+                node_id: method_node_id,
+                node_type: CodeNodeType::Method,
+                name: mth.name.clone(),
+                position: Some(CodePosition { file_path: analysis.file_path.clone().unwrap_or_default(), start_line: mth.start_line, end_line: mth.end_line, start_column: None, end_column: None }),
+                properties: {
+                    let mut props = HashMap::new();
+                    props.insert("class".to_string(), serde_json::json!(class.name));
+                    props.insert("is_async".to_string(), serde_json::json!(mth.is_async));
+                    props.insert("is_public".to_string(), serde_json::json!(mth.is_public));
+                    props.insert("complexity".to_string(), serde_json::json!(mth.complexity));
+                    props.insert("return_type".to_string(), serde_json::json!(mth.return_type));
+                    props.insert("parameters".to_string(), serde_json::to_value(&mth.parameters).unwrap_or(serde_json::Value::Null));
+                    props.insert("calls".to_string(), serde_json::json!(mth.calls));
+                    props
+                },
+            });
+            edges.push(CodeGraphEdge { from_node: class_node_id, to_node: method_node_id, edge_type: CodeEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        }
+        node_id = next_id - 1;   // the class's own `node_id += 1` below then lands on the next free id
         class_name_to_id.insert(class.name.clone(), class_node_id);
         node_id += 1;
     }

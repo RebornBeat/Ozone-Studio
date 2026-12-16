@@ -35,6 +35,7 @@ mod xml; // the shared native XML reader (also URDF / GPX / KML)
 mod biopax; // 2026-12-02: native BioPAX Level 3 reader
 mod gmt; // 2026-12-02: native GMT gene-set reader
 mod peaks; // 2026-12-14: native BED / narrowPeak reader
+mod scrna;   // 2026-12-16: native 10x / MatrixMarket single-cell count matrix reader
 mod metabolites; // 2026-12-14: native MetaboLights metabolite table reader
 mod sbml; // 2026-12-02: native SBML reader — species / reactions / stated modifier roles
 mod export;   // 2026-12-03: GraphML / Cytoscape / TSV views of a stored graph
@@ -144,6 +145,8 @@ pub enum BiologyModalityAction {
     /// 2026-12-14: NATIVE peak file (BED / narrowPeak / broadPeak, plain or gzip) → one RegulatoryElementNode per peak (coordinates, score, signal, p / q value, summit as the
     /// file states them); two peaks on one chromosome whose intervals overlap are joined by an `AssociatedWith` edge (basis: coordinates overlap). Unread lines are listed.
     ReadPeaks { path: String, project_id: u64 },
+    /// 2026-12-16: NATIVE single-cell count matrix (10x MatrixMarket `matrix.mtx`, rows genes, columns cells, with `features.tsv` / `genes.tsv` and `barcodes.tsv` beside it when present) -> a scene node, one GeneNode per gene detected in any cell (cells detected in, total counts, as the matrix states them); per-cell totals ride on the query result as ONE series each; bad entries are listed gaps.
+    ReadSingleCellMatrix { path: String, project_id: u64 },
     /// 2026-12-14: NATIVE metabolite assignment table (MetaboLights `m_*_maf.tsv`) → one MetaboliteNode per row with its identifier, formula, SMILES, InChI, name and every
     /// sample's abundance as the file states them; unread rows are listed.
     ReadMetabolites { path: String, project_id: u64 },
@@ -1910,6 +1913,40 @@ async fn peaks_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -
     for (a, b) in &pairs { mk(&mut edges, *a as u64 + 2, *b as u64 + 2, BiologyEdgeType::AssociatedWith, "coordinates overlap"); }
     let counts = serde_json::json!({ "peaks": list.len(), "overlapping_pairs": pairs.len(), "nodes": nodes.len(), "edges": edges.len(), "unread_lines": unread.iter().map(|(l, why)| serde_json::json!({ "line": l, "reason": why })).collect::<Vec<_>>() });
     finish_table_graph(executor, graph_id, project_id, format!("peaks {path}"), nodes, edges, 1, counts).await
+}
+
+/// Build + persist the graph of one single-cell count matrix (2026-12-16): a scene node, a GeneNode per gene detected in any cell. Cells are NOT nodes (thousands of them are a series): per-cell total counts and
+/// genes detected are carried as one array each on the result; the barcodes ride with them when `barcodes.tsv` is present. Listed gaps are reported, never dropped.
+async fn scrna_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let m = match scrna::parse_mtx(&text) { Ok(m) => m, Err(e) => return fail(format!("{path}: {e}")) };
+    let dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let side = |names: &[&str]| -> Option<Vec<Vec<String>>> { names.iter().find_map(|n| std::fs::read_to_string(dir.join(n)).ok()).map(|t| scrna::sidecar(&t)) };
+    let feats = side(&["features.tsv", "genes.tsv"]); let barcodes = side(&["barcodes.tsv"]);
+    let mut gaps = m.gaps.clone();
+    if feats.is_none() { gaps.push("no features.tsv / genes.tsv beside the matrix (or it is gzip-compressed, which is not decoded here): genes are named by their row number".into()); }
+    if barcodes.is_none() { gaps.push("no barcodes.tsv beside the matrix (or it is gzip-compressed): cells are named by their column number".into()); }
+    let (gs, cs) = scrna::stats(&m); let summary = scrna::summary(&m);
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<BiologyGraphNode> = vec![BiologyGraphNode { node_id: 1, node_type: BiologyNodeType::BiologyScene,
+        content: format!("Single-cell matrix {path}: {} genes x {} cells, {} entries, density {:.6}, total counts {}", m.genes, m.cells, m.entries.len(), summary["density"], summary["total_counts"]),
+        materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/SingleCell/1", project_id, graph_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), "single-cell".into()], ..Default::default() }];
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    for (i, (cells_detected, total)) in gs.iter().enumerate() {
+        if *cells_detected == 0 { continue; }
+        let id = nodes.len() as u64 + 1;
+        let (gid, gname) = feats.as_ref().and_then(|f| f.get(i)).map(|r| (r.first().cloned().unwrap_or_default(), r.get(1).cloned().unwrap_or_default())).unwrap_or_else(|| (format!("row {}", i + 1), String::new()));
+        nodes.push(BiologyGraphNode { node_id: id, node_type: BiologyNodeType::GeneNode, content: format!("Gene {} {} detected in {} of {} cells, total counts {}", gid, gname, cells_detected, m.cells, total),
+            biological_id: Some(if gname.is_empty() { gid } else { gname }), expression_level: Some(*total),
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/SingleCell/{}", project_id, graph_id, id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), "gene".into()], ..Default::default() });
+        let mut properties = HashMap::new(); properties.insert("basis".to_string(), serde_json::json!("a gene row of the matrix")); properties.insert("source".to_string(), serde_json::json!("single-cell matrix"));
+        edges.push(BiologyGraphEdge { edge_id: edges.len() as u64 + 1, from_node: 1, to_node: id, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+    }
+    let counts = serde_json::json!({ "genes": m.genes, "cells": m.cells, "entries": m.entries.len(), "genes_detected": nodes.len() - 1, "summary": summary,
+        "per_cell_total_counts": cs.iter().map(|x| x.1).collect::<Vec<_>>(), "per_cell_genes_detected": cs.iter().map(|x| x.0).collect::<Vec<_>>(),
+        "barcodes": barcodes.map(|b| b.into_iter().map(|r| r.into_iter().next().unwrap_or_default()).collect::<Vec<_>>()), "gaps": gaps });
+    finish_table_graph(executor, graph_id, project_id, format!("single-cell matrix {path}"), nodes, edges, 1, counts).await
 }
 
 /// Build + persist the graph of one metabolite assignment table (2026-12-14).
@@ -3730,6 +3767,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
         BiologyModalityAction::ReadSbml { path, project_id } => Ok(sbml_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadGmt { path, project_id } => Ok(gmt_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadPeaks { path, project_id } => Ok(peaks_graph(&executor, &path, project_id).await),
+        BiologyModalityAction::ReadSingleCellMatrix { path, project_id } => Ok(scrna_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadMetabolites { path, project_id } => Ok(metabolites_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadBioPax { path, project_id } => Ok(biopax_graph(&executor, &path, project_id).await),
 

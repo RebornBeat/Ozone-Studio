@@ -2773,7 +2773,7 @@ async fn create_graph(
 ) -> Result<AudioGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("chords", "Chord"), ("audio_events", "Event")]);
-    let supplied = supplied_records::records(&analysis, &["bit_depth", "audio_events", "energy_curve", "genre", "instruments", "melody", "valence_curve", "absent", "loudness_lufs", "metadata", "chords", "quality", "dynamic_range_db"]);
+    let supplied = supplied_records::records(&analysis, &["bit_depth", "audio_events", "energy_curve", "genre", "instruments", "valence_curve", "absent", "loudness_lufs", "metadata", "chords", "quality", "dynamic_range_db"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -2993,6 +2993,29 @@ async fn create_graph(
                 properties: HashMap::new(),
             });
 
+            node_id_counter += 1;
+        }
+    }
+
+    // 2026-12-16: MELODY. Every note event is a Note node (a note is a discrete event with its own time span, not a sample of a series); the melody's contour and pitch range are properties of the
+    // audio root node. The melody left the whole-record supplied list in the same edit (field by field: notes -> Note nodes, contour + pitch_range -> root properties), so nothing is dropped and nothing is doubled.
+    if let Some(mel) = analysis.music_analysis.as_ref().and_then(|m| m.melody.as_ref()) {
+        if let Some(root) = nodes.iter_mut().find(|n| n.node_id == audio_node_id) {
+            root.properties.insert("melody_contour".to_string(), serde_json::json!(mel.contour));
+            root.properties.insert("melody_pitch_range".to_string(), serde_json::json!(mel.pitch_range));
+        }
+        for note in &mel.notes {
+            let note_node_id = node_id_counter;
+            nodes.push(AudioGraphNode {
+                node_id: note_node_id,
+                node_type: AudioNodeType::Note,
+                label: note.note_name.clone(),
+                content: format!("{} (MIDI {}) {:.3}s for {:.3}s, velocity {}", note.note_name, note.midi_note, note.start_time, note.duration, note.velocity),
+                time_range: Some(TimeRange { start: note.start_time, end: note.start_time + note.duration }),
+                properties: HashMap::from([("midi_note".to_string(), serde_json::json!(note.midi_note)), ("velocity".to_string(), serde_json::json!(note.velocity))]),
+                annotations: vec![],
+            });
+            edges.push(AudioGraphEdge { edge_id: edges.len() as u64 + 1, from_node: audio_node_id, to_node: note_node_id, edge_type: AudioEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
             node_id_counter += 1;
         }
     }
