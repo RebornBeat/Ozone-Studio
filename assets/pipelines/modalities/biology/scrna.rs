@@ -77,4 +77,22 @@ mod tests {
     #[test] fn an_index_outside_the_stated_size_is_a_listed_gap_not_counted() { let m = parse_mtx("%%MatrixMarket matrix coordinate integer general\n2 2 2\n1 1 1\n3 1 9\n").unwrap(); assert_eq!(m.entries.len(), 1); assert!(m.gaps.iter().any(|g| g.contains("outside"))); }
     #[test] fn a_pattern_matrix_states_presence_only() { let m = parse_mtx("%%MatrixMarket matrix coordinate pattern general\n2 2 1\n2 1\n").unwrap(); assert!(m.pattern); assert_eq!(m.entries, vec![(1, 0, 1.0)]); }
     #[test] fn a_file_that_is_not_matrix_market_is_named() { assert!(parse_mtx("gene\tcell\n").is_err()); }
+
+    // REAL DATA: the held 10x PBMC 3k filtered matrix (Cell Ranger, hg19; 7,621,991-byte archive fetched through the gate from cf.10xgenomics.com, sha256 847d6ebd9a1ec9a7...). The expected numbers were computed by an
+    // INDEPENDENT awk pass over the file (a different path from this parser): 32,738 genes x 2,700 cells, 2,286,884 entries, total counts 6,390,631, 16,634 genes detected in at least one cell, all 2,700 cells with
+    // at least one gene, no non-integer count, cell 1: 781 genes and 2,421 counts. The header states the entry count: the reader must find exactly that many, and no gap.
+    const REAL: &str = "/home/rebornbeat/ozone-data/real/bio/10x/pbmc3k/filtered_gene_bc_matrices/hg19/matrix.mtx";
+    #[test] fn the_real_pbmc3k_matrix_reads_every_entry_it_declares_with_no_gap() {
+        let Ok(t) = std::fs::read_to_string(REAL) else { return }; let m = parse_mtx(&t).unwrap();
+        assert_eq!((m.genes, m.cells, m.entries.len()), (32738, 2700, 2_286_884)); assert!(m.gaps.is_empty(), "{:?}", &m.gaps[..m.gaps.len().min(3)]);
+    }
+    #[test] fn the_real_matrix_totals_match_the_independent_awk_pass() {
+        let Ok(t) = std::fs::read_to_string(REAL) else { return }; let m = parse_mtx(&t).unwrap(); let s = summary(&m);
+        assert_eq!(s["total_counts"], 6_390_631.0); assert_eq!(s["genes_detected_in_any_cell"], 16634.0); assert_eq!(s["cells_with_any_gene"], 2700.0);
+        let (_, c) = stats(&m); assert_eq!(c[0], (781, 2421.0));
+    }
+    #[test] fn the_real_features_file_has_one_row_per_gene_and_the_first_is_the_documented_one() {
+        let Ok(t) = std::fs::read_to_string("/home/rebornbeat/ozone-data/real/bio/10x/pbmc3k/filtered_gene_bc_matrices/hg19/genes.tsv") else { return };
+        let f = sidecar(&t); assert_eq!(f.len(), 32738); assert_eq!(f[0], vec!["ENSG00000243485".to_string(), "MIR1302-10".to_string()]);
+    }
 }

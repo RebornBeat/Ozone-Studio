@@ -37,6 +37,7 @@ mod judge; // yes/no strength-N judgement sites
 mod link_handler;
 mod segy;   // 2026-12-16: native SEG-Y reader (headers, trace walk, gaps listed)
 mod kmall;  // 2026-12-16: native Kongsberg KMALL datagram reader (counted, not decoded)
+mod pd0;    // 2026-12-16: native Teledyne RDI PD0 ADCP reader (layout from the manufacturer's manual; checksum verified on a real file)
 mod xtf;    // 2026-12-16: native XTF header + packet reader (counted, not decoded)
 mod ek80;   // 2026-12-14: native Simrad EK80 .raw reader
 
@@ -341,6 +342,9 @@ pub struct SonarStatedLinks {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SonarAnalysisResult {
     pub analysis_id: u64,
+    /// 2026-12-16: a PD0 ADCP file read whole (fixed leader, per-ensemble variable leader, velocity / correlation / echo / percent-good arrays, gaps); carried to the graph as a record
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adcp: Option<serde_json::Value>,
 
     // SONAR PARAMETERS
     pub primary_frequency_hz: f32,
@@ -1409,7 +1413,7 @@ async fn create_graph(
 ) -> SonarModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("subsurface_features", "SubsurfaceFeatureNode")]);
-    let supplied = supplied_records::records(&analysis, &["sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
+    let supplied = supplied_records::records(&analysis, &["adcp", "sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SonarGraphNode> = Vec::new();
@@ -2013,15 +2017,18 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                 };
                 if let Some(path) = path_of {
                     let ext = std::path::Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                    let mut adcp_value: Option<serde_json::Value> = None;
                     let read_out: Option<Result<(String, Vec<String>), String>> = match ext.as_str() {
                         "kmall" => Some(kmall::read(&path).map(|r| kmall::describe(&r))),
                         "xtf" => Some(xtf::read(&path).map(|r| xtf::describe(&r))),
                         "sgy" | "segy" => Some(segy::read(&path).map(|r| segy::describe(&r))),
+                        // 2026-12-16: PD0 (.000 / .001 ... / .pd0): decoded, the whole read value carried on the analysis (`adcp`) so it reaches the graph as a record
+                        "pd0" | "000" | "001" | "002" | "003" => Some(std::fs::read(&path).map_err(|e| format!("{path}: {e}")).and_then(|b| pd0::read(&b)).map(|v| { let (d, n) = pd0::describe(&v); adcp_value = Some(v); (d, n) })),
                         _ => None,
                     };
                     if let Some(res) = read_out {
                         return Ok(match res {
-                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, ..Default::default() }), ..Default::default() },
+                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, ..Default::default() }), ..Default::default() },
                             Err(e) => SonarModalityOutput { success: false, error: Some(e), ..Default::default() },
                         });
                     }
