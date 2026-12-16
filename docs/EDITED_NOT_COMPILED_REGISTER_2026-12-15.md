@@ -34,3 +34,5 @@ scripts/build-pipelines.sh (OZONE_BUILD_ALL, OZONE_BUILD_JOBS), scripts/package-
 4. `scripts/package-release.sh` then `scripts/release-check.sh dist/ozone-studio-<ver>-linux-x64.tar.gz`.
 5. Restart the operator's host from the REPO ROOT (`./target/release/ozone-studio`), never from target/release (second data store).
 6. Re-run the audits: pass_graph.py, flat_records.py, graph_coverage.py, node_type_catalogue.py and the sweeps listed in FINDINGS_AND_PASS_METHOD_2026-12-14.md.
+
+| 2026-12-16 | chemistry/structure.rs (new), molparse.rs (atom_classes, `map:n` label), main.rs (structure field, 5 node types, DistanceTo edge, graph block, reaction centres) | call sites 181-185 | cargo test chemistry via tools/calibration/rebuild_modalities.sh chemistry (17 new definition tests); then known-answer judge measurement is NOT applicable (definition-based nominations) except identity of tautomer records (identity_equivalence) |

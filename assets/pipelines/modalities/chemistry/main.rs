@@ -17,6 +17,7 @@
 //! - Edges: Contains, BondedTo, ReactsWith, Produces, CatalyzedBy
 
 mod smarts;       // 2026-12-15: native SMARTS subset (atoms, bonds, branches; no ring closures, no recursion)
+mod structure;    // 2026-12-16: stereocentres, tautomer sites, fragments, pharmacophore features, reaction centres (call sites 181-185)
 mod crippen;      // 2026-12-15: Wildman-Crippen logP and molar refractivity from the published table
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -336,6 +337,9 @@ pub struct MoleculeAnalysis {
     pub functional_groups: Vec<FunctionalGroup>,
     /// Stereochemistry information
     pub stereochemistry: Option<Stereochemistry>,
+    /// 2026-12-16: stereocentres, double-bond stereo, tautomer sites, fragments, pharmacophore features (structure.rs); absent for formula-only input
+    #[serde(default)]
+    pub structure: Option<structure::StructureFeatures>,
     /// Computed properties
     pub properties: MolecularProperties,
     /// 3D structure (if generated)
@@ -879,6 +883,16 @@ pub enum ChemistryNodeType {
     Reaction,
     Pathway,
     Property,
+    /// a tetrahedral atom with four constitutionally different substituents (structure.rs; the parity is the one the file states)
+    Stereocentre,
+    /// a double bond whose two ends each carry two different substituents (cis / trans as stated)
+    StereoBond,
+    /// a 1,3-prototropic candidate H-D-M=A (a nomination; identity of two records is the identity_equivalence judge's)
+    TautomerSite,
+    /// a connected component of a multi-component record (salt, solvate, mixture)
+    Fragment,
+    /// a donor, acceptor, aromatic ring or formal charge (a definition-based nomination; relevance to a target is not judged here)
+    PharmacophoreFeature,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -913,6 +927,8 @@ pub enum ChemistryEdgeType {
     BridgedWith,
     /// a functional group attached to a ring
     SubstituentOn,
+    /// measured distance between two pharmacophore features (angstrom, from the file's coordinates)
+    DistanceTo,
     // Reaction
     ReactsWith,
     Produces,
@@ -1334,6 +1350,7 @@ fn analysis_from_formula(
         rings: vec![],
         functional_groups: vec![],
         stereochemistry: None,
+        structure: None,
         properties: MolecularProperties { heavy_atom_count: heavy, ..MolecularProperties::default() },
         structure_3d: None,
         drug_likeness: None,
@@ -1553,6 +1570,7 @@ fn analysis_from_parsed(
         rings: molparse::sssr(mol.atoms.len(), &mol.bonds).into_iter().enumerate().map(|(ri, ra)| Ring { ring_id: format!("ring{ri}"), size: ra.len(), is_aromatic: ra.iter().all(|&a| mol.atoms[a].aromatic), atoms: ra, name: None }).collect(),
         functional_groups,
         stereochemistry: None,
+        structure: Some(structure::features(mol)),
         properties,
         structure_3d,
         drug_likeness: None,
@@ -1718,7 +1736,7 @@ async fn analyze_reaction(
     if compute_thermodynamics {
         notes.push("thermodynamics and kinetics not computed: need computed or experimental data".to_string());
     }
-    notes.push("atom mapping, reaction centres and reaction class are not computed".to_string());
+    notes.push("reaction class is not computed".to_string());
 
     let side = |list: &[MoleculeData]| -> Result<(std::collections::BTreeMap<String, u32>, bool), String> {
         let mut total: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
@@ -1771,6 +1789,18 @@ async fn analyze_reaction(
             }
         }
     };
+    // 2026-12-16 (call site 185): atom mapping and reaction centres from the atom-map numbers the reaction SMILES STATES ([CH3:1]); none stated = none computed (a mapping by maximum common
+    // substructure would be nominated and judged, never assumed). reaction_centers holds the MAP NUMBERS of the atoms whose set of bonds differs between the sides.
+    let (mapping, centres) = {
+        let parse = |list: &[MoleculeData]| -> Option<Vec<molparse::ParsedMol>> { list.iter().map(|m| match m { MoleculeData::SMILES(s) => molparse::parse_smiles(s).ok(), _ => None }).collect() };
+        match (parse(&reaction.reactants), parse(&reaction.products)) {
+            (Some(r), Some(p)) => match structure::reaction_centres(&r, &p) {
+                Some((c, m)) => { notes.push("reaction centres are atom-map numbers of atoms whose bonds change, from the maps the reaction SMILES states".to_string()); (Some(m.into_iter().map(|(rm, ra, pm, pa)| AtomMapping { reactant_molecule: rm, reactant_atom: ra, product_molecule: pm, product_atom: pa }).collect::<Vec<_>>()), c.into_iter().map(|n| n as usize).collect::<Vec<usize>>()) }
+                None => { notes.push("atom mapping and reaction centres not computed: the reaction states no atom-map numbers".to_string()); (None, vec![]) }
+            },
+            _ => { notes.push("atom mapping and reaction centres not computed: a species is not a SMILES".to_string()); (None, vec![]) }
+        }
+    };
     Ok(ReactionAnalysis {
         reaction_id: format!("rxn_{}", generate_graph_id()),
         reaction_smiles,
@@ -1778,11 +1808,11 @@ async fn analyze_reaction(
         reaction_type: ReactionType::Unknown,
         is_balanced,
         balanced_equation: balanced,
-        atom_mapping: None,
+        atom_mapping: mapping,
         mechanism: None,
         thermodynamics: None,
         kinetics: None,
-        reaction_centers: vec![],
+        reaction_centers: centres,
         balance_determined,
         notes,
     })
@@ -2108,6 +2138,43 @@ async fn create_graph(
             edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
         };
         for (fg_id, fg_atoms) in &fg_nodes { for a in fg_atoms { if *a < n_atoms { add_edge(&mut edges, atom_node(*a), *fg_id, ChemistryEdgeType::PartOf, "atom of the group"); } } }
+        // ── STRUCTURE THE DEFINITIONS IMPLY (2026-12-16, call sites 181-185; structure.rs): stereocentres, stereo double bonds, tautomer sites, fragments, pharmacophore features ──
+        // Each is a NOMINATION by a definition on the parsed graph; the stated parity / cis-trans is the file's, never computed; nothing here is a judgement about relevance.
+        if let Some(st) = &molecule.structure {
+            let pj = |v: serde_json::Result<Value>| v.unwrap_or(Value::Null);
+            for c in &st.stereocentres {
+                let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Stereocentre, format!("Stereocentre {}{}", c.element, c.atom), format!("tetrahedral {} atom {}: four constitutionally different substituents{}", c.element, c.atom, c.stated_parity.as_ref().map(|p| format!("; the file states parity {p}")).unwrap_or_else(|| "; the file states no parity".into())), HashMap::from([("atom".to_string(), Value::from(c.atom)), ("substituents".to_string(), pj(serde_json::to_value(&c.substituents))), ("has_hydrogen".to_string(), Value::from(c.has_hydrogen)), ("stated_parity".to_string(), pj(serde_json::to_value(&c.stated_parity)))]));
+                add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stereocentre of the molecule");
+                if c.atom < n_atoms { add_edge(&mut edges, atom_node(c.atom), id, ChemistryEdgeType::PartOf, "the stereocentre is this atom"); }
+            }
+            if !st.stated_marks_off_definition.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("stated_chirality_marks_off_definition".to_string(), pj(serde_json::to_value(&st.stated_marks_off_definition))); } }
+            for b in &st.double_bond_stereo {
+                let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::StereoBond, format!("Stereo double bond {}={}", b.a, b.b), format!("double bond {}={} with two different substituents on each end{}", b.a, b.b, b.stated.as_ref().map(|x| format!("; the file states {x}")).unwrap_or_else(|| "; the file states no configuration".into())), HashMap::from([("atoms".to_string(), pj(serde_json::to_value([b.a, b.b]))), ("stated".to_string(), pj(serde_json::to_value(&b.stated)))]));
+                add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stereo double bond of the molecule");
+                for x in [b.a, b.b] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "end of the double bond"); } }
+            }
+            for t in &st.tautomer_sites {
+                let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::TautomerSite, format!("Tautomer site ({})", t.kind), format!("H on atom {} could shift to atom {} across atom {} ({}){}", t.donor, t.acceptor, t.middle, t.kind, if t.degenerate == Some(true) { "; the move gives the same compound" } else { "" }), HashMap::from([("donor".to_string(), Value::from(t.donor)), ("middle".to_string(), Value::from(t.middle)), ("acceptor".to_string(), Value::from(t.acceptor)), ("kind".to_string(), Value::from(t.kind.clone())), ("degenerate".to_string(), pj(serde_json::to_value(&t.degenerate))), ("status".to_string(), Value::from("nominated by the 1,3-prototropic definition; whether two records are the same compound is the identity_equivalence judge's"))]));
+                add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "tautomer site of the molecule");
+                for x in [t.donor, t.middle, t.acceptor] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "atom of the site"); } }
+            }
+            if st.fragments.len() > 1 {
+                for f in &st.fragments {
+                    let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Fragment, format!("Fragment {}", f.formula.clone().unwrap_or_else(|| format!("{} heavy atoms", f.heavy_atoms))), format!("component of {} atoms, net charge {:+}{}", f.atoms.len(), f.net_charge, if f.nominated_parent { " (nominated parent: most heavy atoms)" } else { "" }), HashMap::from([("atoms".to_string(), pj(serde_json::to_value(&f.atoms))), ("net_charge".to_string(), Value::from(f.net_charge)), ("heavy_atoms".to_string(), Value::from(f.heavy_atoms)), ("formula".to_string(), pj(serde_json::to_value(&f.formula))), ("nominated_parent".to_string(), Value::from(f.nominated_parent))]));
+                    add_edge(&mut edges, id, mol_node_id, ChemistryEdgeType::PartOf, "a component of the record");
+                    for x in &f.atoms { if *x < n_atoms { add_edge(&mut edges, atom_node(*x), id, ChemistryEdgeType::PartOf, "atom of the fragment"); } }
+                }
+            }
+            let mut feat_ids: Vec<u64> = Vec::new();
+            for f in &st.features {
+                let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::PharmacophoreFeature, format!("{} {:?}", f.kind, f.atoms), format!("{} on atom(s) {:?}", f.kind, f.atoms), HashMap::from([("kind".to_string(), Value::from(f.kind.clone())), ("atoms".to_string(), pj(serde_json::to_value(&f.atoms))), ("centre_angstrom".to_string(), pj(serde_json::to_value(&f.centre)))]));
+                feat_ids.push(id);
+                add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "feature of the molecule");
+                for x in &f.atoms { if *x < n_atoms { add_edge(&mut edges, atom_node(*x), id, ChemistryEdgeType::PartOf, "atom of the feature"); } }
+            }
+            for (x, y, d) in &st.feature_distances { if let (Some(&a), Some(&b)) = (feat_ids.get(*x), feat_ids.get(*y)) { let mut properties = HashMap::new(); properties.insert("distance_angstrom".to_string(), Value::from(*d)); properties.insert("basis".to_string(), Value::from("measured between the features' centres from the file's coordinates")); edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: ChemistryEdgeType::DistanceTo, weight: 1.0, properties }); } }
+            if !st.notes.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("structure_notes".to_string(), pj(serde_json::to_value(&st.notes))); } }
+        }
         // rings: the minimum cycle basis; aromaticity is the Hückel rule's NOMINATION, judged where the rule leans on an assumption (a charged ring atom, S / P / Se / As past its lowest valence)
         let mut ring_nodes: Vec<(u64, Vec<usize>)> = Vec::new();
         for ring in &molecule.rings {

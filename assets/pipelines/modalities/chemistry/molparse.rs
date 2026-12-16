@@ -952,7 +952,9 @@ fn parse_bracket(body: &[char], stereo_seen: &mut bool) -> Result<PAtom, String>
     if i < body.len() && body[i] != ':' {
         return Err(format!("unsupported content in bracket atom: '{}'", body[i..].iter().collect::<String>()));
     }
-    Ok(PAtom { element: sym, charge, isotope: iso, pos: None, aromatic: arom, implicit_h: Some(h), label: None, partial: None })
+    // 2026-12-16: the atom-map number a reaction SMILES states ("[CH3:1]") is kept as the label "map:1" (it used to be read and discarded); structure::reaction_centres reads it
+    let label = if i < body.len() && body[i] == ':' { let d: String = body[i + 1..].iter().collect(); d.parse::<u32>().ok().map(|n| format!("map:{n}")) } else { None };
+    Ok(PAtom { element: sym, charge, isotope: iso, pos: None, aromatic: arom, implicit_h: Some(h), label, partial: None })
 }
 
 // ----------------------------------------------------------------------------
@@ -1494,6 +1496,13 @@ fn wl_refine(g: &HeavyGraph) -> Vec<u64> {
         if distinct(&col) == before { break; }
     }
     col
+}
+/// Per atom (same indices as `m.atoms`): the Weisfeiler-Lehman colour class of a heavy atom, None for an explicit hydrogen. Different classes PROVE different constitution (2026-12-16).
+pub fn atom_classes(m: &ParsedMol) -> Vec<Option<u64>> {
+    let g = heavy_graph(m); let c = wl_refine(&g);
+    let mut out = vec![None; m.atoms.len()];
+    for (k, &i) in g.keep.iter().enumerate() { out[i] = Some(c[k]); }
+    out
 }
 /// Order-independent constitution key of a parsed molecule (a CANDIDATE identity — confirm with `same_molecule`).
 pub fn identity_key(m: &ParsedMol) -> String {
