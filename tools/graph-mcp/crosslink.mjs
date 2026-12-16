@@ -129,6 +129,60 @@ export async function crosslink(input) {
       edges.push({ from_node: 1, to_node: id, edge_type: "Contains" });
     }
   }
+  // SHARED-SOURCE passes (2026-12-16, step A): a RELATIVE clock is valid evidence exactly when both records state the SAME source identity (one clock domain): a keyframe extracted from a video is on the video's own
+  // clock; a decoded BCI command and a controller input of one session are on that session's clock; a service port is an identity, not a time. Each pass NOMINATES from STATED properties only (the producing
+  // tool must write the provenance: source_video / source_hash, session_id, port(s)); a record that states a time but no source (or the reverse) is listed `not_verifiable`, never linked by default.
+  const nominate = async (x, y, h, nominator, question, ctx, extra) => {
+    let verdict = { judged: false, why: "judge switched off by the caller" };
+    if (judge) verdict = await judgeLink("relationship_judgement", question, `A: ${brief(x, A.g)}\nB: ${brief(y, B.g)}\n${ctx}`);
+    if (verdict.judged && !verdict.yes) { rejected.push({ handle: h, a: `${x.node_type} ${x.name}`, b: `${y.node_type} ${y.name}` }); return; }
+    if (verdict.judged) yes++; else unjudged.push({ handle: h, why: verdict.why });
+    const id = nodes.push({ node_type: "Link", name: h, content: `${A.g.kind}:${x.node_type} "${x.name}" ~ ${B.g.kind}:${y.node_type} "${y.name}" (${nominator})`, properties: { handle: h, nominator, a_node: x.node_id, a_type: x.node_type, a_name: x.name, b_node: y.node_id, b_type: y.node_type, b_name: y.name, judged: verdict.judged, ...extra, ...(rule ? { relationship: rule.type, relationship_from: rule.swap ? "b" : "a" } : {}) } });
+    edges.push({ from_node: 1, to_node: id, edge_type: "Contains" }); shared++;
+  };
+  const num1 = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const relTime = (n) => { const p = n.properties ?? {}, tr = n.time_range ?? p.time_range; const s0 = num1(tr?.start) ?? num1(p.start_time) ?? num1(p.time_s) ?? num1(p.timestamp_s) ?? num1(p.frame_time_s); if (s0 == null) return null; const e0 = num1(tr?.end) ?? num1(p.end_time) ?? s0; return [s0, Math.max(s0, e0)]; };
+  const gap = (a, b) => Math.max(0, Math.max(a[0], b[0]) - Math.min(a[1], b[1]));
+  const notShared = []; let shared = 0;
+  const pair = (m1, m2) => { const ms = (g, set) => set.includes(g.modality); return ms(A.g, m1) && ms(B.g, m2) ? [A, B, false] : ms(B.g, m1) && ms(A.g, m2) ? [B, A, true] : null; };
+  // (1) a video scene / frame / shot and an image keyframe taken from that video: the image states its source (source_video = the video's file name or hash) and its own timestamp on the video's clock
+  const vi = pair(["video"], ["image"]);
+  if (vi) {
+    const [V, I] = vi; const vname = norm(path.basename(String(V.g.subject ?? "")).replace(/\.[^.]+$/, ""));
+    const vh = new Set(V.g.nodes.flatMap((n) => [n.properties?.sha256, n.properties?.content_hash, n.properties?.file_hash].filter(Boolean).map(norm)));
+    const fps = V.g.nodes.map((n) => num1(n.properties?.fps)).find((x) => x != null);
+    for (const y of I.g.nodes) {
+      const sv = norm(String(y.properties?.source_video ?? y.properties?.source_hash ?? "")); if (!sv) continue;
+      if (!(vh.has(sv) || (vname.length >= 2 && (sv === vname || sv.endsWith(vname))))) continue;
+      const ty = relTime(y); if (!ty) { notShared.push({ b: `${y.node_type} ${y.name}`, why: "the image names its source video but states no timestamp" }); continue; }
+      const tol = fps ? 1 / fps : 0;
+      for (const x of V.g.nodes) { if (!/frame|scene|shot/i.test(String(x.node_type))) continue; const tx = relTime(x); if (!tx || gap([ty[0] - tol, ty[1] + tol], tx) > 0) continue;
+        const [xa, ya, gx, gy] = V === A ? [x, y, A, B] : [y, x, A, B];
+        await nominate(xa, ya, `kf:${xa.node_id}-${ya.node_id}`, "shared-source-clock: keyframe of the video", `Is the image record the keyframe of this video moment? Nominated because the image states its source video and its timestamp falls inside the video record's stated time span (tolerance one frame period when fps is stated).`, `video span (s): ${tx.join("..")}; image timestamp (s): ${ty.join("..")}; fps: ${fps ?? "not stated"}`, { source: "video", time_video: tx, time_image: ty }); }
+    }
+  }
+  // (2) a decoded BCI command and a controller input of the SAME stated session, within the STATED latency window (never an assumed one)
+  const bk = pair(["bci", "BCI"], ["kinematics", "control"]);
+  if (bk) {
+    const [Bc, K] = bk;
+    for (const x of Bc.g.nodes) { const sx = x.properties?.session_id; if (sx == null) continue; const tx = relTime(x); if (!tx) { notShared.push({ a: `${x.node_type} ${x.name}`, why: "a session id but no time" }); continue; }
+      for (const y of K.g.nodes) { if (y.properties?.session_id !== sx) continue; const ty = relTime(y); if (!ty) continue;
+        const w = num1(x.properties?.latency_window_s) ?? num1(y.properties?.latency_window_s);
+        if (w == null) { notShared.push({ a: `${x.node_type} ${x.name}`, b: `${y.node_type} ${y.name}`, why: "same session, but no latency window is stated: none is assumed" }); continue; }
+        if (gap(tx, ty) > w) continue;
+        const [xa, ya] = Bc === A ? [x, y] : [y, x];
+        await nominate(xa, ya, `cmd:${xa.node_id}-${ya.node_id}`, "shared-source-clock: command and controller input of one session", `Is the controller input the effect of the decoded BCI command? Nominated because both state session ${sx} and their times lie within the stated latency window of ${w} s.`, `command (s): ${tx.join("..")}; input (s): ${ty.join("..")}; stated window: ${w} s`, { session_id: sx, latency_window_s: w }); } }
+  }
+  // (3) a network service port and the code that implements it: an identity match, not a time: the code STATES the port (a `ports` property) or names it beside listen / bind / port in its own text
+  const nc = pair(["network"], ["code"]);
+  if (nc) {
+    const [N, Cg] = nc;
+    for (const x of N.g.nodes) { const port = num1(x.properties?.port) ?? num1(x.properties?.local_port) ?? num1(x.properties?.dst_port); if (port == null || port < 1 || port > 65535) continue;
+      const re = new RegExp(`\\b(listen|bind|port|serve)\\w*[^\\n]{0,40}\\b${port}\\b`, "i");
+      for (const y of Cg.g.nodes) { const ps = [].concat(y.properties?.ports ?? y.properties?.port ?? []).map(Number); const stated = ps.includes(port); const named = !stated && re.test(String(y.content ?? "")); if (!stated && !named) continue;
+        const [xa, ya] = N === A ? [x, y] : [y, x];
+        await nominate(xa, ya, `port:${port}:${xa.node_id}-${ya.node_id}`, `shared-identity: service port ${port}`, `Does this code implement the service listening on port ${port}? Nominated because the code ${stated ? "states" : "names beside listen / bind / port"} that port.`, `port: ${port}; basis: ${stated ? "stated ports property" : "text match beside listen / bind / port"}`, { port, basis: stated ? "stated" : "text" }); } }
+  }
   // SPATIOTEMPORAL pass: only a geospatial graph against a sensor graph (the region the sensor looked at), stated absolute time AND stated position on both sides
   const notVerifiable = []; let spatiotemporal = 0;
   if ((A.g.modality === "geospatial" && SENSORS.has(B.g.modality)) || (B.g.modality === "geospatial" && SENSORS.has(A.g.modality))) {
@@ -149,7 +203,7 @@ export async function crosslink(input) {
   // the TYPED container edge needs at least one link the judge CONFIRMED; nominated-only links give the plain RelatedTo edge
   const typed = rule && yes > 0 ? rule.type : null;
   const out = { typed_relationship: typed, graph_a: { id: a, kind: A.g.kind, subject: A.g.subject, handles: ha.m.size }, graph_b: { id: b, kind: B.g.kind, subject: B.g.subject, handles: hb.m.size }, links, judged_yes: yes, rejected_by_judge: rejected, nominated_unjudged: unjudged.length, unjudged_reasons: [...new Set(unjudged.map((u) => u.why))], skipped_handles: ha.skipped + hb.skipped,
-    not_verifiable_spatiotemporal: notVerifiable, spatiotemporal_links: spatiotemporal,
+    not_verifiable_spatiotemporal: notVerifiable, spatiotemporal_links: spatiotemporal, shared_source_links: shared, not_verifiable_shared_source: notShared,
     not_computed: ["geometric correspondence (a shared name is not proof the shapes match; compare bbox/volume with mesh_study/cad_study)", "fuzzy / translated names", "positional alignment between CAD and PCB coordinate frames", "STEP C (resolving a CrossModalRef placeholder node inside a recorded graph to its target) is NOT done: the Link nodes of the CrossLink graph carry both node ids and both containers get the typed edge, but the recorded graph files themselves are not rewritten", "time-based nominators (a video frame at a timestamp = an image keyframe; sensor coordinates and time inside a region) need each modality's own stated time / position properties and are NOT built here"] };
   if (input.record !== false) {
     const rec = await recordGraph({ modality: "crosslink", kind: "crosslink", subject: `${A.g.subject}+${B.g.subject}`, nodes, edges, summary: [`CrossLink ${A.g.kind}(${a}) <-> ${B.g.kind}(${b}): ${links} exact-handle links.`] });
