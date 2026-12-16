@@ -1329,7 +1329,16 @@ async fn analyze_image(
     _analyze_composition: bool,
 ) -> Result<ImageAnalysisResult, String> {
     let bytes = load_image_data(image_data).await?;
-    analyze_image_bytes(&bytes, analyze_colors)
+    let mut res = analyze_image_bytes(&bytes, analyze_colors)?;
+    // 2026-12-16 PROVENANCE: a frame cut out of a video by tools/video-keyframes/extract_keyframes.mjs has a sidecar `<file>.provenance.json` stating its source video (name and sha256), its timestamp on that
+    // video's own clock and the video's fps. Those STATED values are carried into the metadata (and from there onto the root node) so the cross-modal keyframe nominator can link the frame to its video moment.
+    // Nothing is guessed from the file name; no sidecar = no provenance stated.
+    if let ImageData::FilePath(p) = image_data {
+        if let Ok(t) = std::fs::read_to_string(format!("{p}.provenance.json")) {
+            if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&t) { for k in ["source_video", "source_hash", "timestamp_s", "fps"] { if let Some(v) = m.get(k) { res.metadata.insert(k.to_string(), v.clone()); } } }
+        }
+    }
+    Ok(res)
 }
 
 /// Pure core of `analyze_image` (testable without async / files).
@@ -1874,6 +1883,7 @@ async fn create_graph(
                 Value::from(analysis.color_space.clone()),
             );
             props.insert("bit_depth".to_string(), Value::from(analysis.bit_depth));
+            for k in ["source_video", "source_hash", "timestamp_s", "fps"] { if let Some(v) = analysis.metadata.get(k) { props.insert(k.to_string(), v.clone()); } }   // stated provenance of a video keyframe (2026-12-16)
             // Geometry (docs/SPATIAL_GEOMETRY_LAYER.md): the image is a pixel grid
             // in frame "image-px"; the host reads attributes.geom/frame.
             if let Some(g) = analysis.metadata.get("geom") {

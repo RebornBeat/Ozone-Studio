@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
+mod ports;     // 2026-12-16: listening ports the code STATES (producer provenance for the service-port <-> code cross-modal link)
 mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
 mod jvmgo;     // 2026-12-13: native definitions for Java, Go and Kotlin
 mod jsflow;    // 2026-12-02: native JS / TS tokenizer + data flow (the counterpart of pysyn's scan_flow)
@@ -1982,6 +1983,9 @@ pub struct CodeAnalysisResult {
     pub entry_points: Vec<String>,
     #[serde(default)]
     pub call_sequence: Vec<CallSequenceEntry>,
+    /// 2026-12-16: ports the source text states (ports.rs); absent when none: no framework default is assumed
+    #[serde(default)]
+    pub ports: Vec<u16>,
 }
 
 /// One step of the entry-point-rooted call sequence.
@@ -2852,6 +2856,7 @@ impl CodeModalityPipeline {
             complexity_metrics,
             entry_points,
             call_sequence,
+            ports: { let mut v: Vec<u16> = ports::listening_ports(code).iter().map(|p| p.port).collect(); v.sort(); v.dedup(); v },
         };
         
         CodeModalityOutput {
@@ -4382,6 +4387,7 @@ async fn build_graph_nodes_edges(
             let mut props = HashMap::new();
             props.insert("language".to_string(), serde_json::json!(analysis.language));
             props.insert("line_count".to_string(), serde_json::json!(analysis.line_count));
+            if !analysis.ports.is_empty() { props.insert("ports".to_string(), serde_json::json!(analysis.ports)); }   // 2026-12-16: stated listening ports (the cross-modal service-port link reads this)
             props
         },
     });
@@ -5304,7 +5310,7 @@ mod callgraph_tests {
         let analysis = CodeAnalysisResult {
             language: "python".into(), file_path: Some("app.py".into()), line_count: 7, functions: funcs, classes: vec![], imports, exports: vec![],
             variables: vec![], type_definitions: vec![], comments: vec![], function_calls: calls,
-            complexity_metrics: e.compute_complexity(code, &[]), entry_points: vec![], call_sequence: vec![],
+            complexity_metrics: e.compute_complexity(code, &[]), entry_points: vec![], call_sequence: vec![], ports: vec![],
         };
         let (nodes, edges) = build_graph_nodes_edges(&analysis, false).await;
         assert!(nodes.iter().any(|n| n.name == "util.tokenize"), "external node present");
