@@ -11,7 +11,8 @@
 //! Several shells are listed one by one; nesting (a cavity inside a solid) is not resolved, so no total is claimed. An entry the grammar cannot parse stops the section with a note; nothing is guessed.
 use std::collections::BTreeMap;
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct BSurf { pub kind: String, pub radii: Vec<f64> }
+pub struct BSurf { pub kind: String, pub radii: Vec<f64>, /// 2026-12-16: the surface placement as stated (OCC writes location, Z direction, X direction, Y direction): point and unit Z direction, for plane / cylinder / cone / sphere / torus
+    pub origin: Option<[f64; 3]>, pub axis: Option<[f64; 3]> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct BFace { pub index: usize, pub surface: Option<usize>, pub triangulation: Option<usize>, pub area_mm2_tessellated: Option<f64> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -39,15 +40,22 @@ fn curve3d(k: &mut Tk) -> Option<()> {
         _ => None,
     }
 }
+fn placement(k: &mut Tk, s: &mut BSurf) -> Option<()> {
+    let mut v = [0.0f64; 12];
+    for x in v.iter_mut() { *x = k.f()?; }
+    let n = (v[3] * v[3] + v[4] * v[4] + v[5] * v[5]).sqrt();
+    if n.is_finite() && n > 1e-12 { s.origin = Some([v[0], v[1], v[2]]); s.axis = Some([v[3] / n, v[4] / n, v[5] / n]); }
+    Some(())
+}
 fn surface(k: &mut Tk) -> Option<BSurf> {
     let t = k.u()?;
     let mut s = BSurf::default();
     match t {
-        1 => { s.kind = "PLANE".into(); k.skip(12)?; }
-        2 => { s.kind = "CYLINDRICAL_SURFACE".into(); k.skip(12)?; s.radii.push(k.f()?); }
-        3 => { s.kind = "CONICAL_SURFACE".into(); k.skip(12)?; s.radii.push(k.f()?); k.skip(1)?; }
-        4 => { s.kind = "SPHERICAL_SURFACE".into(); k.skip(12)?; s.radii.push(k.f()?); }
-        5 => { s.kind = "TOROIDAL_SURFACE".into(); k.skip(12)?; s.radii.push(k.f()?); s.radii.push(k.f()?); }
+        1 => { s.kind = "PLANE".into(); placement(k, &mut s)?; }
+        2 => { s.kind = "CYLINDRICAL_SURFACE".into(); placement(k, &mut s)?; s.radii.push(k.f()?); }
+        3 => { s.kind = "CONICAL_SURFACE".into(); placement(k, &mut s)?; s.radii.push(k.f()?); k.skip(1)?; }
+        4 => { s.kind = "SPHERICAL_SURFACE".into(); placement(k, &mut s)?; s.radii.push(k.f()?); }
+        5 => { s.kind = "TOROIDAL_SURFACE".into(); placement(k, &mut s)?; s.radii.push(k.f()?); s.radii.push(k.f()?); }
         6 => { s.kind = "SURFACE_OF_LINEAR_EXTRUSION".into(); k.skip(3)?; curve3d(k)?; }
         7 => { s.kind = "SURFACE_OF_REVOLUTION".into(); k.skip(6)?; curve3d(k)?; }
         8 => { s.kind = "BEZIER_SURFACE".into(); let ur = k.u()?; let vr = k.u()?; let ud = k.u()?; let vd = k.u()?; k.skip((ud + 1) * (vd + 1) * if ur == 1 || vr == 1 { 4 } else { 3 })?; }

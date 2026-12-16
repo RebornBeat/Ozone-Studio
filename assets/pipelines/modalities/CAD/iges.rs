@@ -7,7 +7,8 @@
 //! Units from the G section unit flag (1 inch, 2 mm, 4 ft, 6 m, 10 cm; others reported, treated as mm).
 use std::collections::{BTreeMap, HashMap};
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct IFace { pub de: u64, pub surface: String, pub edges: Vec<(u64, usize)>, pub adjacent: Vec<u64>, pub shell: Option<u64> }
+pub struct IFace { pub de: u64, pub surface: String, pub edges: Vec<(u64, usize)>, pub adjacent: Vec<u64>, pub shell: Option<u64>, /// 2026-12-16: the surface's point (mm) and unit axis / normal, where the surface entity states them and carries no transformation matrix
+    pub placement: Option<([f64; 3], [f64; 3])> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Iges { pub type_counts: BTreeMap<u32, usize>, pub faces: Vec<IFace>, pub vertices: Vec<[f64; 3]>, pub solids: usize, pub unit_to_mm: f64, pub notes: Vec<String> }
 fn sec(l: &str) -> char { l.chars().nth(72).unwrap_or(' ') }
@@ -50,15 +51,30 @@ pub fn read(text: &str) -> Iges {
     let stype = |de: u64| -> String { match ent.get(&de).map(|x| x.0) { Some(190) => "PLANE".into(), Some(192) => "CYLINDRICAL_SURFACE".into(), Some(194) => "CONICAL_SURFACE".into(), Some(196) => "SPHERICAL_SURFACE".into(), Some(198) => "TOROIDAL_SURFACE".into(), Some(128) => "B_SPLINE_SURFACE".into(), Some(120) => "SURFACE_OF_REVOLUTION".into(), Some(122) => "SURFACE_OF_LINEAR_EXTRUSION".into(), Some(t) => format!("type {t}"), None => "missing".into() } };
     let mut vl_off: HashMap<u64, usize> = HashMap::new();
     for (de, (t, _)) in ent.iter().filter(|(_, x)| x.0 == 502) { let _ = t; let v = params(*de); let n = num(&v, 1).unwrap_or(0.0) as usize; vl_off.insert(*de, out.vertices.len()); for i in 0..n { if let (Some(x), Some(y), Some(z)) = (num(&v, 2 + 3 * i), num(&v, 3 + 3 * i), num(&v, 4 + 3 * i)) { out.vertices.push([x * out.unit_to_mm, y * out.unit_to_mm, z * out.unit_to_mm]); } } }
+    // the surface entities that carry a transformation matrix (D field 7): their stated point and axis are NOT in the global frame, so none is taken
+    let transformed: std::collections::HashSet<u64> = (0..d.len()).step_by(2).filter(|k| d[*k].get(48..56).and_then(|x| x.trim().parse::<u64>().ok()).unwrap_or(0) != 0).map(|k| k as u64 + 1).collect();
+    let k_mm = out.unit_to_mm;
+    let tri = |de: u64| -> Option<[f64; 3]> { let v = params(de); Some([num(&v, 1)?, num(&v, 2)?, num(&v, 3)?]) };
+    let placement_of = |sp: u64| -> Option<([f64; 3], [f64; 3])> {
+        let kind = ent.get(&sp).map(|x| x.0)?;
+        if !matches!(kind, 190 | 192 | 194 | 196 | 198) || transformed.contains(&sp) { return None; }
+        let p = params(sp);
+        let o = tri(ptr(&p, 1)?)?;
+        let axis_at = match kind { 190 | 192 | 194 => 2, 196 => 3, _ => 2 };
+        // an omitted axis pointer is the Z direction
+        let a = match ptr(&p, axis_at) { Some(d) if d != 0 => tri(d)?, _ => [0.0, 0.0, 1.0] };
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        (n.is_finite() && n > 1e-12).then(|| ([o[0] * k_mm, o[1] * k_mm, o[2] * k_mm], [a[0] / n, a[1] / n, a[2] / n]))
+    };
     let mut shell_of: HashMap<u64, u64> = HashMap::new();
     for (de, _) in ent.iter().filter(|(_, x)| x.0 == 514) { let v = params(*de); let n = num(&v, 1).unwrap_or(0.0) as usize; for i in 0..n { if let Some(f) = ptr(&v, 2 + 2 * i) { shell_of.insert(f, *de); } } }
     out.solids = ent.values().filter(|x| x.0 == 186).count();
     for (de, _) in ent.iter().filter(|(_, x)| x.0 == 510) {
         let v = params(*de); let surf = ptr(&v, 1).map(stype).unwrap_or_else(|| "missing".into()); let nl = num(&v, 2).unwrap_or(0.0) as usize; let mut edges = Vec::new();
         for li in 0..nl { if let Some(lp) = ptr(&v, 4 + li) { let lv = params(lp); let ne = num(&lv, 1).unwrap_or(0.0) as usize; let mut k = 2; for _ in 0..ne { let typ = num(&lv, k).unwrap_or(0.0); let el = ptr(&lv, k + 1); let ndx = num(&lv, k + 2).unwrap_or(0.0) as usize; let kk = num(&lv, k + 4).unwrap_or(0.0) as usize; if typ == 0.0 { if let Some(e) = el { edges.push((e, ndx)); } } k += 5 + 2 * kk; } } }
-        out.faces.push(IFace { de: *de, surface: surf, edges, adjacent: vec![], shell: shell_of.get(de).copied() });
+        let placement = ptr(&v, 1).and_then(placement_of); out.faces.push(IFace { de: *de, surface: surf, edges, adjacent: vec![], shell: shell_of.get(de).copied(), placement });
     }
-    if out.faces.is_empty() { for (de, _) in ent.iter().filter(|(_, x)| x.0 == 144) { let v = params(*de); out.faces.push(IFace { de: *de, surface: ptr(&v, 1).map(stype).unwrap_or_else(|| "missing".into()), ..Default::default() }); } if !out.faces.is_empty() { out.notes.push("surface-only IGES (144 trimmed surfaces): faces carry their base-surface type; NO topology / adjacency in the file".into()); } }
+    if out.faces.is_empty() { for (de, _) in ent.iter().filter(|(_, x)| x.0 == 144) { let v = params(*de); out.faces.push(IFace { de: *de, surface: ptr(&v, 1).map(stype).unwrap_or_else(|| "missing".into()), placement: ptr(&v, 1).and_then(placement_of), ..Default::default() }); } if !out.faces.is_empty() { out.notes.push("surface-only IGES (144 trimmed surfaces): faces carry their base-surface type; NO topology / adjacency in the file".into()); } }
     let mut by_edge: HashMap<(u64, usize), Vec<u64>> = HashMap::new(); for f in &out.faces { for e in &f.edges { by_edge.entry(*e).or_default().push(f.de); } }
     for f in out.faces.iter_mut() { let mut a: Vec<u64> = f.edges.iter().flat_map(|e| by_edge.get(e).cloned().unwrap_or_default()).filter(|x| *x != f.de).collect(); a.sort(); a.dedup(); f.adjacent = a; }
     let _ = vl_off; out
