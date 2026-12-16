@@ -18,6 +18,7 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Electromagnetic/
 
+mod harmonics; // 2026-12-16: harmonic candidates between detected signals
 mod emfeatures; // 2026-12-14: measured duration / flatness / AM index / FM deviation of a detected signal
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -759,6 +760,7 @@ pub enum EMEdgeType {
     #[default] Contains, Precedes, PartOf,
 
     // ── EM-SPECIFIC ──
+    HarmonicCandidateOf,        // 2026-12-16: NOMINATED: this signal sits at k times the other's frequency; not judged
     TransmitsTo,                // emitter transmits to receiver
     InterferesWith,             // source interferes with signal
     PropagatesThrough,          // signal propagates through medium/path
@@ -1756,6 +1758,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         node_id += 1;
         (sig.signal_id, sid)
     }).collect();
+
+    // HARMONIC CANDIDATES (2026-12-16): nominated from the stated frequencies and bandwidths; the edge type says candidate and no judge has run
+    for c in harmonics::candidates(&analysis.detected_signals.iter().map(|s| harmonics::S { id: s.signal_id, freq_hz: s.center_freq_hz, bandwidth_hz: s.bandwidth_hz }).collect::<Vec<_>>()) {
+        let nid = |id: u64| signal_node_ids.iter().find(|(s, _)| *s == id).map(|(_, n)| *n);
+        let (Some(h), Some(f0)) = (nid(c.harmonic), nid(c.carrier)) else { continue };
+        let properties = HashMap::from([("k".to_string(), serde_json::json!(c.k)), ("offset_hz".to_string(), serde_json::json!(c.offset_hz)), ("tolerance_hz".to_string(), serde_json::json!(c.tolerance_hz)), ("judged".to_string(), serde_json::json!(false))]);
+        edges.push(EMGraphEdge { edge_id, from_node: h, to_node: f0, edge_type: EMEdgeType::HarmonicCandidateOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+        edge_id += 1;
+    }
 
     // ── EMITTERS ──
     let emitter_node_ids: Vec<(u64, u64)> = analysis.emitters.iter().map(|em| {

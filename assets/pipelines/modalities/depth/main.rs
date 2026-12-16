@@ -26,6 +26,7 @@
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
+mod plane_angles; // 2026-12-16: angle between two fitted planes
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
 mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
@@ -757,6 +758,7 @@ pub enum DepthEdgeType {
     SurfaceGeometryOf,          // surface patch is geometry of object
     FillsVolume,                // cluster fills a spatial volume
     SupportedBy,                // object rests on plane/surface
+    AngleTo,                    // 2026-12-16: measured angle between two fitted planes
     AbovePlane,                 // cluster is above extracted plane
     BelowPlane,
     AdjacentCluster,            // neighboring cluster
@@ -1614,6 +1616,18 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         edge_id += 1; node_id += 1;
         (p.plane_id, pid)
     }).collect();
+
+    // PLANE-PLANE ANGLES (2026-12-16): one edge per pair of fitted planes, the angle as measured
+    for (i, a) in analysis.extracted_planes.iter().enumerate() {
+        for b in analysis.extracted_planes.iter().skip(i + 1) {
+            let Some(angle) = plane_angles::degrees(a.normal, b.normal) else { continue };
+            let nid = |id: u64| plane_node_ids.iter().find(|(p, _)| *p == id).map(|(_, n)| *n);
+            let (Some(from), Some(to)) = (nid(a.plane_id), nid(b.plane_id)) else { continue };
+            let properties = HashMap::from([("angle_deg".to_string(), serde_json::json!(angle))]);
+            edges.push(DepthGraphEdge { edge_id, from_node: from, to_node: to, edge_type: DepthEdgeType::AngleTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
 
     // ── POINT CLUSTERS ──
     let cluster_classifications = executor.classify_clusters_llm(&analysis.point_clusters).await;

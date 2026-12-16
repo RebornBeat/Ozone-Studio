@@ -2070,6 +2070,10 @@ async fn create_graph(
         tp.insert("in_lights".to_string(), Value::from(art.colour_temperature.in_lights as f64));
         tp.insert("in_shadows".to_string(), Value::from(art.colour_temperature.in_shadows as f64));
         comp("ColourTemperature", format!("colour temperature: {}", art.colour_temperature.relationship), tp, largest("light").into_iter().chain(largest("dark")).collect(), &mut nodes, &mut edges);
+        // 2026-12-16: focal point, balance and mirror symmetry were measured by art_study and never reached the graph
+        if let Ok(Value::Object(measured)) = serde_json::to_value(&art.composition) {
+            comp("Framing", "focal point, balance and left-right mirror correlation, as measured".to_string(), measured.into_iter().collect(), vec![], &mut nodes, &mut edges);
+        }
         let mut vp = HashMap::new();
         vp.insert("key".to_string(), Value::from(art.value.key.clone()));
         vp.insert("notan_dark_share".to_string(), Value::from(art.value.notan_dark_share as f64));

@@ -1902,6 +1902,20 @@ async fn create_graph(
         });
         edge_id += 1;
 
+        // 2026-12-16: the track's own detections in time order, from their stated times; a detection with no stated time takes no part
+        let mut timed: Vec<(f64, u64)> = track_data.target_ids.iter().filter_map(|id| {
+            let at = analysis.targets.iter().find(|t| t.target_id == *id)?.detection_timestamp.filter(|t| t.is_finite())?;
+            let nid = target_node_ids.iter().find(|(d, _)| d == id)?.1;
+            Some((at, nid))
+        }).collect();
+        timed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in timed.windows(2) {
+            if w[0].0 == w[1].0 { continue; }
+            let properties = HashMap::from([("track_id".to_string(), serde_json::json!(track_data.track_id)), ("seconds".to_string(), serde_json::json!(w[1].0 - w[0].0))]);
+            edges.push(RadarGraphEdge { edge_id, from_node: w[0].1, to_node: w[1].1, edge_type: RadarEdgeType::Precedes, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+
         for assoc_detection_id in &track_data.target_ids {
             if let Some((_, target_nid)) = target_node_ids
                 .iter()

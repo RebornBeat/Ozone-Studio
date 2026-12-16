@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::env;
 
 #[path = "../../shared/supplied_records.rs"]
+mod bars; // 2026-12-16: the bar a beat falls in, from stated downbeats
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
@@ -3070,6 +3071,7 @@ async fn create_graph(
             let id = node_id_counter; node_id_counter += 1;
             let down = music.downbeats.iter().any(|d| (d - t).abs() < 1e-3);
             let mut props = HashMap::new(); props.insert("downbeat".to_string(), Value::from(down)); props.insert("index".to_string(), Value::from(k));
+            if let Some(bar) = bars::bar_of(t, &music.downbeats) { props.insert("bar".to_string(), Value::from(bar)); }
             nodes.push(AudioGraphNode { node_id: id, node_type: AudioNodeType::Beat, label: format!("beat {}", k + 1), content: format!("{}beat {} at {:.3}s", if down { "down" } else { "" }, k + 1, t), time_range: Some(TimeRange { start: t, end: t }), properties: props, annotations: vec![] });
             edges.push(AudioGraphEdge { edge_id: edges.len() as u64 + 1, from_node: audio_node_id, to_node: id, edge_type: AudioEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
             if let Some((sid, _, _)) = section_nodes.iter().find(|s| t >= s.1 && t < s.2) { edges.push(AudioGraphEdge { edge_id: edges.len() as u64 + 1, from_node: id, to_node: *sid, edge_type: AudioEdgeType::BelongsToSection, weight: 1.0, properties: HashMap::new() }); }

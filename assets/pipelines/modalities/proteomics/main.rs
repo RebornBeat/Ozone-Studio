@@ -31,6 +31,7 @@ use std::collections::HashMap;
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
 mod structure;   // 2026-11-26: WIRED — native PDB / mmCIF / FASTA parsing, chain geometry, every CA–CA contact, secondary structure, mass, pI, global alignment (was written but never declared, so never compiled or used)
+mod coverage; // 2026-12-16: residues of a protein covered by its placed peptides
 mod shared_peptides; // 2026-12-16: peptides with evidence in more than one protein
 mod seqprops;   // 2026-11-25: native protein sequence properties (port of the Biopython ProtParam methods; RDKit/Biopython removed path)
 use std::env;
@@ -2045,6 +2046,15 @@ async fn create_graph(
         edges.push(ProteomicsGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_id, to_node: nid, edge_type: ProteomicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, created_by_step: None, version: 1, version_notes: Vec::new(), properties: HashMap::new() });
         if let Some(&pn) = prot_nid.get(&pe.protein_id) { edges.push(ProteomicsGraphEdge { edge_id: edges.len() as u64 + 1, from_node: nid, to_node: pn, edge_type: ProteomicsEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, created_by_step: None, version: 1, version_notes: Vec::new(), properties: HashMap::new() }); }
         node_id += 1;
+    }
+
+    // SEQUENCE COVERAGE (2026-12-16): computed from the placed peptides above, on the protein's own node. A source-stated coverage percentage, where there is one, is a separate value and is not touched.
+    for prot in &analysis.proteins {
+        let Some(c) = coverage::of(prot.sequence_length, analysis.peptide_evidence.iter().filter(|p| p.protein_id == prot.protein_id).map(|p| (p.start_residue, p.end_residue))) else { continue };
+        let Some(&pn) = prot_nid.get(&prot.protein_id) else { continue };
+        if let Some(n) = nodes.iter_mut().find(|n| n.node_id == pn) {
+            n.properties.insert("peptide_coverage".to_string(), serde_json::json!({ "covered_residues": c.covered, "sequence_length": c.length, "percent": 100.0 * c.covered as f64 / c.length as f64, "spans": c.spans, "placements_outside_the_sequence": c.unusable }));
+        }
     }
 
     // ── STRUCTURE NODES ──

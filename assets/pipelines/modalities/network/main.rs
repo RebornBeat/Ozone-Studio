@@ -29,6 +29,7 @@ use std::env;
 
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
+mod cidr;    // 2026-12-16: subnet membership by longest prefix
 mod pcap;    // 2026-12-03: native pcap / pcapng reader
 mod files;     // 2026-12-14: Nmap XML, NetFlow / IPFIX, Zeek conn.log, `ip neigh`
 #[path = "../../shared/xml.rs"]
@@ -2138,6 +2139,18 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         if let Some(sn_id) = host.subnet_id {
             if let Some(&sn_nid) = subnet_id_to_nid.get(&sn_id) {
                 edges.push(NetworkGraphEdge { edge_id, from_node: hnid, to_node: sn_nid, edge_type: NetworkEdgeType::InSubnet, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+        // 2026-12-16: a host with no stated subnet is placed by the definition itself, address inside prefix
+        if host.subnet_id.is_none() {
+            let prefixes: Vec<(u64, &str)> = analysis.subnets.iter().map(|s| (s.subnet_id, s.cidr.as_str())).collect();
+            let mut placed = std::collections::HashSet::new();
+            for (address, sn_id, block) in cidr::members(&host.ip_addresses, &prefixes) {
+                let Some(&sn_nid) = subnet_id_to_nid.get(&sn_id) else { continue };
+                if !placed.insert(sn_nid) { continue; }
+                let properties = HashMap::from([("basis".to_string(), serde_json::json!(format!("{address} is inside {block} (longest matching prefix; no subnet was stated for the host)")))]);
+                edges.push(NetworkGraphEdge { edge_id, from_node: hnid, to_node: sn_nid, edge_type: NetworkEdgeType::InSubnet, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
                 edge_id += 1;
             }
         }

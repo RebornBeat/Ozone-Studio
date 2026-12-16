@@ -45,6 +45,7 @@ fn prefix_chars_safe(s: &str, max_bytes: usize) -> &str {
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
+mod box_containment; // 2026-12-16: world-box containment between objects
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
@@ -2101,6 +2102,7 @@ async fn create_graph(
     }
 
     // ── OBJECTS (main hierarchy) ──
+    let mut world_boxes: Vec<(u64, [f64; 3], [f64; 3])> = Vec::new();   // 2026-12-16: for box containment, after the loop
     for obj in &analysis.objects {
         let oid = node_id;
         nodes.push(ThreeDGraphNode {
@@ -2117,6 +2119,7 @@ async fn create_graph(
             hotness_score: 0.0, ..Default::default()
         });
         obj_id_to_nid.insert(obj.object_id, oid);
+        if let Some(b) = obj.world_bbox.as_ref() { world_boxes.push((oid, b.min, b.max)); }
 
         // Object → scene root
         edges.push(ThreeDGraphEdge { edge_id, from_node: root_id, to_node: oid, edge_type: ThreeDEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2216,6 +2219,12 @@ async fn create_graph(
     }
 
     // Object parent-child hierarchy
+    // BOX CONTAINMENT (2026-12-16): from the stated world boxes, once every object has its node
+    for (inner, outer) in box_containment::pairs(&world_boxes) {
+        let properties = HashMap::from([("basis".to_string(), serde_json::json!("the first object's world axis-aligned box lies inside the second's"))]);
+        edges.push(ThreeDGraphEdge { edge_id, from_node: inner, to_node: outer, edge_type: ThreeDEdgeType::ContainedIn3D, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+        edge_id += 1;
+    }
     for obj in &analysis.objects {
         if let (Some(&obj_nid), Some(parent_id)) = (obj_id_to_nid.get(&obj.object_id), obj.parent_id) {
             if let Some(&parent_nid) = obj_id_to_nid.get(&parent_id) {
