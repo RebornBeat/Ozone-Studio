@@ -1669,6 +1669,9 @@ fn map_imu_edge_str(s: &str) -> IMUEdgeType {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-16: the text of a value, or None when it is the `Unknown` variant (not stated). An Unknown is never written into a node as if it were a value; the gap goes to the notes.
+fn debug_unless_unknown<T: std::fmt::Debug>(v: &T) -> Option<String> { let s = format!("{:?}", v); if s == "Unknown" { None } else { Some(s) } }
+
 async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64, judge_near_ties: bool) -> IMUModalityOutput {
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
     // 2026-12-15: the mean magnetic field vector (the magnetometer observation) is a MagneticFieldNode, not a generic record
@@ -1687,27 +1690,29 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
     let root_id = node_id;
     nodes.push(IMUGraphNode {
         node_id: root_id, node_type: IMUNodeType::IMUScene,
-        content: format!("IMU [{:?}]: {}samples @{:.0}Hz {:.1}s peak={:.1}g steps={:?} dom_vib={:?}Hz",
-            analysis.sensor_model, analysis.sample_count, analysis.sample_rate_hz, analysis.duration_sec,
+        content: format!("IMU{}: {}samples @{:.0}Hz {:.1}s peak={:.1}g steps={:?} dom_vib={:?}Hz",
+            debug_unless_unknown(&analysis.sensor_model).map(|s| format!(" [{s}]")).unwrap_or_default(), analysis.sample_count, analysis.sample_rate_hz, analysis.duration_sec,
             analysis.peak_accel_g, analysis.step_count, analysis.dominant_vibration_freq_hz),
         magnitude: Some(analysis.peak_accel_g),
         materialized_path: Some(format!("/Modalities/IMU/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["imu".into(), format!("{:?}", analysis.sensor_model).to_lowercase()],
+        keywords: { let mut k = vec!["imu".to_string()]; if let Some(s) = debug_unless_unknown(&analysis.sensor_model) { k.push(s.to_lowercase()); } k },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;
+    // the sensor model is a source statement; where the source states none the gap is recorded, nothing is written as a model
+    if debug_unless_unknown(&analysis.sensor_model).is_none() { supplied.push(("processing_notes".to_string(), serde_json::json!("sensor model not stated by the source; no sensor model is written into the graph"))); }
 
     // ── SENSOR NODE ──
     let sensor_nid = node_id;
     nodes.push(IMUGraphNode {
         node_id: sensor_nid, node_type: IMUNodeType::SensorNode,
-        content: format!("Sensor {:?}: accel±{:.0}g gyro±{:.0}dps @{:.0}Hz",
-            analysis.sensor_model, analysis.accel_range_g, analysis.gyro_range_dps, analysis.sample_rate_hz),
+        content: format!("Sensor{}: accel±{:.0}g gyro±{:.0}dps @{:.0}Hz",
+            debug_unless_unknown(&analysis.sensor_model).map(|s| format!(" {s}")).unwrap_or_default(), analysis.accel_range_g, analysis.gyro_range_dps, analysis.sample_rate_hz),
         materialized_path: Some(format!("/Modalities/IMU/Project_{}/Graph_{}/Sensor", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
-        keywords: vec!["sensor".into(), format!("{:?}", analysis.sensor_model).to_lowercase()], hotness_score: 0.0, ..Default::default()
+        keywords: { let mut k = vec!["sensor".to_string()]; if let Some(s) = debug_unless_unknown(&analysis.sensor_model) { k.push(s.to_lowercase()); } k }, hotness_score: 0.0, ..Default::default()
     });
     edges.push(IMUGraphEdge { edge_id, from_node: root_id, to_node: sensor_nid, edge_type: IMUEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
     edge_id += 1; node_id += 1;
@@ -1837,12 +1842,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
         let mnid = node_id;
         nodes.push(IMUGraphNode {
             node_id: mnid, node_type: IMUNodeType::MotionWindowNode,
-            content: format!("MotionClass [{:?}]: {} windows cadence={:?}Hz steps={:?}",
-                mc.dominant_motion, mc.windows.len(), mc.cadence_hz, mc.step_count),
-            motion_class: Some(format!("{:?}", mc.dominant_motion)),
+            content: format!("MotionClass{}: {} windows cadence={:?}Hz steps={:?}",
+                debug_unless_unknown(&mc.dominant_motion).map(|s| format!(" [{s}]")).unwrap_or_else(|| " (no window has a judged class)".to_string()), mc.windows.len(), mc.cadence_hz, mc.step_count),
+            motion_class: debug_unless_unknown(&mc.dominant_motion),
             materialized_path: Some(format!("/Modalities/IMU/Project_{}/Graph_{}/Motion", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["motion".into(), format!("{:?}", mc.dominant_motion).to_lowercase()], hotness_score: 0.0, ..Default::default()
+            keywords: { let mut k = vec!["motion".to_string()]; if let Some(s) = debug_unless_unknown(&mc.dominant_motion) { k.push(s.to_lowercase()); } k }, hotness_score: 0.0, ..Default::default()
         });
         edges.push(IMUGraphEdge { edge_id, from_node: root_id, to_node: mnid, edge_type: IMUEdgeType::ClassifiedAsMotion, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; motion_nid = Some(mnid); node_id += 1;
@@ -2701,8 +2706,8 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
 
             for (idx, (wi, t_start, t_end, feat)) in windows.into_iter().enumerate() {
                 let motion_class = classes.get(idx).cloned().unwrap_or(MotionClass::Unknown);
-                let class_str = format!("{:?}", motion_class);
-                *activity_counts.entry(class_str).or_insert(0) += 1;
+                // an Unknown window (the model gave none, or the vote refused it; the refusal is in the review file) is not an activity: it takes no entry, so the fractions sum to the classified share
+                if let Some(class_str) = debug_unless_unknown(&motion_class) { *activity_counts.entry(class_str).or_insert(0) += 1; }
                 classified_windows.push(MotionWindow {
                     window_id: executor.generate_id(),
                     start_sec: t_start, end_sec: t_end,
@@ -2716,6 +2721,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 .collect();
 
             let dominant_motion = classified_windows.iter()
+                .filter(|w| !matches!(w.motion_class, MotionClass::Unknown))
                 .max_by_key(|w| {
                     let key = format!("{:?}", w.motion_class);
                     (activity_summary.get(&key).copied().unwrap_or(0.0) * 1000.0) as u64

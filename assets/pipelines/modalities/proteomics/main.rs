@@ -38,6 +38,8 @@ use std::env;
 
 mod sif; // 2026-12-02: native interaction-list (SIF) reader
 mod mgf;      // 2026-12-03: native MGF spectrum reader
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/xml.rs"]
@@ -1962,10 +1964,10 @@ async fn create_graph(
     let root_id = node_id;
     nodes.push(ProteomicsGraphNode {
         node_id: root_id, node_type: ProteomicsNodeType::ProteomeRoot,
-        content: format!("Proteomics: {}proteins {}interactions {}PTMs {}structures {}GO-terms organism={:?}",
+        content: format!("Proteomics: {}proteins {}interactions {}PTMs {}structures {}GO-terms{}",
             analysis.proteins.len(), analysis.protein_protein_interactions.len(),
             analysis.ptms.len(), analysis.structures.len(),
-            analysis.go_terms.len(), analysis.organism.as_deref().unwrap_or("unknown")),
+            analysis.go_terms.len(), analysis.organism.as_deref().filter(|o| !not_stated::is_unknown_label(o)).map(|o| format!(" organism={o:?}")).unwrap_or_default()),   // 2026-12-16: an organism the source does not state is left out, not written as "unknown"
         organism: analysis.organism.clone(),
         materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
@@ -2172,12 +2174,12 @@ async fn create_graph(
     let ptm_effects: HashMap<u64, String> = executor.infer_ptm_effects(&analysis.ptms, &analysis.proteins).await.into_iter().collect();
     for ptm in &analysis.ptms {
         let pid = node_id;
-        let effect = ptm_effects.get(&ptm.ptm_id).map(|s| s.as_str()).unwrap_or(&ptm.functional_effect.as_deref().unwrap_or("unknown"));
+        let effect: Option<&str> = ptm_effects.get(&ptm.ptm_id).map(|s| s.as_str()).or(ptm.functional_effect.as_deref()).filter(|e| !not_stated::is_unknown_label(e));   // 2026-12-16: no effect stated and none confirmed = no effect fragment (was the word "unknown")
         nodes.push(ProteomicsGraphNode {
             node_id: pid, node_type: ProteomicsNodeType::PTMNode,
-            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?} effect={}",
+            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?}{}",
                 ptm.modification_type, ptm.amino_acid, ptm.residue_position,
-                ptm.mass_shift_da, ptm.regulatory_role, effect),
+                ptm.mass_shift_da, ptm.regulatory_role, effect.map(|e| format!(" effect={e}")).unwrap_or_default()),
             residue_position: Some(ptm.residue_position),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/PTM/{}", project_id, graph_id, ptm.ptm_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2651,6 +2653,7 @@ async fn create_graph(
         }
     }
 
+
     // ── HOOK 3: OnEdgeCompletion → hotness ──
     let mut deg: HashMap<u64, u32> = HashMap::new();
     for e in &edges { *deg.entry(e.from_node).or_insert(0) += 1; *deg.entry(e.to_node).or_insert(0) += 1; }
@@ -2983,14 +2986,14 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                 match update {
                     ProteomicsUpdate::AddPTM { ptm } => {
                         let prot = protein_node(&graph.nodes, ptm.protein_id, None).map(|n| n.node_id);
-                        let effect = ptm.functional_effect.clone().unwrap_or_else(|| "unknown".to_string());
+                        let effect: Option<String> = ptm.functional_effect.clone().filter(|e| !not_stated::is_unknown_label(e));   // 2026-12-16: not stated = no fragment
                         let nid = next_nid;
                         next_nid += 1;
                         graph.nodes.push(ProteomicsGraphNode {
                             node_id: nid, node_type: ProteomicsNodeType::PTMNode,
-                            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?} effect={}",
+                            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?}{}",
                                 ptm.modification_type, ptm.amino_acid, ptm.residue_position,
-                                ptm.mass_shift_da, ptm.regulatory_role, effect),
+                                ptm.mass_shift_da, ptm.regulatory_role, effect.as_ref().map(|e| format!(" effect={e}")).unwrap_or_default()),
                             residue_position: Some(ptm.residue_position),
                             materialized_path: Some(format!("{prefix}/PTM/{}", ptm.ptm_id)),
                             properties: HashMap::from([("ptm".to_string(), serde_json::json!(ptm))]),

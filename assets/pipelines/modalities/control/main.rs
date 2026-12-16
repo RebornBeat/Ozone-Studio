@@ -1275,7 +1275,7 @@ impl PipelineExecutor {
             "sensor_count": analysis.sensors.len(),
             "actuator_count": analysis.actuators.len(),
             "physical_domain": format!("{:?}", analysis.physical_domain),
-            "plant_name": analysis.plants.first().map(|p| p.name.as_str()).unwrap_or("unknown"),
+            "plant_name": analysis.plants.first().map(|p| p.name.as_str()),   // null when there is no plant: "unknown" was a name nobody stated
         });
         let prompt = format!(r#"
 Describe in one sentence the purpose of this control system.
@@ -1737,6 +1737,9 @@ fn map_ctrl_edge_str(s: &str) -> ControlEdgeType {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-16: the text of a value, or None when it is the `Unknown` variant (not stated). An Unknown is never written into a node as if it were a value; the gap goes to the notes.
+fn debug_unless_unknown<T: std::fmt::Debug>(v: &T) -> Option<String> { let s = format!("{:?}", v); if s == "Unknown" { None } else { Some(s) } }
+
 async fn create_graph(
     executor: &PipelineExecutor,
     analysis: ControlAnalysisResult,
@@ -1744,7 +1747,7 @@ async fn create_graph(
 ) -> ControlModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("zeros", "ZeroNode"), ("identified_models", "IdentifiedModelNode"), ("cross_modal_refs", "CrossModalRef")]);
-    let supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models", "cross_modal_refs", "processing_notes"]);
+    let mut supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models", "cross_modal_refs", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ControlGraphNode> = Vec::new();
@@ -1783,11 +1786,12 @@ async fn create_graph(
 
     // ── PLANT NODES ──
     for plant in &analysis.plants {
+        if debug_unless_unknown(&plant.model_type).is_none() { supplied.push(("processing_notes".to_string(), serde_json::json!(format!("plant model type of \"{}\" not stated by the source: none is written", plant.name)))); }
         let pid = node_id;
         nodes.push(ControlGraphNode {
             node_id: pid, node_type: ControlNodeType::PlantNode,
-            content: format!("Plant: {} [{:?}] states={} in={} out={} discrete={}",
-                plant.name, plant.model_type, plant.n_states, plant.n_inputs, plant.n_outputs, plant.is_discrete),
+            content: format!("Plant: {}{} states={} in={} out={} discrete={}",
+                plant.name, debug_unless_unknown(&plant.model_type).map(|s| format!(" [{s}]")).unwrap_or_default(), plant.n_states, plant.n_inputs, plant.n_outputs, plant.is_discrete),
             n_states: Some(plant.n_states), n_inputs: Some(plant.n_inputs), n_outputs: Some(plant.n_outputs),
             is_discrete: Some(plant.is_discrete), sample_rate_hz: plant.sample_time_sec.map(|dt| 1.0 / dt),
             physical_domain: Some(format!("{:?}", plant.physical_domain)),
@@ -1897,21 +1901,22 @@ async fn create_graph(
 
     // ── CONTROLLER NODES ──
     for ctrl in &analysis.controllers {
+        if debug_unless_unknown(&ctrl.controller_type).is_none() { supplied.push(("processing_notes".to_string(), serde_json::json!(format!("controller type of \"{}\" not stated by the source: none is written", ctrl.name)))); }
         let cid = node_id;
         let kp = ctrl.parameters.kp;
         let ki = ctrl.parameters.ki;
         let kd = ctrl.parameters.kd;
         nodes.push(ControlGraphNode {
             node_id: cid, node_type: ControlNodeType::ControllerNode,
-            content: format!("Controller {:?}: {} in={} out={} discrete={} Kp={:?} Ki={:?} Kd={:?}",
-                ctrl.controller_type, ctrl.name, ctrl.n_inputs, ctrl.n_outputs, ctrl.is_discrete,
+            content: format!("Controller{}: {} in={} out={} discrete={} Kp={:?} Ki={:?} Kd={:?}",
+                debug_unless_unknown(&ctrl.controller_type).map(|s| format!(" {s}")).unwrap_or_default(), ctrl.name, ctrl.n_inputs, ctrl.n_outputs, ctrl.is_discrete,
                 kp.map(|v| format!("{:.4}",v)), ki.map(|v| format!("{:.4}",v)), kd.map(|v| format!("{:.4}",v))),
             n_inputs: Some(ctrl.n_inputs), n_outputs: Some(ctrl.n_outputs),
             is_discrete: Some(ctrl.is_discrete), kp, ki, kd,
             sample_rate_hz: ctrl.sample_time_sec.map(|dt| 1.0 / dt),
             materialized_path: Some(format!("/Modalities/ControlSystems/Project_{}/Graph_{}/Controller/{}", project_id, graph_id, ctrl.controller_id)),
             provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
-            keywords: vec!["controller".into(), format!("{:?}", ctrl.controller_type).to_lowercase()],
+            keywords: { let mut k = vec!["controller".to_string()]; if let Some(s) = debug_unless_unknown(&ctrl.controller_type) { k.push(s.to_lowercase()); } k },
             hotness_score: 0.0, ..Default::default()
         });
         ctrl_nid.insert(ctrl.controller_id, cid);
@@ -2080,18 +2085,19 @@ async fn create_graph(
 
     // ── STABILITY ANALYSIS NODES ──
     for stab in &analysis.stability_analyses {
+        if debug_unless_unknown(&stab.stability_type).is_none() { supplied.push(("processing_notes".to_string(), serde_json::json!(format!("stability analysis {}: no stability type could be decided from the stated model (see its notes)", stab.analysis_id)))); }
         let sid = node_id;
         nodes.push(ControlGraphNode {
             node_id: sid, node_type: ControlNodeType::StabilityAnalysisNode,
-            content: format!("Stability [{:?}]: {:?} GM={:?}dB PM={:?}° method={:?}",
-                stab.stability_type, stab.is_stable,
+            content: format!("Stability{}: {:?} GM={:?}dB PM={:?}° method={:?}",
+                debug_unless_unknown(&stab.stability_type).map(|s| format!(" [{s}]")).unwrap_or_else(|| " [not decided]".to_string()), stab.is_stable,
                 stab.gain_margin_db.map(|v| format!("{:.2}",v)),
                 stab.phase_margin_deg.map(|v| format!("{:.1}",v)),
                 stab.method),
             is_stable: Some(stab.is_stable),
             gain_margin_db: stab.gain_margin_db,
             phase_margin_deg: stab.phase_margin_deg,
-            properties: match serde_json::to_value(stab) { Ok(serde_json::Value::Object(m)) => m.into_iter().filter(|(k, _)| !matches!(k.as_str(), "is_stable" | "gain_margin_db" | "phase_margin_deg" | "poles")).collect(), _ => HashMap::new() },   // poles are PoleNodes of their own
+            properties: match serde_json::to_value(stab) { Ok(serde_json::Value::Object(m)) => m.into_iter().filter(|(k, _)| !matches!(k.as_str(), "is_stable" | "gain_margin_db" | "phase_margin_deg" | "poles")).filter(|(k, v)| !(k == "stability_type" && v.as_str() == Some("Unknown"))).collect(), _ => HashMap::new() },   // poles are PoleNodes of their own
             materialized_path: Some(format!("/Modalities/ControlSystems/Project_{}/Graph_{}/Stability/{}", project_id, graph_id, stab.analysis_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["stability".into(), format!("{:?}", stab.method).to_lowercase()]; if stab.is_stable { kw.push("stable".into()); } else { kw.push("unstable".into()); } kw },
@@ -2610,10 +2616,10 @@ async fn execute_action(input: ControlModalityAction) -> Result<ControlModalityO
                     ControlUpdate::UpdateController { controller } => {
                         graph.nodes.push(ControlGraphNode {
                             node_id: next_nid, node_type: ControlNodeType::ControllerNode,
-                            content: format!("Controller {:?}: {}", controller.controller_type, controller.name),
+                            content: format!("Controller{}: {}", debug_unless_unknown(&controller.controller_type).map(|s| format!(" {s}")).unwrap_or_default(), controller.name),
                             kp: controller.parameters.kp, ki: controller.parameters.ki, kd: controller.parameters.kd,
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec!["controller".into(), format!("{:?}", controller.controller_type).to_lowercase()], hotness_score: 0.0, ..Default::default()
+                            keywords: { let mut k = vec!["controller".to_string()]; if let Some(s) = debug_unless_unknown(&controller.controller_type) { k.push(s.to_lowercase()); } k }, hotness_score: 0.0, ..Default::default()
                         });
                         graph.edges.push(ControlGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: next_nid, edge_type: ControlEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
                         next_eid += 1; next_nid += 1;

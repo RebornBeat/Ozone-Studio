@@ -3747,14 +3747,14 @@ impl TextModalityPipeline {
     /// A node that fails is NOT dropped (confetti doctrine): the model is asked what the span IS (site text_grammar_type_resolution), that answer takes the same rule / vote, and only if nothing is confirmed does the
     /// node keep its span and its children as `Unknown`, with the proposed type in `properties.proposed_type` and a row in the review queue (confetti_catch.jsonl, site text_grammar_type_unresolved).
     /// `OZONE_TEXT_GRAMMAR_TYPE_VOTES=0` switches the votes off (the rules still apply).
-    fn vote_grammar_types<'a>(&'a self, sentence: &'a str, nodes: Vec<GrammarNode>, parent: Option<String>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<GrammarNode>> + 'a>> {
-        Box::pin(async move {
+    async fn vote_grammar_types(&self, sentence: &str, nodes: Vec<GrammarNode>, parent: Option<String>) -> Vec<GrammarNode> {
+        {
             let voting = std::env::var("OZONE_TEXT_GRAMMAR_TYPE_VOTES").map(|v| v != "0").unwrap_or(true);
             let mut out = Vec::with_capacity(nodes.len());
             for mut n in nodes {
                 let proposed = format!("{:?}", n.node_type);
                 let kids = std::mem::take(&mut n.children);
-                n.children = self.vote_grammar_types(sentence, kids, Some(proposed.clone())).await;
+                n.children = Box::pin(self.vote_grammar_types(sentence, kids, Some(proposed.clone()))).await;
                 let confirmed = match grammar_type_by_characters(&proposed, &n.text) {
                     Some(holds) => holds,
                     None if matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") || !voting => true,
@@ -3801,7 +3801,7 @@ impl TextModalityPipeline {
                 out.push(n);
             }
             out
-        })
+        }
     }
 
     /// Require `n` CONSECUTIVE YES answers. Aborts on the first non-YES.

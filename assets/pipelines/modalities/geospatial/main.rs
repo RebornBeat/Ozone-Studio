@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/xml.rs"]
@@ -1701,7 +1703,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["region".into(), rtype.to_lowercase()]; if let Some(ref name) = r.name { kw.push(name.to_lowercase()); } kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("geographic region: {} type: {}", r.name.as_deref().unwrap_or("unknown"), rtype)),
+            embedding_hint: Some(format!("geographic region:{} type: {}", r.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), rtype)),   // 2026-12-16: an unnamed region is not named "unknown"
             // 2026-11-27: the FULL polygon (exterior + holes, GeoJSON) is kept on the node — the graph used to keep only a bbox + centroid (geometry stripped)
             attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "Polygon", "coordinates": std::iter::once(&r.polygon.exterior).chain(r.polygon.holes.iter()).map(|ring| ring.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()).collect::<Vec<_>>()}))]),
             ..Default::default()
@@ -1817,7 +1819,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["location".into(), format!("{:?}", loc.location_type).to_lowercase()]; if let Some(ref n) = loc.name { kw.push(n.to_lowercase()); } kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("location: {} type: {:?} at ({:.4},{:.4})", loc.name.as_deref().unwrap_or("unknown"), loc.location_type, loc.point.lat, loc.point.lon)),
+            embedding_hint: Some(format!("location:{} type: {:?} at ({:.4},{:.4})", loc.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), loc.location_type, loc.point.lat, loc.point.lon)),   // 2026-12-16: an unnamed location is not named "unknown"
             timestamp: loc.timestamp,
             ..Default::default()
         });
@@ -2320,6 +2322,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             edge_id += 1;
         }
     }
+
 
     // ── HOOK 3: OnEdgeCompletion ──
     let mut deg: HashMap<u64, u32> = HashMap::new();

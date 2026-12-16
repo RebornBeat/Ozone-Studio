@@ -34,6 +34,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/graph_export.rs"]
@@ -2071,11 +2073,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let gid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: gid, node_type: ThermalNodeType::ThermalGradientNode,
-            content: format!("Gradient: {:.2}K/m dir={:.0}° T={:.1}°C→{:.1}°C interp={:?}",
+            content: format!("Gradient: {:.2}K/m dir={:.0}° T={:.1}°C→{:.1}°C{}",
                 grad.gradient_magnitude_k_per_m, grad.gradient_direction_deg,
                 PipelineExecutor::kelvin_to_celsius(grad.start_temp_k),
                 PipelineExecutor::kelvin_to_celsius(grad.end_temp_k),
-                grad.physical_interpretation.as_deref().unwrap_or("unknown")),
+                grad.physical_interpretation.as_deref().filter(|i| !not_stated::is_unknown_label(i)).map(|i| format!(" interp={i:?}")).unwrap_or_default()),   // 2026-12-16: not stated = left out
             temperature_k: Some((grad.start_temp_k + grad.end_temp_k) / 2.0),
             delta_t_k: Some(grad.end_temp_k - grad.start_temp_k),
             pixel_location: Some(grad.start_pixel),
@@ -2146,11 +2148,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let aid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: aid, node_type: ThermalNodeType::ThermalAnomalyNode,
-            content: format!("ThermalAnomaly {:?}: T={:.1}°C ΔT={:.1}K cause={:?}",
+            content: format!("ThermalAnomaly {:?}: T={:.1}°C ΔT={:.1}K{}",
                 anomaly.anomaly_type,
                 PipelineExecutor::kelvin_to_celsius(anomaly.anomaly_temp_k),
                 anomaly.delta_t_k,
-                anomaly.possible_cause.as_deref().unwrap_or("unknown")),
+                anomaly.possible_cause.as_deref().filter(|c| !not_stated::is_unknown_label(c)).map(|c| format!(" cause={c:?}")).unwrap_or_default()),   // 2026-12-16: not stated = left out
             temperature_k: Some(anomaly.anomaly_temp_k), delta_t_k: Some(anomaly.delta_t_k),
             pixel_location: Some(anomaly.pixel_location), geo_location: anomaly.geo_location,
             thermal_class: Some(format!("{:?}", anomaly.anomaly_type)),
@@ -2436,6 +2438,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
             edge_id += 1;
         }
     }
+
 
     // ── HOOK 3: OnEdgeCompletion → hotness ──
     let mut deg: HashMap<u64, u32> = HashMap::new();
