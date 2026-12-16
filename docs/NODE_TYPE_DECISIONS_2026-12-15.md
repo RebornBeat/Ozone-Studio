@@ -56,3 +56,40 @@ tools/calibration/node_type_catalogue.py counted any `Type::Variant` mention as 
 
 ## ANSWER 2026-12-16 to "did we capture all node types?"
 No. 605 declared, 184 never built by the construction-aware catalogue (146 text grammar types built at run time + 38 non-text). Each non-text one has a decision above; the ones with NO build yet: audio Word, code Method, electromagnetic InterferenceSourceNode / FrequencyAllocationNode, haptic TorqueProfileNode / SensorGeometryNode, hyperspectral SpectralLibraryEntry / GeographicRegionNode, video ObjectAppearance, radar RangeDopplerCell / SARImagePatch / BeamPattern / InterferenceSource, sonar SideScanStripe / SASImagePatch / GeographicLocation, BCI CSPComponentNode / ErrorPotentialNode, CAD JointGeometryNode, IMU BodySegmentNode, kinematics COMTrajectoryNode, geospatial TrajectoryPointNode, eeg ERP, depth NormalVectorField, math Superscript, chemistry Bond / Property. And node types that DO NOT EXIST in any enum but section 4 requires (chemistry stereocentre, tautomer, pharmacophore, salt / mixture component) are a second gap the catalogue cannot see (it reads only declared types): see call sites 181-185.
+
+## FINAL DECISIONS 2026-12-16 for every non-text declared type with no construction site (no build run; labels say how sure each is)
+Labels: DUPLICATE (another built node / edge / attribute already carries it), PLACEHOLDER (a declared cross-modal reference node: resolved by a judged crosslink Link, call site 174 / 199; not a pipeline node), SERIES-ONE (a series / grid is ONE node carrying the array, never one node per element), DATA-ABSENT (the formats we read do not state what the node needs; it is built when a source states it), NEEDS-READER (the data is in a format not yet decoded), OPEN-BUILD (data is stated, builder not written yet). "unverified" = decided from the crate's structure and the operator's doctrines, not yet checked against a held file.
+| modality | type | decision |
+|---|---|---|
+| BCI | CSPComponentNode | DUPLICATE: every CSP component is already a CspFilterNode (built 2026-12-15) |
+| BCI | CrossModalCommandRef | PLACEHOLDER: resolved by the BCI command <-> controller input Link (call site 199) |
+| BCI | ErrorPotentialNode | DATA-ABSENT: needs a STATED epoching window and a feedback event, like ERP |
+| CAD | JointGeometryNode | DATA-ABSENT (unverified): needs a stated assembly mate / constraint with geometry |
+| IMU | BodySegmentNode | DATA-ABSENT: the body model is in no file we read |
+| audio | Word | NEEDS-READER: words come from a transcript (a model / tool output); linked by TranscribedTo, not made by the audio pipeline |
+| audio | Note | OPEN-BUILD (unverified): melody notes, as a typed list once the melody structure's note list is confirmed |
+| chemistry | Bond | DUPLICATE: a bond is a BondedTo edge carrying its type and order |
+| chemistry | Property | DUPLICATE: properties are attributes of the Molecule node |
+| code | Method | OPEN-BUILD (unverified): a method may already be a Function node with a class parent; check before building |
+| code | Block | DATA-ABSENT (unverified): scopes are carried by the call graph / AST edges |
+| control | CrossModalRef | PLACEHOLDER |
+| depth | PointCloudNode | DUPLICATE (reverted 2026-12-15: every cluster is a PointClusterNode) |
+| depth | NormalVectorField | SERIES-ONE, OPEN-BUILD: per-point normals as one array node when has_normals |
+| eeg | ERP | DATA-ABSENT: needs a STATED epoching window |
+| electromagnetic | FrequencyAllocationNode | DATA-ABSENT: an allocation table is external regulatory data (a tool's output nominates, a judge decides) |
+| geospatial | TrajectoryPointNode | SERIES-ONE: the route node carries its points; per-point nodes would be one node per sample |
+| haptic | SensorGeometryNode | DATA-ABSENT: needs stated sensor positions |
+| hyperspectral | SpectralLibraryEntry | NEEDS-READER / link: a library match comes from a stated library file or tool; nominates, judged |
+| hyperspectral | GeographicRegionNode | PLACEHOLDER (a geo link, GeoreferencedAt style) |
+| hyperspectral | CrossModalMaterialRef | PLACEHOLDER (MaterialFrom126) |
+| math | Superscript | DUPLICATE: an exponent is a Power node in the parsed tree (structure.rs) |
+| radar | RangeDopplerCell | SERIES-ONE: the range-Doppler map is one array |
+| radar | SARImagePatch | DATA-ABSENT: needs stated SAR image data |
+| radar | BeamPattern | DATA-ABSENT: needs a stated antenna pattern |
+| radar | InterferenceSource | OPEN-BUILD (unverified): as electromagnetic InterferenceSourceNode, if the radar analysis lists sources |
+| sonar | SideScanStripe | NEEDS-READER: XTF / JSF packets are counted, not decoded (sonar/xtf.rs) |
+| sonar | SASImagePatch | NEEDS-READER / DATA-ABSENT |
+| sonar | GeographicLocation | PLACEHOLDER: GeoreferencedAt Link |
+| sound | TemporalContextNode | DATA-ABSENT: needs a stated absolute time of day |
+| sound | GeographicLocationNode | DATA-ABSENT: needs a stated position (a recording's EXIF-like fields) |
+So: of 31, 8 DUPLICATE, 6 PLACEHOLDER, 4 SERIES-ONE, 9 DATA-ABSENT-or-NEEDS-READER (various), 5 OPEN-BUILD (audio Note, code Method, depth NormalVectorField, radar InterferenceSource, hyperspectral library). "All node types built" is STILL NOT claimed: the OPEN-BUILD ones are the honest build list; the others are decisions that the node is not a node (or not yet available), recorded so a later pass can judge them again.

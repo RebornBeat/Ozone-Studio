@@ -21,6 +21,7 @@
 //! STORAGE: ZSEI containers under /Modalities/Hyperspectral/
 
 #[path = "../../shared/nan_null.rs"]
+mod indices;   // 2026-12-16: NDVI from the stated band values (definition + convention stated in the file)
 mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1742,6 +1743,8 @@ impl PipelineExecutor {
                 ),
                 band_count: Some(analysis.band_count),
                 dominant_wavelength_nm: Some((analysis.spectral_range_nm.0 + analysis.spectral_range_nm.1) / 2.0),
+                // 2026-12-16: NDVI of the SCENE-MEAN spectrum (indices.rs; absent when no band lies near 670 / 800 nm; not the mean of per-pixel NDVI)
+                spectral_index_value: indices::ndvi(&analysis.band_statistics.iter().filter_map(|b| b.wavelength_nm.map(|w| (w, b.mean))).collect::<Vec<_>>()).map(|v| v as f32),
                 materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}", project_id, graph_id)),
                 provisional: false,
                 provisional_status: ProvisionalStatus::Finalized,
