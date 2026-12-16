@@ -224,7 +224,10 @@ pub struct ImageAnalysisResult {
     /// Dominant colors
     pub dominant_colors: Vec<Color>,
     /// Composition analysis
-    pub composition: CompositionAnalysis,
+    /// 2026-12-16: absent. Nothing in this pipeline computes it (the measured focal point, balance and mirror correlation are in `art_study`, and reach the graph as the Framing node); it used to be a zeroed
+    /// struct, which read as measured scores of 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition: Option<CompositionAnalysis>,
     /// Image quality metrics
     pub quality: ImageQuality,
     /// EXIF and other metadata
@@ -1516,7 +1519,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
         text_regions: Vec::new(),
         faces: Vec::new(),
         dominant_colors,
-        composition: CompositionAnalysis::default(),
+        composition: None,
         quality,
         metadata,
         art_study: art,
@@ -2838,7 +2841,7 @@ mod tests {
             text_regions: vec![],
             faces: vec![],
             dominant_colors: vec![],
-            composition: CompositionAnalysis::default(),
+            composition: None,
             quality: ImageQuality::default(),
             metadata: HashMap::new(),
             art_study: None,

@@ -1163,6 +1163,12 @@ impl PipelineExecutor {
 
 impl PipelineExecutor {
     async fn identify_materials_from_signatures(&self, sigs: &[SpectralSignature]) -> Vec<(u64, Vec<String>, Vec<String>)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.identify_materials_from_signatures_proposed(sigs).await;
+        crate::judge::vote_labels("hyperspectral:material_from_signature", proposed, |x| crate::judge::evidence_for(sigs, "signature_id", x.0).map(|e| (e, format!("materials {:?}; chemicals {:?}", x.1, x.2))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn identify_materials_from_signatures_proposed(&self, sigs: &[SpectralSignature]) -> Vec<(u64, Vec<String>, Vec<String>)> {
 
         if sigs.is_empty() { return vec![]; }
 
@@ -1206,8 +1212,8 @@ impl PipelineExecutor {
                 // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
                 let fit = window_batch::first_batch_len_with_reply(&sig_list, &render(""), reply_item_tokens, |v| v.to_string());
                 if fit < sigs.len() {
-                    let mut out = Box::pin(self.identify_materials_from_signatures(&sigs[..fit])).await;
-                    out.extend(Box::pin(self.identify_materials_from_signatures(&sigs[fit..])).await);
+                    let mut out = Box::pin(self.identify_materials_from_signatures_proposed(&sigs[..fit])).await;
+                    out.extend(Box::pin(self.identify_materials_from_signatures_proposed(&sigs[fit..])).await);
                     return out;
                 }
 
@@ -1222,8 +1228,8 @@ impl PipelineExecutor {
                                 // split and asked again, down to one item — never an empty answer for many items
                                 _ if sigs.len() > 1 => {
                                     let mid = sigs.len() / 2;
-                                    let mut both = Box::pin(self.identify_materials_from_signatures(&sigs[..mid])).await;
-                                    both.extend(Box::pin(self.identify_materials_from_signatures(&sigs[mid..])).await);
+                                    let mut both = Box::pin(self.identify_materials_from_signatures_proposed(&sigs[..mid])).await;
+                                    both.extend(Box::pin(self.identify_materials_from_signatures_proposed(&sigs[mid..])).await);
                                     return both;
                                 }
                                 _ => Vec::new(),
@@ -1310,6 +1316,16 @@ impl PipelineExecutor {
             /// feature is not an answer: the attempt is captured under this site's name and the batch is split and asked again, down to one
             /// feature — which then keeps its measurement unattributed (absent, never guessed).
             async fn attribute_absorption_features(&self, items: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.attribute_absorption_features_proposed(items).await;
+        crate::judge::vote_labels("hyperspectral:absorption_attribution", proposed, |x| {
+            let fid = x.get("feature_id").cloned();
+            let own = items.iter().find(|i| fid.is_some() && i.get("feature_id") == fid.as_ref()).map(|i| i.to_string()).unwrap_or_else(|| serde_json::to_string(items).unwrap_or_default());
+            Some((own, format!("attributed as: {x}")))
+        }, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+            async fn attribute_absorption_features_proposed(&self, items: &[serde_json::Value]) -> Vec<serde_json::Value> {
                 let prompt = Self::absorption_attribution_prompt(&serde_json::to_string_pretty(items).unwrap_or_default());
                 let Ok(raw) = self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(items.len(), Self::ABSORPTION_REPLY_ITEM_TOKENS)).await else { return Vec::new() };
                 let json_str = Self::extract_json_array(&raw);
@@ -1317,8 +1333,8 @@ impl PipelineExecutor {
                     Ok(rows) if !rows.is_empty() || items.len() == 1 => rows,
                     _ if items.len() > 1 => {
                         let mid = items.len() / 2;
-                        let mut both = Box::pin(self.attribute_absorption_features(&items[..mid])).await;
-                        both.extend(Box::pin(self.attribute_absorption_features(&items[mid..])).await);
+                        let mut both = Box::pin(self.attribute_absorption_features_proposed(&items[..mid])).await;
+                        both.extend(Box::pin(self.attribute_absorption_features_proposed(&items[mid..])).await);
                         both
                     }
                     _ => Vec::new(),

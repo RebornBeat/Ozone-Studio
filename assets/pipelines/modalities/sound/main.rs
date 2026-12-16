@@ -1067,6 +1067,16 @@ impl PipelineExecutor {
         vocalizations: &[Vocalization],
         context: &BioacousticContext,
     ) -> Vec<(u64, String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.identify_species_llm_proposed(vocalizations, context).await;
+        crate::judge::vote_labels("sound:species", proposed, |x| crate::judge::evidence_for(vocalizations, "vocalization_id", x.0).map(|e| (format!("{e}\ncontext: {}", crate::judge::summary_of(context)), format!("species {} ({})", x.1, x.2))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn identify_species_llm_proposed(
+        &self,
+        vocalizations: &[Vocalization],
+        context: &BioacousticContext,
+    ) -> Vec<(u64, String, String)> {
         if vocalizations.is_empty() { return vec![]; }
 
         let voc_list: Vec<serde_json::Value> = vocalizations.iter().map(|v| serde_json::json!({
@@ -1116,8 +1126,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&voc_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < vocalizations.len() {
-            let mut out = Box::pin(self.identify_species_llm(&vocalizations[..fit], context)).await;
-            out.extend(Box::pin(self.identify_species_llm(&vocalizations[fit..], context)).await);
+            let mut out = Box::pin(self.identify_species_llm_proposed(&vocalizations[..fit], context)).await;
+            out.extend(Box::pin(self.identify_species_llm_proposed(&vocalizations[fit..], context)).await);
             return out;
         }
 
@@ -1132,8 +1142,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if vocalizations.len() > 1 => {
                             let mid = vocalizations.len() / 2;
-                            let mut both = Box::pin(self.identify_species_llm(&vocalizations[..mid], context)).await;
-                            both.extend(Box::pin(self.identify_species_llm(&vocalizations[mid..], context)).await);
+                            let mut both = Box::pin(self.identify_species_llm_proposed(&vocalizations[..mid], context)).await;
+                            both.extend(Box::pin(self.identify_species_llm_proposed(&vocalizations[mid..], context)).await);
                             return both;
                         }
                         _ => Vec::new(),

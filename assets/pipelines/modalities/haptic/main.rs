@@ -1213,6 +1213,13 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     /// LLM zero-shot: identify material from haptic features
     async fn identify_material_llm(&self, analysis: &HapticAnalysisResult) -> Vec<MaterialCandidate> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.identify_material_llm_proposed(analysis).await;
+        let evidence = crate::judge::summary_of(analysis);
+        crate::judge::vote_labels("haptic:material", proposed, |x| Some((evidence.clone(), format!("material {} ({:?})", x.material_name, x.category))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn identify_material_llm_proposed(&self, analysis: &HapticAnalysisResult) -> Vec<MaterialCandidate> {
         let summary = serde_json::json!({
             "peak_force_n": analysis.peak_force_n,
             "mean_normal_force_n": analysis.mean_normal_force_n,

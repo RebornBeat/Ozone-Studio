@@ -1286,6 +1286,12 @@ Return ONLY valid JSON array:
     }
 
     async fn interpret_biological_signatures_llm(&self, sigs: &[BiologicalThermalSignature]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.interpret_biological_signatures_llm_proposed(sigs).await;
+        crate::judge::vote_labels("thermal:biological_signature", proposed, |x| crate::judge::evidence_for(sigs, "signature_id", x.0).map(|e| (e, x.1.clone())), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn interpret_biological_signatures_llm_proposed(&self, sigs: &[BiologicalThermalSignature]) -> Vec<(u64, String)> {
         if sigs.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = sigs.iter().map(|s| serde_json::json!({
             "signature_id": s.signature_id,
@@ -1315,8 +1321,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < sigs.len() {
-            let mut out = Box::pin(self.interpret_biological_signatures_llm(&sigs[..fit])).await;
-            out.extend(Box::pin(self.interpret_biological_signatures_llm(&sigs[fit..])).await);
+            let mut out = Box::pin(self.interpret_biological_signatures_llm_proposed(&sigs[..fit])).await;
+            out.extend(Box::pin(self.interpret_biological_signatures_llm_proposed(&sigs[fit..])).await);
             return out;
         }
 
@@ -1331,8 +1337,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if sigs.len() > 1 => {
                             let mid = sigs.len() / 2;
-                            let mut both = Box::pin(self.interpret_biological_signatures_llm(&sigs[..mid])).await;
-                            both.extend(Box::pin(self.interpret_biological_signatures_llm(&sigs[mid..])).await);
+                            let mut both = Box::pin(self.interpret_biological_signatures_llm_proposed(&sigs[..mid])).await;
+                            both.extend(Box::pin(self.interpret_biological_signatures_llm_proposed(&sigs[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),

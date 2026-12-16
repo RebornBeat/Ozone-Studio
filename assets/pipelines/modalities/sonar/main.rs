@@ -1113,6 +1113,12 @@ Return ONLY valid JSON array:
     }
 
     async fn identify_species_from_signatures(&self, sigs: &[AcousticSignature]) -> Vec<(u64, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.identify_species_from_signatures_proposed(sigs).await;
+        crate::judge::vote_labels("sonar:species_from_signature", proposed, |x| crate::judge::evidence_for(sigs, "signature_id", x.0).map(|e| (e, format!("species {}", x.1))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn identify_species_from_signatures_proposed(&self, sigs: &[AcousticSignature]) -> Vec<(u64, String)> {
         if sigs.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = sigs.iter().map(|s| serde_json::json!({
             "signature_id": s.signature_id,

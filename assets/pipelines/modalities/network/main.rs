@@ -1156,6 +1156,12 @@ Return ONLY valid JSON array:
     }
 
     async fn identify_security_zones_llm(&self, subnets: &[Subnet], hosts: &[NetworkHost]) -> Vec<(u64, String, TrustLevel)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.identify_security_zones_llm_proposed(subnets, hosts).await;
+        crate::judge::vote_labels("network:security_zone", proposed, |x| crate::judge::evidence_for(subnets, "subnet_id", x.0).map(|e| (e, format!("security zone {} at trust level {:?}", x.1, x.2))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn identify_security_zones_llm_proposed(&self, subnets: &[Subnet], hosts: &[NetworkHost]) -> Vec<(u64, String, TrustLevel)> {
         if subnets.is_empty() { return vec![]; }
         let sn_list: Vec<serde_json::Value> = subnets.iter().map(|s| serde_json::json!({
             "subnet_id": s.subnet_id, "cidr": s.cidr, "name": s.name,

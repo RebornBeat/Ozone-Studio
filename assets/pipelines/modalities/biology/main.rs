@@ -1533,6 +1533,21 @@ Return ONLY valid JSON array:
     /// A real enrichment statistic (hypergeometric over gene-set overlap) belongs in the engine and needs pathway gene membership, which these
     /// graph nodes do not carry yet (gene_symbols empty) — recorded in the E9 review as a data gap, not guessed.
     async fn compute_pathway_enrichment_llm(&self, gene_list: &[String], pathways: &[BiologicalPathway]) -> Vec<(String, bool)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.compute_pathway_enrichment_llm_proposed(gene_list, pathways).await;
+        // only a YES claims anything; it is put to the vote with the overlap COMPUTED from the two lists (a model's enrichment verdict is a nomination, not a statistic)
+        let (yes, no): (Vec<(String, bool)>, Vec<(String, bool)>) = proposed.into_iter().partition(|x| x.1);
+        let mut out = crate::judge::vote_labels("biology:pathway_enrichment", yes, |x| {
+            let p = pathways.iter().find(|p| p.pathway_id == x.0)?;
+            let listed: std::collections::HashSet<String> = gene_list.iter().map(|g| g.to_uppercase()).collect();
+            let hit: Vec<&String> = p.gene_symbols.iter().filter(|g| listed.contains(&g.to_uppercase())).collect();
+            Some((format!("pathway {} lists {} genes; the input list has {} genes; {} are in both: {:?}", p.name, p.gene_symbols.len(), gene_list.len(), hit.len(), hit), "the gene list is enriched for this pathway".to_string()))
+        }, |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        out.extend(no);
+        out
+    }
+
+    async fn compute_pathway_enrichment_llm_proposed(&self, gene_list: &[String], pathways: &[BiologicalPathway]) -> Vec<(String, bool)> {
         if gene_list.is_empty() || pathways.is_empty() { return vec![]; }
         let pw_info: Vec<serde_json::Value> = pathways.iter().map(|p| serde_json::json!({
             "id": p.pathway_id, "name": p.name,
@@ -1559,7 +1574,7 @@ Return ONLY valid JSON array:
             if chunks.len() > 1 {
             let mut verdicts: std::collections::HashMap<String, (bool, usize)> = std::collections::HashMap::new(); // id → (any yes, no count)
             for ch in &chunks {
-                for (id, yes) in Box::pin(self.compute_pathway_enrichment_llm(ch, pathways)).await {
+                for (id, yes) in Box::pin(self.compute_pathway_enrichment_llm_proposed(ch, pathways)).await {
                     let e = verdicts.entry(id).or_insert((false, 0));
                     if yes { e.0 = true; } else { e.1 += 1; }
                 }
@@ -1591,8 +1606,8 @@ Return ONLY valid JSON array:
         // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
         let fit = window_batch::first_batch_len_with_reply(&pw_info, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < pathways.len() {
-            let mut out = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..fit])).await;
-            out.extend(Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[fit..])).await);
+            let mut out = Box::pin(self.compute_pathway_enrichment_llm_proposed(gene_list, &pathways[..fit])).await;
+            out.extend(Box::pin(self.compute_pathway_enrichment_llm_proposed(gene_list, &pathways[fit..])).await);
             return out;
         }
 
@@ -1607,8 +1622,8 @@ Return ONLY valid JSON array:
                         // split and asked again, down to one item — never an empty answer for many items
                         _ if pathways.len() > 1 => {
                             let mid = pathways.len() / 2;
-                            let mut both = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..mid])).await;
-                            both.extend(Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[mid..])).await);
+                            let mut both = Box::pin(self.compute_pathway_enrichment_llm_proposed(gene_list, &pathways[..mid])).await;
+                            both.extend(Box::pin(self.compute_pathway_enrichment_llm_proposed(gene_list, &pathways[mid..])).await);
                             return both;
                         }
                         _ => Vec::new(),

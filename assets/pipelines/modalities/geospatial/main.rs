@@ -1422,6 +1422,16 @@ Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#)
     /// The place references of one span of whole lines. An empty list is a real answer (a span may hold no reference); a reply that does
     /// not parse is not — for several lines the span is split and asked again.
     async fn extract_place_references_from_lines(&self, lines: &[&str]) -> Vec<(String, String)> {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.extract_place_references_from_lines_proposed(lines).await;
+        let span = lines.join("\n").to_lowercase();
+        // a place the text does not contain is dropped without a vote; one it does contain is put to the vote
+        let present: Vec<(String, String)> = proposed.into_iter().filter(|(name, _)| !name.trim().is_empty() && span.contains(&name.to_lowercase())).collect();
+        let text = lines.join("\n");
+        crate::judge::vote_labels("geo:place_reference", present, |x| Some((text.clone(), format!("\"{}\" names a place of type {}", x.0, x.1))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+    }
+
+    async fn extract_place_references_from_lines_proposed(&self, lines: &[&str]) -> Vec<(String, String)> {
         let span = lines.join("\n");
         if span.trim().is_empty() { return vec![]; }
         let prompt = Self::place_references_prompt(&span);
@@ -1431,8 +1441,8 @@ Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#)
             Ok(rows) => rows,
             Err(_) if lines.len() > 1 => {
                 let mid = lines.len() / 2;
-                let mut both = Box::pin(self.extract_place_references_from_lines(&lines[..mid])).await;
-                both.extend(Box::pin(self.extract_place_references_from_lines(&lines[mid..])).await);
+                let mut both = Box::pin(self.extract_place_references_from_lines_proposed(&lines[..mid])).await;
+                both.extend(Box::pin(self.extract_place_references_from_lines_proposed(&lines[mid..])).await);
                 return both;
             }
             Err(_) => Vec::new(),

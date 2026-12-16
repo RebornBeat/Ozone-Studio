@@ -1596,6 +1596,15 @@ Return ONLY valid JSON array:
     }
 
     async fn predict_interaction_type(&self, ppi: &ProteinProteinInteraction, proteins: &[Protein]) -> PPIType {
+        // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
+        let proposed = self.predict_interaction_type_proposed(ppi, proteins).await;
+        if matches!(proposed, PPIType::Unknown) { return proposed; }
+        let evidence = format!("interaction record: {}; protein A: {}; protein B: {}", serde_json::to_string(ppi).unwrap_or_default(), crate::judge::evidence_for(proteins, "protein_id", ppi.protein_a_id).unwrap_or_default(), crate::judge::evidence_for(proteins, "protein_id", ppi.protein_b_id).unwrap_or_default());
+        let kept = crate::judge::vote_labels("proteomics:interaction_type", vec![()], |_| Some((evidence.clone(), format!("{:?}", proposed))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await;
+        if kept.is_empty() { PPIType::Unknown } else { proposed }
+    }
+
+    async fn predict_interaction_type_proposed(&self, ppi: &ProteinProteinInteraction, proteins: &[Protein]) -> PPIType {
         let prot_a = proteins.iter().find(|p| p.protein_id == ppi.protein_a_id);
         let prot_b = proteins.iter().find(|p| p.protein_id == ppi.protein_b_id);
 
