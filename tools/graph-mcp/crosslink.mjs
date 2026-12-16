@@ -59,7 +59,11 @@ function handles(g, types) {
   const m = new Map(); let skipped = 0;
   for (const n of g.nodes) {
     if (types && !types.includes(n.node_type)) continue;
-    const hs = new Set([norm(n.name), norm(n.properties?.reference), norm(n.properties?.label), norm(n.properties?.value), norm(n.properties?.accession), norm(n.properties?.gene), norm(n.properties?.identifier), norm(n.properties?.inchikey), norm(n.properties?.cid)].filter(Boolean));
+    const hs = new Set([norm(n.name), norm(n.properties?.reference), norm(n.properties?.label), norm(n.properties?.value), norm(n.properties?.accession), norm(n.properties?.gene), norm(n.properties?.identifier), norm(n.properties?.inchikey), norm(n.properties?.cid),
+      // 2026-12-16 (call site 169, step A): more STATED identifiers a file can carry: a UniProt / PDB / Ensembl id, the file's own content hash (the same file in two modalities), and a gene symbol
+      norm(n.properties?.uniprot), norm(n.properties?.pdb_id), norm(n.properties?.ensembl_id), norm(n.properties?.symbol), norm(n.properties?.sha256), norm(n.properties?.content_hash), norm(n.properties?.file_hash)].filter(Boolean));
+    // an ORF's translation equal to a protein sequence (exact residue-for-residue equality of two STATED sequences, 20 residues or more so a short motif never links two records by chance)
+    for (const k of ["translation", "protein_sequence", "sequence"]) { const q = norm(n.properties?.[k]); if (q.length >= 20) hs.add(`seq:${q}`); }
     // J14 (EDITED 2026-11-25, uncompiled/untested): the LEXEME HUB join — two nodes that reference the SAME Lexeme container (property `lexeme_container`, written by speech_links / eeg_trials) are linked even when their names differ (e.g. an EEG Trial's LexemeRef "pat" and an audio Word "Pat"). Exact container id, no fuzziness.
     if (n.properties?.lexeme_container != null) { const h = `lex:${n.properties.lexeme_container}`; (m.get(h) ?? m.set(h, []).get(h)).push(n); }
     for (const h of hs) { if (h.length < 2 || GENERIC.has(h) || /^\d+$/.test(h)) { skipped++; continue; } (m.get(h) ?? m.set(h, []).get(h)).push(n); }
@@ -95,7 +99,7 @@ export async function crosslink(input) {
   // the TYPED container edge needs at least one link the judge CONFIRMED; nominated-only links give the plain RelatedTo edge
   const typed = rule && yes > 0 ? rule.type : null;
   const out = { typed_relationship: typed, graph_a: { id: a, kind: A.g.kind, subject: A.g.subject, handles: ha.m.size }, graph_b: { id: b, kind: B.g.kind, subject: B.g.subject, handles: hb.m.size }, links, judged_yes: yes, rejected_by_judge: rejected, nominated_unjudged: unjudged.length, unjudged_reasons: [...new Set(unjudged.map((u) => u.why))], skipped_handles: ha.skipped + hb.skipped,
-    not_computed: ["geometric correspondence (a shared name is not proof the shapes match; compare bbox/volume with mesh_study/cad_study)", "fuzzy / translated names", "positional alignment between CAD and PCB coordinate frames"] };
+    not_computed: ["geometric correspondence (a shared name is not proof the shapes match; compare bbox/volume with mesh_study/cad_study)", "fuzzy / translated names", "positional alignment between CAD and PCB coordinate frames", "STEP C (resolving a CrossModalRef placeholder node inside a recorded graph to its target) is NOT done: the Link nodes of the CrossLink graph carry both node ids and both containers get the typed edge, but the recorded graph files themselves are not rewritten", "time-based nominators (a video frame at a timestamp = an image keyframe; sensor coordinates and time inside a region) need each modality's own stated time / position properties and are NOT built here"] };
   if (input.record !== false) {
     const rec = await recordGraph({ modality: "crosslink", kind: "crosslink", subject: `${A.g.subject}+${B.g.subject}`, nodes, edges, summary: [`CrossLink ${A.g.kind}(${a}) <-> ${B.g.kind}(${b}): ${links} exact-handle links.`] });
     out.recorded_container_id = rec.id;
