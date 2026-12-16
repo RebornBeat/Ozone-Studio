@@ -1929,6 +1929,38 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
             let f = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::NormalFieldNode, format!("Normals/{}", nm.cluster_id), format!("Mean normal {:?} over {} points", nm.mean_normal, nm.points_with_normals));
             link(&mut edges, &mut edge_id, f, cn, DepthEdgeType::NormalField, serde_json::json!("per-point normals of the cluster"));
         }
+        // SOURCE CLOUD (2026-12-16): the cloud the scene was made from, as ONE node: its point count, box and the attributes the source states it has. Every cluster is PartOf it (the SegmentedFrom edges from the root stay).
+        if analysis.point_count > 0 || !analysis.point_clusters.is_empty() {
+            let cloud = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::PointCloudNode, "Cloud".to_string(), format!("Source point cloud: {} points, coordinate system {:?}", analysis.point_count, analysis.coordinate_system));
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == cloud) {
+                n.point_count = Some(analysis.point_count);
+                n.bounding_box = Some(analysis.bounding_box.clone());
+                n.properties.insert("has_rgb".to_string(), serde_json::json!(analysis.has_rgb));
+                n.properties.insert("has_intensity".to_string(), serde_json::json!(analysis.has_intensity));
+                n.properties.insert("has_normals".to_string(), serde_json::json!(analysis.has_normals));
+                n.properties.insert("has_classification".to_string(), serde_json::json!(analysis.has_classification));
+                if let Some(v) = analysis.point_density_per_m2 { n.properties.insert("point_density_per_m2".to_string(), serde_json::json!(v)); }
+                if let Some(v) = analysis.mean_point_spacing_m { n.properties.insert("mean_point_spacing_m".to_string(), serde_json::json!(v)); }
+            }
+            for c in &analysis.point_clusters {
+                if let Some(cn) = by(&nodes, format!("/Cluster/{}", c.cluster_id)) { link(&mut edges, &mut edge_id, cn, cloud, DepthEdgeType::PartOf, serde_json::json!("the cluster was segmented from this cloud")); }
+            }
+            // NORMAL VECTOR FIELD: ONE node, only where the source states normals exist. Built from the stated per-cluster mean normals; per-point normals are NOT in the analysis and none is invented.
+            if analysis.has_normals {
+                let total: u64 = analysis.stated_links.cluster_normals.iter().map(|m| m.points_with_normals).sum();
+                let field = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::NormalVectorField, "NormalVectorField".to_string(), format!("Normal field of the cloud: stated for {} cluster(s) covering {} points", analysis.stated_links.cluster_normals.len(), total));
+                if let Some(n) = nodes.iter_mut().find(|n| n.node_id == field) {
+                    n.properties.insert("clusters_with_normals".to_string(), serde_json::json!(analysis.stated_links.cluster_normals.len()));
+                    n.properties.insert("points_with_normals".to_string(), serde_json::json!(total));
+                    n.properties.insert("mean_normals".to_string(), serde_json::json!(analysis.stated_links.cluster_normals.iter().map(|m| serde_json::json!({ "cluster_id": m.cluster_id, "mean_normal": m.mean_normal, "points": m.points_with_normals })).collect::<Vec<_>>()));
+                    n.properties.insert("note".to_string(), serde_json::json!("the source states that normals exist; the analysis holds only each cluster's MEAN normal, not per-point normals"));
+                }
+                link(&mut edges, &mut edge_id, field, cloud, DepthEdgeType::PartOf, serde_json::json!("the normal field of this cloud"));
+                for nm in &analysis.stated_links.cluster_normals {
+                    if let Some(fnid) = by(&nodes, format!("/Normals/{}", nm.cluster_id)) { link(&mut edges, &mut edge_id, fnid, field, DepthEdgeType::PartOf, serde_json::json!("a cluster's mean normal belongs to the cloud's normal field")); }
+                }
+            }
+        }
         // DISTANCE (2026-12-15): DistanceTo from each cluster to its NEAREST neighbouring cluster, the Euclidean distance between their measured centroids in the cloud's own units (the
         // frame and units are the cloud's, stated on the edge). Nearest-neighbour, not all pairs: all pairs of n clusters is n(n-1)/2 edges that mostly say nothing; sorted-by-x pruning keeps it fast.
         {

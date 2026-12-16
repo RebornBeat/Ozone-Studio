@@ -7,14 +7,16 @@ use syn::visit::Visit;
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct RFn { pub params: Vec<(String, Option<String>)>, pub returns: Option<String>, pub is_async: bool, pub is_pub: bool, pub doc: Option<String>, pub flows: Vec<RFlow>, pub name: String, /// line of the function name itself (`line` is where the item starts: attributes and doc comment included)
+pub struct RFn { pub params: Vec<(String, Option<String>)>, pub returns: Option<String>, pub is_async: bool, pub is_pub: bool, pub doc: Option<String>, pub flows: Vec<RFlow>, /// control-flow blocks in the body: (kind, first line, last line); closures are counted into their function, as for complexity
+    pub blocks: Vec<(String, usize, usize)>, pub name: String, /// line of the function name itself (`line` is where the item starts: attributes and doc comment included)
     pub name_line: usize, pub line: usize, pub lines: usize, pub complexity: usize, pub calls: Vec<String>, pub owner: Option<String>, pub is_test: bool }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RFile { /// every `struct` / `enum` / `trait` / `union` with its first and last line
     pub type_spans: Vec<(String, String, usize, usize, bool)>, /// every `use` item: the paths it names and its line
     pub use_items: Vec<(Vec<String>, usize)>, pub functions: Vec<RFn>, pub types: Vec<(String, String, usize)>, pub uses: Vec<String>, pub error: Option<String> }
 
-struct Body { cx: usize, calls: std::collections::BTreeSet<String>, owner: Option<String>, locals: std::collections::HashMap<String, String>,
+struct Body { /// 2026-12-16: control-flow blocks seen while walking the body: (kind, first line, last line)
+    blocks: Vec<(String, usize, usize)>, cx: usize, calls: std::collections::BTreeSet<String>, owner: Option<String>, locals: std::collections::HashMap<String, String>,
     // DATA FLOW (spec §8 DataFlowGraph, 2026-12-01): tracked names (parameters + `let` / assigned locals), flows, and how many if / match arms enclose the current expression
     tracked: std::collections::BTreeSet<String>, flows: Vec<RFlow>, cond_depth: usize }
 /// Tracked single-segment names READ by an expression (callee paths are not reads; call ARGUMENTS and method receivers are).
@@ -38,11 +40,14 @@ impl Body {
     }
 }
 impl<'a> Visit<'a> for Body {
-    fn visit_expr_if(&mut self, e: &'a syn::ExprIf) { self.cx += 1; self.cond_depth += 1; syn::visit::visit_expr_if(self, e); self.cond_depth -= 1; }
-    fn visit_expr_while(&mut self, e: &'a syn::ExprWhile) { self.cx += 1; syn::visit::visit_expr_while(self, e); }
-    fn visit_expr_for_loop(&mut self, e: &'a syn::ExprForLoop) { self.cx += 1; syn::visit::visit_expr_for_loop(self, e); }
-    fn visit_expr_loop(&mut self, e: &'a syn::ExprLoop) { self.cx += 1; syn::visit::visit_expr_loop(self, e); }
-    fn visit_expr_match(&mut self, e: &'a syn::ExprMatch) { self.cx += e.arms.len().saturating_sub(1); self.cond_depth += 1; syn::visit::visit_expr_match(self, e); self.cond_depth -= 1; }
+    fn visit_expr_if(&mut self, e: &'a syn::ExprIf) {
+        { use syn::spanned::Spanned; let s = e.span(); self.blocks.push(("if".to_string(), s.start().line, s.end().line));
+          if let Some((_, eb)) = &e.else_branch { if let syn::Expr::Block(b) = &**eb { let s = b.span(); self.blocks.push(("else".to_string(), s.start().line, s.end().line)); } } }
+        self.cx += 1; self.cond_depth += 1; syn::visit::visit_expr_if(self, e); self.cond_depth -= 1; }
+    fn visit_expr_while(&mut self, e: &'a syn::ExprWhile) { { use syn::spanned::Spanned; let s = e.span(); self.blocks.push(("while".to_string(), s.start().line, s.end().line)); } self.cx += 1; syn::visit::visit_expr_while(self, e); }
+    fn visit_expr_for_loop(&mut self, e: &'a syn::ExprForLoop) { { use syn::spanned::Spanned; let s = e.span(); self.blocks.push(("for".to_string(), s.start().line, s.end().line)); } self.cx += 1; syn::visit::visit_expr_for_loop(self, e); }
+    fn visit_expr_loop(&mut self, e: &'a syn::ExprLoop) { { use syn::spanned::Spanned; let s = e.span(); self.blocks.push(("loop".to_string(), s.start().line, s.end().line)); } self.cx += 1; syn::visit::visit_expr_loop(self, e); }
+    fn visit_expr_match(&mut self, e: &'a syn::ExprMatch) { { use syn::spanned::Spanned; let s = e.span(); self.blocks.push(("match".to_string(), s.start().line, s.end().line)); } self.cx += e.arms.len().saturating_sub(1); self.cond_depth += 1; syn::visit::visit_expr_match(self, e); self.cond_depth -= 1; }
     fn visit_expr_try(&mut self, e: &'a syn::ExprTry) { self.cx += 1; syn::visit::visit_expr_try(self, e); }
     fn visit_expr_binary(&mut self, e: &'a syn::ExprBinary) {
         if matches!(e.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) { self.cx += 1; }
@@ -98,7 +103,7 @@ impl FileV {
     }
     fn push(&mut self, name: String, attrs: &[syn::Attribute], span: proc_macro2::Span, block: &syn::Block, sig: &syn::Signature, is_pub: bool) {
         let inputs: Vec<String> = input_names(sig.inputs.iter());
-        let mut b = Body { cx: 1, calls: Default::default(), owner: self.owner.clone(), locals: Default::default(), tracked: inputs.into_iter().filter(|n| n != "self").collect(), flows: Vec::new(), cond_depth: 0 }; b.visit_block(block);
+        let mut b = Body { blocks: Vec::new(), cx: 1, calls: Default::default(), owner: self.owner.clone(), locals: Default::default(), tracked: inputs.into_iter().filter(|n| n != "self").collect(), flows: Vec::new(), cond_depth: 0 }; b.visit_block(block);
         // the TAIL expression (no semicolon) is the function's value
         if let Some(syn::Stmt::Expr(e, None)) = block.stmts.last() { use syn::spanned::Spanned; let line = e.span().start().line; b.flow("<return>", e, line, false); }
         let (line, lines) = span_lines(span);
@@ -106,7 +111,7 @@ impl FileV {
         let returns = match &sig.output { syn::ReturnType::Type(_, t) => Some(quote_type_any(t)), syn::ReturnType::Default => None };
         let doc_lines: Vec<String> = attrs.iter().filter(|a| a.path().is_ident("doc")).filter_map(|a| if let syn::Meta::NameValue(nv) = &a.meta { if let syn::Expr::Lit(l) = &nv.value { if let syn::Lit::Str(s) = &l.lit { return Some(s.value().trim().to_string()); } } None } else { None }).collect();
         let doc = if doc_lines.is_empty() { None } else { Some(doc_lines.join("\n")) };
-        self.out.functions.push(RFn { params, returns, is_async: sig.asyncness.is_some(), is_pub, doc, flows: b.flows, is_test: is_test_attr(attrs) || name.starts_with("test"), name_line: sig.ident.span().start().line, name, line, lines, complexity: b.cx, calls: b.calls.into_iter().collect(), owner: self.owner.clone() });
+        self.out.functions.push(RFn { params, returns, is_async: sig.asyncness.is_some(), is_pub, doc, flows: b.flows, blocks: b.blocks, is_test: is_test_attr(attrs) || name.starts_with("test"), name_line: sig.ident.span().start().line, name, line, lines, complexity: b.cx, calls: b.calls.into_iter().collect(), owner: self.owner.clone() });
     }
 }
 impl<'a> Visit<'a> for FileV {

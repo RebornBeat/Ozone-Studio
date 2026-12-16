@@ -873,6 +873,13 @@ pub struct ControlAnalysisResult {
     /// fork H 2026-12-03
     #[serde(default)]
     pub stated_links: ControlStatedLinks,
+    /// 2026-12-16: the recording / run this analysis belongs to, AS THE SOURCE STATES IT (never made up). When set it is stamped into the `properties` of every node, which is what a cross-modal
+    /// time nominator reads to pair this graph with another of the same session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// 2026-12-16: references to something in another modality, as the source states them (target modality + name or id); each becomes a CrossModalRef placeholder node that a judged cross-modal link can resolve. None are inferred.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cross_modal_refs: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1736,8 +1743,8 @@ async fn create_graph(
     project_id: u64,
 ) -> ControlModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("zeros", "ZeroNode"), ("identified_models", "IdentifiedModelNode")]);
-    let supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models", "processing_notes"]);
+    supplied_records::typed(&[("zeros", "ZeroNode"), ("identified_models", "IdentifiedModelNode"), ("cross_modal_refs", "CrossModalRef")]);
+    let supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models", "cross_modal_refs", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ControlGraphNode> = Vec::new();
@@ -2372,6 +2379,7 @@ async fn create_graph(
         )
     );
 
+    let session_id = analysis.session_id.clone();
     let mut final_graph = ControlGraph {
         zero_shot_relations: zs.accepted, zero_shot_rejected: zs.rejected,
         graph_id, project_id, source_description: analysis.source_description,
@@ -2383,6 +2391,8 @@ async fn create_graph(
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
     }
+    // SESSION IDENTITY (2026-12-16): stamped only where the source states one
+    if let Some(sid) = &session_id { for n in final_graph.nodes.iter_mut() { n.properties.insert("session_id".to_string(), serde_json::json!(sid)); } }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("control save_graph failed: file=assets/pipelines/modalities/control/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));

@@ -11,6 +11,9 @@ use crate::{MathNode, MathNodeType as T};
 enum Tok { Num(String), Id(String), Cmd(String), Sym(char), Other(char), Eof }
 
 fn node(t: T, v: Option<&str>, c: Vec<MathNode>) -> MathNode { MathNode { node_type: t, value: v.map(String::from), children: c, position: None, type_annotation: None } }
+/// 2026-12-16: the RAISED ELEMENT as written (an exponent, an index, a limit's upper bound, a derivative's order): a Superscript node holding what was raised. A Power node is the exponent's MEANING; it keeps its
+/// Superscript as its second child, so the written script and the operation are both in the tree and nothing was removed.
+fn sup(e: MathNode) -> MathNode { node(T::Superscript, Some("^"), vec![e]) }
 
 const FUNCS: &[&str] = &["sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "log", "ln", "exp", "max", "min", "gcd", "lcm", "abs", "sgn", "arg", "deg", "dim", "ker", "mod"];
 const RELATIONS: &[&str] = &["=", "<", ">", "le", "leq", "ge", "geq", "ne", "neq", "approx", "equiv", "sim", "cong", "propto", "in", "notin", "subset", "subseteq", "supset", "supseteq", "mid", "parallel", "perp", "ll", "gg"];
@@ -207,10 +210,10 @@ impl P {
     fn postfix(&mut self) -> R {
         let mut base = self.atom()?;
         loop {
-            if self.sym('^') { let e = self.script()?; base = node(T::Power, Some("^"), vec![base, e]); }
+            if self.sym('^') { let e = self.script()?; base = node(T::Power, Some("^"), vec![base, sup(e)]); }
             else if self.sym('_') { let s = self.script()?; base = node(T::Subscript, Some("_"), vec![base, s]); }
             else if self.sym('!') { base = node(T::UnaryOp, Some("!"), vec![base]); }
-            else if *self.peek() == Tok::Sym('\'') { self.i += 1; base = node(T::Derivative, Some("'"), vec![base]); }
+            else if *self.peek() == Tok::Sym('\'') { self.i += 1; base = node(T::Derivative, Some("'"), vec![base, node(T::Superscript, Some("'"), vec![])]); }
             else { break; }
         }
         Ok(base)
@@ -221,7 +224,7 @@ impl P {
     fn bounds(&mut self) -> Result<(Option<MathNode>, Option<MathNode>), String> {
         let (mut lo, mut hi) = (None, None);
         for _ in 0..2 {
-            if self.sym('_') { lo = Some(self.script_formula()?); } else if self.sym('^') { hi = Some(self.script_formula()?); }
+            if self.sym('_') { lo = Some(self.script_formula()?); } else if self.sym('^') { hi = Some(sup(self.script_formula()?)); }
         }
         Ok((lo, hi))
     }
@@ -264,11 +267,11 @@ impl P {
                 let d_tok = |p: &P, k: usize| matches!(p.at(k), Tok::Id(d) if d == "d") || matches!(p.at(k), Tok::Cmd(d) if d == "partial");
                 if *self.peek() == Tok::Sym('{') && d_tok(self, 1) {
                     let save = self.i; self.i += 2;
-                    let order_num = if self.sym('^') { Some(self.script()?) } else { None };
+                    let order_num = if self.sym('^') { Some(sup(self.script()?)) } else { None };
                     if self.sym('}') && self.sym('{') && d_tok(self, 0) {
                         self.i += 1;
                         if let Tok::Id(var) = self.next() {
-                            let order_den = if self.sym('^') { Some(self.script()?) } else { None };
+                            let order_den = if self.sym('^') { Some(sup(self.script()?)) } else { None };
                             if self.sym('}') {
                                 let body = self.unary_chain()?;
                                 let mut kids = vec![node(T::Variable, Some(&var), vec![]), body];
@@ -349,7 +352,7 @@ impl P {
 
     fn function(&mut self, name: &str) -> R {
         let mut power = None;
-        if *self.peek() == Tok::Sym('^') { self.i += 1; power = Some(self.script()?); }
+        if *self.peek() == Tok::Sym('^') { self.i += 1; power = Some(sup(self.script()?)); }
         let args = if *self.peek() == Tok::Sym('(') {
             self.i += 1; let mut a = vec![self.formula()?]; while self.sym(',') { a.push(self.formula()?); } self.expect(')')?; a
         } else { vec![self.postfix()?] };
@@ -433,6 +436,12 @@ mod tests {
         let r = root(r"\sqrt[3]{8}"); assert_eq!((r.node_type.clone(), r.value.as_deref(), r.children.len()), (T::Root, Some("nth"), 2));
         assert_eq!(root(r"x^{2}").node_type, T::Power);
         assert_eq!(root(r"x_1 + x_2").children[0].node_type, T::Subscript);
+    }
+    #[test] fn a_raised_script_is_a_superscript_node_under_what_it_is_attached_to() {
+        let p = root(r"x^{2}"); assert_eq!(p.children.len(), 2); assert_eq!(p.children[1].node_type, T::Superscript); assert_eq!(p.children[1].children[0].value.as_deref(), Some("2"));
+        assert_eq!(count(&root(r"\sum_{i=1}^{n} i^2"), &T::Superscript), 2);
+        assert_eq!(count(&root("f'"), &T::Superscript), 1);
+        assert_eq!(count(&root(r"\sin^2 x"), &T::Superscript), 1);
     }
     #[test] fn integral_has_bounds_integrand_and_variable() {
         let i = root(r"\int_0^1 x^2 \, dx"); assert_eq!(i.node_type, T::Integral); assert_eq!(i.value.as_deref(), Some("definite"));

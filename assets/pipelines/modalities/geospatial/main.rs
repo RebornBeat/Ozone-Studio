@@ -1892,6 +1892,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     }
 
     // ── TRAJECTORIES ──
+    // TrajectoryPointNode (declared, not built, 2026-12-16): a series is ONE node (operator rule). A fix here carries only timestamp, position, speed, heading and accuracy: per-sample measurements with no
+    // stated name, stop or waypoint flag, so no fix qualifies for a node of its own. It is built when TrajectoryPoint gains a STATED attribute of that kind (BLOCKED: data absent, not skipped).
     for traj in &analysis.trajectories {
         let tid = node_id;
         nodes.push(GeoGraphNode {

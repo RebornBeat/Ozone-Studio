@@ -2536,7 +2536,7 @@ async fn parse_expression(
                 mexpr::Expr::Num(_) => mk(MathNodeType::Number, Some(mexpr::to_string(e)), vec![]),
                 mexpr::Expr::Var(n) => mk(if n == "pi" || n == "e" { MathNodeType::Constant } else { MathNodeType::Variable }, Some(n.clone()), vec![]),
                 mexpr::Expr::Neg(a) => mk(MathNodeType::UnaryOp, Some("-".to_string()), vec![to_node(a)]),
-                mexpr::Expr::Bin(o, a, b) => mk(if *o == '^' { MathNodeType::Power } else { MathNodeType::BinaryOp }, Some(o.to_string()), vec![to_node(a), to_node(b)]),
+                mexpr::Expr::Bin(o, a, b) => mk(if *o == '^' { MathNodeType::Power } else { MathNodeType::BinaryOp }, Some(o.to_string()), if *o == '^' { vec![to_node(a), mk(MathNodeType::Superscript, Some("^".to_string()), vec![to_node(b)])] } else { vec![to_node(a), to_node(b)] }),
                 mexpr::Expr::Call(f, args) => mk(MathNodeType::Function, Some(f.clone()), args.iter().map(to_node).collect()),
             }
         }

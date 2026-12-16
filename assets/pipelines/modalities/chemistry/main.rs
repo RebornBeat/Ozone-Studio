@@ -347,6 +347,9 @@ pub struct MoleculeAnalysis {
     pub structure: Option<structure::StructureFeatures>,
     /// Computed properties
     pub properties: MolecularProperties,
+    /// 2026-12-16: true only when the property calculations were run (a default 0 in `properties` is then a stated computation, not an absent one)
+    #[serde(default)]
+    pub properties_computed: bool,
     /// 3D structure (if generated)
     pub structure_3d: Option<Structure3D>,
     /// Drug-likeness assessment (never fabricated: absent unless a model supplies it)
@@ -1360,6 +1363,7 @@ fn analysis_from_formula(
         stereochemistry: None,
         structure: None,
         properties: MolecularProperties { heavy_atom_count: heavy, ..MolecularProperties::default() },
+        properties_computed: false,
         structure_3d: None,
         drug_likeness: None,
         source_format: source.to_string(),
@@ -1579,7 +1583,7 @@ fn analysis_from_parsed(
         functional_groups,
         stereochemistry: None,
         structure: Some(structure::features(mol)),
-        properties,
+        properties, properties_computed: compute_properties,
         structure_3d,
         drug_likeness: None,
         source_format: mol.source.clone(),
@@ -2174,6 +2178,56 @@ async fn create_graph(
             edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
         };
         for (fg_id, fg_atoms) in &fg_nodes { for a in fg_atoms { if *a < n_atoms { add_edge(&mut edges, atom_node(*a), *fg_id, ChemistryEdgeType::PartOf, "atom of the group"); } } }
+        // ── BOND NODES (2026-12-16): the bond as an entity that carries its own properties. The BondedTo edge above stays (nothing is removed); the node adds what the edge cannot hold. ──
+        for bond in &molecule.bonds {
+            if bond.atom1_id >= n_atoms || bond.atom2_id >= n_atoms { continue; }
+            let (ea, eb) = (&molecule.atoms[bond.atom1_id].element, &molecule.atoms[bond.atom2_id].element);
+            let mut props: HashMap<String, Value> = HashMap::new();
+            props.insert("bond_id".to_string(), Value::from(bond.bond_id as u64));
+            props.insert("atom1".to_string(), Value::from(bond.atom1_id as u64));
+            props.insert("atom2".to_string(), Value::from(bond.atom2_id as u64));
+            props.insert("bond_type".to_string(), serde_json::to_value(&bond.bond_type).unwrap_or(Value::Null));
+            // an order of 0.0 is the perception gap (bond orders not perceived), never a bond of order zero
+            if bond.bond_order > 0.0 { props.insert("bond_order".to_string(), Value::from(bond.bond_order as f64)); }
+            props.insert("is_aromatic".to_string(), Value::from(bond.is_aromatic));
+            props.insert("is_in_ring".to_string(), Value::from(bond.is_in_ring));
+            props.insert("is_rotatable".to_string(), Value::from(bond.is_rotatable));
+            if let Some(l) = bond.bond_length { props.insert("bond_length_angstrom".to_string(), Value::from(l as f64)); }
+            let rings: Vec<&String> = molecule.rings.iter().filter(|r| r.atoms.contains(&bond.atom1_id) && r.atoms.contains(&bond.atom2_id)).map(|r| &r.ring_id).collect();
+            if !rings.is_empty() { props.insert("ring_ids".to_string(), serde_json::json!(rings)); }
+            if let Some(s) = molecule.structure.as_ref().and_then(|st| st.double_bond_stereo.iter().find(|d| (d.a == bond.atom1_id && d.b == bond.atom2_id) || (d.a == bond.atom2_id && d.b == bond.atom1_id))).and_then(|d| d.stated.clone()) { props.insert("stated_stereo".to_string(), Value::from(s)); }
+            let (n1, n2) = (format!("{ea}{}\u{2013}{eb}{}", bond.atom1_id, bond.atom2_id), format!("{eb}{}\u{2013}{ea}{}", bond.atom2_id, bond.atom1_id));
+            let flagged: Vec<&String> = molecule.notes.iter().filter(|n| n.starts_with("borderline distance") && (n.contains(&n1) || n.contains(&n2))).collect();
+            if !flagged.is_empty() { props.insert("distance_rule_note".to_string(), serde_json::json!(flagged)); }
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Bond, format!("{ea}{}-{eb}{}", bond.atom1_id, bond.atom2_id), format!("bond {ea}{}\u{2013}{eb}{} ({:?})", bond.atom1_id, bond.atom2_id, bond.bond_type), props);
+            add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "bond of the molecule");
+            add_edge(&mut edges, id, atom_node(bond.atom1_id), ChemistryEdgeType::BondedTo, "the bond joins this atom");
+            add_edge(&mut edges, id, atom_node(bond.atom2_id), ChemistryEdgeType::BondedTo, "the bond joins this atom");
+        }
+        // ── PROPERTY NODES (2026-12-16): one per COMPUTED property, with the method it came from. They are calculations, not measurements. The values also stay on the molecule's analysis (nothing moved). ──
+        if molecule.properties_computed {
+            let pr = &molecule.properties;
+            let note_has = |s: &str| molecule.notes.iter().any(|n| n.starts_with(s));
+            let mut items: Vec<(&str, Value, &str, &str)> = Vec::new();
+            if let Some(v) = pr.log_p { items.push(("log_p", Value::from(v), "log10 (dimensionless)", "Wildman-Crippen atom contributions, typed by SMARTS (crippen.rs): a sum over atoms")); }
+            if let Some(v) = pr.molar_refractivity { items.push(("molar_refractivity", Value::from(v), "cm3/mol", "Wildman-Crippen atom contributions (crippen.rs): a sum over atoms")); }
+            if let Some(v) = pr.tpsa { items.push(("tpsa", Value::from(v), "angstrom^2", "Ertl 2000 polar-fragment table (molparse::tpsa): a sum over polar atoms")); }
+            if !note_has("h_bond_donors not computed") { items.push(("h_bond_donors", Value::from(pr.h_bond_donors), "count", "nitrogen / oxygen atoms bearing at least one hydrogen")); }
+            items.push(("h_bond_acceptors", Value::from(pr.h_bond_acceptors), "count", "all nitrogen and oxygen atoms"));
+            if !note_has("rotatable_bonds not computed") { items.push(("rotatable_bonds", Value::from(pr.rotatable_bonds), "count", "single non-ring bonds between non-terminal heavy atoms, from perceived bond orders")); }
+            items.push(("heavy_atom_count", Value::from(pr.heavy_atom_count), "count", "atoms that are not hydrogen"));
+            items.push(("total_charge", Value::from(pr.total_charge), "elementary charge", "sum of the formal charges"));
+            for (name, value, unit, method) in items {
+                let mut props: HashMap<String, Value> = HashMap::new();
+                props.insert("property".to_string(), Value::from(name));
+                props.insert("value".to_string(), value.clone());
+                props.insert("unit".to_string(), Value::from(unit));
+                props.insert("method".to_string(), Value::from(method));
+                props.insert("kind".to_string(), Value::from("calculation, not a measurement"));
+                let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Property, name.to_string(), format!("{name} = {value} {unit} (calculated: {method})"), props);
+                add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "computed property of the molecule");
+            }
+        }
         // ── STRUCTURE THE DEFINITIONS IMPLY (2026-12-16, call sites 181-185; structure.rs): stereocentres, stereo double bonds, tautomer sites, fragments, pharmacophore features ──
         // Each is a NOMINATION by a definition on the parsed graph; the stated parity / cis-trans is the file's, never computed; nothing here is a judgement about relevance.
         if let Some(st) = &molecule.structure {

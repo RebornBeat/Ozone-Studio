@@ -1987,6 +1987,10 @@ pub struct CodeAnalysisResult {
     /// 2026-12-16: ports the source text states (ports.rs); absent when none: no framework default is assumed
     #[serde(default)]
     pub ports: Vec<u16>,
+    /// 2026-12-16: control-flow blocks (if / else / for / while / loop / match / try / with ...) as the native Python and Rust parsers expose them: `{function, function_line, kind, start_line, end_line, language}`.
+    /// JavaScript / TypeScript, Java, Go and Kotlin are not covered: their parsers keep no block kind or range (stated).
+    #[serde(default)]
+    pub control_blocks: Vec<Value>,
 }
 
 /// One step of the entry-point-rooted call sequence.
@@ -2704,8 +2708,10 @@ impl CodeModalityPipeline {
         // NATIVE BY DEFAULT (2026-12-14, measured over this repository: the line patterns miss 863 Rust and 4 Python function names, the
         // native parsers none). `OZONE_CODE_PYTHON_NATIVE=0` / `OZONE_CODE_RUST_NATIVE=0` run the pattern path for comparison.
         let native_py = language == "python" && std::env::var("OZONE_CODE_PYTHON_NATIVE").map(|v| v != "0").unwrap_or(true);
+        let mut control_blocks: Vec<Value> = Vec::new();
         let (functions, classes, imports) = if native_py {
             let r = pysyn::parse_file(code);
+            for f in &r.functions { for (kind, a, b) in &f.blocks { control_blocks.push(serde_json::json!({ "function": f.name, "function_line": f.line, "kind": kind, "start_line": a, "end_line": b, "language": "python" })); } }
             let fns: Vec<FunctionDef> = r.functions.iter().map(|f| FunctionDef {
                 name: f.name.clone(), start_line: f.line, end_line: f.end_line,
                 parameters: f.params.iter().map(|p| Parameter { name: p.name.clone(), param_type: p.annotation.clone(), default_value: p.default.clone() }).collect(),
@@ -2752,6 +2758,7 @@ impl CodeModalityPipeline {
             // multi-line signatures, impl / trait methods, nested fns, closures counted into their fn) with exact parameter / return types, async, pub, doc attributes, calls,
             // complexity and DATA FLOW. Classes (`struct` / `enum` / `trait`) and imports stay on the regex path: rustsyn's type / `use` lists carry no end line / line numbers, and none is invented.
             let r = rustsyn::parse_file(code);
+            if r.error.is_none() { for f in &r.functions { for (kind, a, b) in &f.blocks { control_blocks.push(serde_json::json!({ "function": f.name, "function_line": f.line, "kind": kind, "start_line": a, "end_line": b, "language": "rust" })); } } }
             let fns: Vec<FunctionDef> = if r.error.is_some() { self.extract_functions(code, &language) } else { r.functions.iter().map(|f| FunctionDef {
                 name: f.name.clone(), start_line: f.line, end_line: f.line + f.lines.saturating_sub(1),
                 parameters: f.params.iter().map(|(n, t)| Parameter { name: n.clone(), param_type: t.clone(), default_value: None }).collect(),
@@ -2858,6 +2865,7 @@ impl CodeModalityPipeline {
             entry_points,
             call_sequence,
             ports: { let mut v: Vec<u16> = ports::listening_ports(code).iter().map(|p| p.port).collect(); v.sort(); v.dedup(); v },
+            control_blocks,
         };
         
         CodeModalityOutput {
@@ -4538,6 +4546,24 @@ async fn build_graph_nodes_edges(
         node_id += 1;
     }
 
+    // BLOCK nodes (2026-12-16): control-flow blocks, each contained by the function it sits in (found by name + start line; a block whose function is not a node of this file is kept in a note on the file node, never dropped).
+    {
+        let mut orphans = 0usize;
+        for b in &analysis.control_blocks {
+            let (Some(fname), Some(fline), Some(kind), Some(a), Some(z)) = (b["function"].as_str(), b["function_line"].as_u64(), b["kind"].as_str(), b["start_line"].as_u64(), b["end_line"].as_u64()) else { orphans += 1; continue };
+            let owner = nodes.iter().find(|n| matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && n.name == fname && n.position.as_ref().map_or(false, |p| p.start_line as u64 == fline)).map(|n| n.node_id);
+            let Some(owner) = owner else { orphans += 1; continue };
+            let id = node_id; node_id += 1;
+            let mut props = HashMap::new();
+            props.insert("kind".to_string(), serde_json::json!(kind));
+            props.insert("function".to_string(), serde_json::json!(fname));
+            if let Some(l) = b["language"].as_str() { props.insert("language".to_string(), serde_json::json!(l)); }
+            nodes.push(CodeGraphNode { node_id: id, node_type: CodeNodeType::Block, name: format!("{kind} (lines {a}-{z})"), position: Some(CodePosition { file_path: analysis.file_path.clone().unwrap_or_default(), start_line: a as usize, end_line: z as usize, start_column: None, end_column: None }), properties: props });
+            edges.push(CodeGraphEdge { from_node: owner, to_node: id, edge_type: CodeEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        }
+        if orphans > 0 { if let Some(f) = nodes.iter_mut().find(|n| n.node_id == file_node_id) { f.properties.insert("control_blocks_without_a_function_node".to_string(), serde_json::json!(orphans)); } }
+    }
+
     // Extends/Implements edges (class -> class), same-file resolution only —
     // extends/implements only ever captures a bare identifier, not a
     // qualified path, so cross-file resolution isn't attempted here (same
@@ -5324,7 +5350,7 @@ mod callgraph_tests {
         let analysis = CodeAnalysisResult {
             language: "python".into(), file_path: Some("app.py".into()), line_count: 7, functions: funcs, classes: vec![], imports, exports: vec![],
             variables: vec![], type_definitions: vec![], comments: vec![], function_calls: calls,
-            complexity_metrics: e.compute_complexity(code, &[]), entry_points: vec![], call_sequence: vec![], ports: vec![],
+            complexity_metrics: e.compute_complexity(code, &[]), entry_points: vec![], call_sequence: vec![], ports: vec![], control_blocks: vec![],
         };
         let (nodes, edges) = build_graph_nodes_edges(&analysis, false).await;
         assert!(nodes.iter().any(|n| n.name == "util.tokenize"), "external node present");

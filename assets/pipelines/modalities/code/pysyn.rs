@@ -19,6 +19,8 @@ pub struct PParam { pub name: String, pub annotation: Option<String>, pub defaul
 pub struct PFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct PFn {
+    /// 2026-12-16: control-flow blocks in the body: (kind, first line, last line). A block is its header line and the lines indented deeper after it (the same indentation rule the scanner uses for a def); a one-line `if x: y` is its own line only.
+    pub blocks: Vec<(String, usize, usize)>,
     /// DATA FLOW (spec §8 `DataFlowGraph`, 2026-12-01): name-level flows inside this function (parameters / local assignments → locals / `<return>`); see `scan_flow`.
     pub flows: Vec<PFlow>,
     pub name: String, pub line: usize, pub end_line: usize, pub is_async: bool, pub decorators: Vec<String>, pub owner: Option<String>,
@@ -309,6 +311,7 @@ pub fn parse_file(src: &str) -> PFile {
                 let mut flows: Vec<PFlow> = Vec::new();
                 let mut tracked: std::collections::BTreeSet<String> = params.iter().map(|p| p.name.clone()).filter(|n| n != "self" && n != "cls").collect();
                 let mut cond: Vec<usize> = Vec::new();
+                let mut blocks: Vec<(String, usize, usize)> = Vec::new();
                 let mut j = li + 1;
                 while j < lines.len() && lines[j].indent > l.indent {
                     let bl = &lines[j];
@@ -320,12 +323,26 @@ pub fn parse_file(src: &str) -> PFile {
                     calls.extend(bl.fcalls.iter().cloned());
                     while matches!(cond.last(), Some(&c) if bl.indent <= c) { cond.pop(); }
                     scan_flow(bl, &mut tracked, !cond.is_empty(), &mut flows);
+                    // 2026-12-16: a control-flow block, from the indentation the scanner already reads
+                    {
+                        let kind: Option<&str> = match bl.toks.first() {
+                            Some(Tk::Name(n)) if n == "async" => match bl.toks.get(1) { Some(Tk::Name(m)) if m == "for" || m == "with" => Some(m.as_str()), _ => None },
+                            Some(Tk::Name(n)) if matches!(n.as_str(), "if" | "elif" | "else" | "for" | "while" | "try" | "except" | "finally" | "with") => Some(n.as_str()),
+                            Some(Tk::Name(n)) if n == "match" && bl.toks.len() > 2 && matches!(bl.toks.last(), Some(Tk::Op(o)) if o == ":") => Some("match"),
+                            _ => None,
+                        };
+                        if let Some(kind) = kind {
+                            let header = matches!(bl.toks.last(), Some(Tk::Op(o)) if o == ":");
+                            let end = if header { let mut k = j + 1; while k < lines.len() && lines[k].indent > bl.indent { k += 1; } lines[k - 1].last_line.max(bl.last_line) } else { bl.last_line };
+                            blocks.push((kind.to_string(), bl.line, end));
+                        }
+                    }
                     if matches!(bl.toks.first(), Some(Tk::Name(n)) if n == "if" || n == "elif" || n == "else") { cond.push(bl.indent); }
                     j += 1;
                 }
                 let decorators = std::mem::take(&mut pending_decorators);
                 let idx = out.functions.len();
-                out.functions.push(PFn { name: name.clone(), line: l.line, end_line: l.last_line, is_async, decorators, owner: owner(), params, returns, flows, calls: calls.into_iter().collect(), complexity: cx, has_doc: doc.is_some(), docstring: doc });
+                out.functions.push(PFn { blocks, name: name.clone(), line: l.line, end_line: l.last_line, is_async, decorators, owner: owner(), params, returns, flows, calls: calls.into_iter().collect(), complexity: cx, has_doc: doc.is_some(), docstring: doc });
                 stack.push(Open { indent: l.indent, is_fn: true, idx, name });
             }
             Some(Tk::Name(kw)) if kw == "class" => {

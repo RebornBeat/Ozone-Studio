@@ -423,6 +423,9 @@ pub struct KinematicsAnalysisResult {
     /// fork H 2026-12-03
     #[serde(default)]
     pub grf_sites: Vec<GrfSite>,
+    /// 2026-12-16: the recording / run this analysis belongs to, AS THE SOURCE STATES IT (never made up). When set it is stamped into the `properties` of every node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -999,6 +1002,9 @@ pub struct KinematicsGraphNode {
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
     pub source_end_char: Option<usize>,
+    /// 2026-12-16: what a node states beyond its typed fields: the session the source states (`session_id`) and, for a record with a stated time, `timestamp_s`: the two a cross-modal time nominator reads
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2376,6 +2382,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         )
     );
 
+    let session_id = analysis.session_id.clone();
+    let step_times: Vec<(u64, f64)> = analysis.step_events.iter().map(|e| (e.event_id, e.time_sec)).filter(|(_, t)| t.is_finite()).collect();
     let mut final_graph = KinematicsGraph {
         graph_id, project_id,
         source_description: analysis.source_description,
@@ -2393,6 +2401,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
+    }
+    // SESSION IDENTITY and STATED TIME (2026-12-16): stamped only where the source states them
+    if let Some(sid) = &session_id { for n in final_graph.nodes.iter_mut() { n.properties.insert("session_id".to_string(), serde_json::json!(sid)); } }
+    for (event_id, t) in &step_times {
+        let suffix = format!("/StepEvent/{event_id}");
+        if let Some(n) = final_graph.nodes.iter_mut().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))) { n.properties.insert("timestamp_s".to_string(), serde_json::json!(t)); }
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("kinematics create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
