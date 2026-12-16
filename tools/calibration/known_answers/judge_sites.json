@@ -252,6 +252,48 @@
    "context": "record A: molecule record: caffeine\nrecord B: molecule record: sodium chloride",
    "expected": "NO",
    "why": "an organic heterocycle and an ionic salt: not similar"
+  },
+  {
+   "site": "mapping_review",
+   "question": "Is this atom mapping chemically plausible for the reaction? (a plausible mapping keeps every element and changes the fewest bonds, only at the reaction centre)",
+   "context": "reaction: CCCl + [OH-] >> CCO + [Cl-]; mapping: CH3->CH3, CH2->CH2, Cl->Cl-, O(hydroxide)->O(hydroxyl); centres: the CH2 carbon, Cl, O",
+   "expected": "YES",
+   "why": "the carbon skeleton is kept; only the C-Cl bond breaks and the C-O bond forms"
+  },
+  {
+   "site": "mapping_review",
+   "question": "Is this atom mapping chemically plausible for the reaction?",
+   "context": "reaction: CC(=O)O + CCO >> CC(=O)OCC + O; mapping sends the acetic acid METHYL carbon to the ester CARBONYL carbon and the acid CARBONYL carbon to the ester METHYL carbon (all else by element)",
+   "expected": "NO",
+   "why": "this would break and re-form the C-C bond and every bond of both carbons, far from the reaction centre"
+  },
+  {
+   "site": "mapping_review",
+   "question": "Is this atom mapping chemically plausible for the reaction?",
+   "context": "reaction: CC(=O)O + CCO >> CC(=O)OCC + O; mapping: acid CH3->ester CH3, acid C(=O)->ester C(=O), acid carbonyl O->ester carbonyl O, ethanol O->ester ether O, ethanol carbons by position, acid hydroxyl O->water O; centres: carbonyl carbon, acid hydroxyl O, ethanol O",
+   "expected": "YES",
+   "why": "only the C-OH bond breaks and the C-O(ethanol) bond forms"
+  },
+  {
+   "site": "mapping_review",
+   "question": "Is this atom mapping chemically plausible for the reaction?",
+   "context": "reaction: CCCl + [OH-] >> CCO + [Cl-]; mapping sends the CH3 carbon to the carbon that carries the new OH and the CH2Cl carbon to the CH3 carbon",
+   "expected": "NO",
+   "why": "the two carbons are swapped: C-C, C-Cl and C-O bonds all change where only C-Cl and C-O need to"
+  },
+  {
+   "site": "mapping_review",
+   "question": "Is this atom mapping chemically plausible for the reaction?",
+   "context": "reaction: CC(C)=O >> CC(O)=C; mapping by heavy atom: CH3->CH3, carbonyl C->C(OH), O->O, second CH3->=CH2; centres: the carbonyl carbon, O and the CH2 carbon",
+   "expected": "YES",
+   "why": "heavy atoms keep their positions; only the C=O becomes C-O and one C-C becomes C=C"
+  },
+  {
+   "site": "mapping_review",
+   "question": "Is this atom mapping chemically plausible for the reaction?",
+   "context": "reaction: CC(C)=O >> CC(O)=C; mapping sends the carbonyl carbon to the =CH2 carbon and the first methyl carbon to the C(OH) carbon, oxygen to oxygen",
+   "expected": "NO",
+   "why": "the oxygen would end on a carbon that is not the one it started on: the C=O is cleaved and a new C-O forms elsewhere"
   }
  ]
 }

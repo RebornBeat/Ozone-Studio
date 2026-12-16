@@ -41,3 +41,6 @@ FSD50K (too large), Android dumps beyond the single public one (needs a device),
 
 ## pepXML (2026-12-15)
 `proteomics/PepXMLFile_test.pepxml` — 27,908 bytes, whole file, from https://raw.githubusercontent.com/OpenMS/OpenMS/develop/src/tests/class_tests/openms/data/PepXMLFile_test.pepxml (OpenMS test data; X! Tandem search on LTQ FT data: 18 spectrum queries, 18 search hits, 90 scores, 15 alternative proteins, 6 modifications). Through tools/security-mcp/download_check.mjs (HTTPS, text sniffed, not executable, mode 600); at ~/ozone-data/real/proteomics/. Used by the real-file test in proteomics/pepxml.rs.
+
+## MACCSkeys.py (added 2026-12-16)
+https://raw.githubusercontent.com/rdkit/rdkit/master/rdkit/Chem/MACCSkeys.py (RDKit, BSD licence, Copyright (C) 2001-2011 Greg Landrum and Rational Discovery LLC); 11,735 bytes, sha256 dd9d9e63cf18adf4...; fetched through tools/security-mcp/download_check.mjs (all gate checks passed); held at ~/ozone-data/real/chem/maccs/MACCSkeys.py. Checked: read whole before use; 166 entries parsed with a literal evaluator (not executed); the source states keys 125 and 166 are done outside SMARTS and key 1 is undefined. NOT verified: against the MDL proprietary definitions (the source says some keys are not fully defined in the MDL documentation).

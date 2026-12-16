@@ -17,6 +17,7 @@
 //! - Edges: Contains, BondedTo, ReactsWith, Produces, CatalyzedBy
 
 mod smarts;       // 2026-12-15: native SMARTS subset (atoms, bonds, branches; no ring closures, no recursion)
+mod maccs;        // 2026-12-16: the 166 public MACCS keys from the published file (computed ones + a named gap for every key the engine cannot evaluate)
 mod structure;    // 2026-12-16: stereocentres, tautomer sites, fragments, pharmacophore features, reaction centres (call sites 181-185)
 mod crippen;      // 2026-12-15: Wildman-Crippen logP and molar refractivity from the published table
 use serde::{Deserialize, Serialize};
@@ -2161,6 +2162,7 @@ async fn create_graph(
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "resonance site of the molecule");
                 for x in [r.donor, r.middle, r.acceptor] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "atom of the resonance site"); } }
             }
+            if let Some(mx) = &st.maccs { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("maccs_bits_set".to_string(), pj(serde_json::to_value(&mx.bits))); mn.properties.insert("maccs_keys_computed".to_string(), pj(serde_json::to_value(&mx.computed))); mn.properties.insert("maccs_keys_not_computed".to_string(), pj(serde_json::to_value(&mx.gaps))); } }
             // the SMARTS group library's hits ride on the molecule node (the hand-written group nodes above stay the typed groups: nothing is duplicated, nothing dropped)
             if !st.smarts_groups.is_empty() || !st.group_gaps.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("smarts_groups".to_string(), pj(serde_json::to_value(&st.smarts_groups))); if !st.group_gaps.is_empty() { mn.properties.insert("smarts_group_gaps".to_string(), pj(serde_json::to_value(&st.group_gaps))); } } }
             if !st.stated_marks_off_definition.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("stated_chirality_marks_off_definition".to_string(), pj(serde_json::to_value(&st.stated_marks_off_definition))); } }
