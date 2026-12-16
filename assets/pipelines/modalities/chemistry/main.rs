@@ -891,6 +891,8 @@ pub enum ChemistryNodeType {
     TautomerSite,
     /// a connected component of a multi-component record (salt, solvate, mixture)
     Fragment,
+    /// X-M=Y delocalisation pattern (a lone pair or negative charge conjugated with a double bond); the number of contributing forms is not enumerated
+    ResonanceSite,
     /// a donor, acceptor, aromatic ring or formal charge (a definition-based nomination; relevance to a target is not judged here)
     PharmacophoreFeature,
 }
@@ -1796,7 +1798,14 @@ async fn analyze_reaction(
         match (parse(&reaction.reactants), parse(&reaction.products)) {
             (Some(r), Some(p)) => match structure::reaction_centres(&r, &p) {
                 Some((c, m)) => { notes.push("reaction centres are atom-map numbers of atoms whose bonds change, from the maps the reaction SMILES states".to_string()); (Some(m.into_iter().map(|(rm, ra, pm, pa)| AtomMapping { reactant_molecule: rm, reactant_atom: ra, product_molecule: pm, product_atom: pa }).collect::<Vec<_>>()), c.into_iter().map(|n| n as usize).collect::<Vec<usize>>()) }
-                None => { notes.push("atom mapping and reaction centres not computed: the reaction states no atom-map numbers".to_string()); (None, vec![]) }
+                None => match structure::mcs_mapping(&r, &p, 2000) {
+                    Some(map) => {
+                        let c = structure::centres_from_mapping(&r, &p, &map);
+                        notes.push("atom mapping NOMINATED by greedy common-substructure extension (call site 185): not proven maximal and NOT judged; reaction_centers are 1-based positions in atom_mapping, not atom-map numbers".to_string());
+                        (Some(map.into_iter().map(|(rm, ra, pm, pa)| AtomMapping { reactant_molecule: rm, reactant_atom: ra, product_molecule: pm, product_atom: pa }).collect::<Vec<_>>()), c)
+                    }
+                    None => { notes.push("atom mapping and reaction centres not computed: the reaction states no atom-map numbers and no common substructure was found".to_string()); (None, vec![]) }
+                },
             },
             _ => { notes.push("atom mapping and reaction centres not computed: a species is not a SMILES".to_string()); (None, vec![]) }
         }
@@ -2147,6 +2156,13 @@ async fn create_graph(
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stereocentre of the molecule");
                 if c.atom < n_atoms { add_edge(&mut edges, atom_node(c.atom), id, ChemistryEdgeType::PartOf, "the stereocentre is this atom"); }
             }
+            for r in &st.resonance_sites {
+                let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::ResonanceSite, format!("Resonance {}", r.kind), format!("the pair on atom {} delocalises over atom {} = atom {} ({})", r.donor, r.middle, r.acceptor, r.kind), HashMap::from([("donor".to_string(), Value::from(r.donor)), ("middle".to_string(), Value::from(r.middle)), ("acceptor".to_string(), Value::from(r.acceptor)), ("kind".to_string(), Value::from(r.kind.clone()))]));
+                add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "resonance site of the molecule");
+                for x in [r.donor, r.middle, r.acceptor] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "atom of the resonance site"); } }
+            }
+            // the SMARTS group library's hits ride on the molecule node (the hand-written group nodes above stay the typed groups: nothing is duplicated, nothing dropped)
+            if !st.smarts_groups.is_empty() || !st.group_gaps.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("smarts_groups".to_string(), pj(serde_json::to_value(&st.smarts_groups))); if !st.group_gaps.is_empty() { mn.properties.insert("smarts_group_gaps".to_string(), pj(serde_json::to_value(&st.group_gaps))); } } }
             if !st.stated_marks_off_definition.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("stated_chirality_marks_off_definition".to_string(), pj(serde_json::to_value(&st.stated_marks_off_definition))); } }
             for b in &st.double_bond_stereo {
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::StereoBond, format!("Stereo double bond {}={}", b.a, b.b), format!("double bond {}={} with two different substituents on each end{}", b.a, b.b, b.stated.as_ref().map(|x| format!("; the file states {x}")).unwrap_or_else(|| "; the file states no configuration".into())), HashMap::from([("atoms".to_string(), pj(serde_json::to_value([b.a, b.b]))), ("stated".to_string(), pj(serde_json::to_value(&b.stated)))]));

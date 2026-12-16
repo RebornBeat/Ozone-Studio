@@ -31,6 +31,10 @@ pub struct StructureFeatures {
     pub tautomer_sites: Vec<TautomerSite>,
     pub fragments: Vec<Fragment>,
     pub features: Vec<PharmFeature>,
+    pub resonance_sites: Vec<ResonanceSite>,
+    pub smarts_groups: Vec<GroupHit>,
+    /// SMARTS patterns the native subset could not parse or that matched nowhere are not hidden: parse failures are listed here
+    pub group_gaps: Vec<String>,
     /// (feature index a, feature index b, distance in angstrom): only when coordinates are present
     pub feature_distances: Vec<(usize, usize, f64)>,
     pub notes: Vec<String>,
@@ -74,6 +78,12 @@ pub struct Fragment {
     /// nominated by the rule 'most heavy atoms' (ties: the first); a nomination, not a verdict
     pub nominated_parent: bool,
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ResonanceSite { pub donor: usize, pub middle: usize, pub acceptor: usize, pub kind: String }
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GroupHit { pub name: String, pub smarts: String, /// atoms the pattern's FIRST atom matched (the engine reports where a match starts, not the whole mapping)
+    pub anchors: Vec<usize> }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PharmFeature {
@@ -240,7 +250,12 @@ pub fn features(m: &ParsedMol) -> StructureFeatures {
     let (features, feature_distances, mut notes) = pharmacophore(m);
     notes.push("protonation state is as written: no pH is stated by the input and none is assumed".to_string());
     notes.push("R / S (CIP) is not computed: the parity is the one the file states".to_string());
-    StructureFeatures { stereocentres, stated_marks_off_definition: off, double_bond_stereo: double_bond_stereo(m), tautomer_sites: tautomer_sites(m), fragments: fragments(m), features, feature_distances, notes }
+    let mut features = features; features.extend(hydrophobic_regions(m));
+    let mut tautomer_sites = tautomer_sites(m); tautomer_sites.extend(aromatic_tautomer_sites(m));
+    let (smarts_groups, group_gaps) = smarts_groups(m);
+    notes.push("hydrophobic regions follow a stated CONVENTION (carbon atoms bonded only to carbon and hydrogen, connected, at least HYDROPHOBIC_MIN atoms), not a measurement".to_string());
+    notes.push("resonance sites are the X-M=Y delocalisation pattern; the number of contributing forms is not enumerated".to_string());
+    StructureFeatures { stereocentres, stated_marks_off_definition: off, double_bond_stereo: double_bond_stereo(m), tautomer_sites, fragments: fragments(m), features, resonance_sites: resonance_sites(m), smarts_groups, group_gaps, feature_distances, notes }
 }
 
 /// Reaction centres and atom mapping from STATED atom-map numbers. Each species is a parsed SMILES; an atom's map number is its label `map:N`.
@@ -274,6 +289,146 @@ pub fn reaction_centres(reactants: &[ParsedMol], products: &[ParsedMol]) -> Opti
     let mut mapping: Vec<(usize, usize, usize, usize)> = ra.iter().filter_map(|(n, (rm, rat))| pa.get(n).map(|(pm, pat)| (*rm, *rat, *pm, *pat))).collect();
     mapping.sort();
     Some((centres, mapping))
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// 2026-12-16 (second batch; EDITED, not compiled): resonance, aromatic tautomers, hydrophobic regions, SMARTS group library, nominated atom mapping
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/// RESONANCE site X-M=Y: X carries a lone pair (neutral N, O, S) or a negative charge, is joined by a SINGLE non-aromatic bond to M, and M is joined by a DOUBLE non-aromatic bond to a different atom Y.
+/// X's pair delocalises over M=Y (the amide, carboxylate, enol ether, enamine and vinylogous patterns). Aromatic rings are not listed here (their delocalisation is the ring's aromatic flag and the
+/// ConjugatedSystem nodes). The count of contributing forms is NOT enumerated (that is a larger search and a convention about which forms count).
+pub fn resonance_sites(m: &ParsedMol) -> Vec<ResonanceSite> {
+    let mut out = Vec::new();
+    for x in 0..m.atoms.len() {
+        let a = &m.atoms[x];
+        if a.aromatic || a.charge > 0 { continue; }
+        let lone = a.charge < 0 || (a.charge == 0 && matches!(a.element.as_str(), "N" | "O" | "S"));
+        if !lone { continue; }
+        for (mid, bxm) in nbrs(m, x) {
+            if !single(bxm) || m.atoms[mid].aromatic || m.atoms[mid].element == "H" { continue; }
+            for (y, bmy) in nbrs(m, mid) {
+                if y == x || !double(bmy) || m.atoms[y].aromatic { continue; }
+                // the pair of a neutral N / O / S that is itself double-bonded elsewhere is not a lone-pair donor of this pattern
+                if a.charge == 0 && nbrs(m, x).iter().any(|(_, b)| double(b)) { continue; }
+                out.push(ResonanceSite { donor: x, middle: mid, acceptor: y, kind: format!("{}-{}={}", a.element, m.atoms[mid].element, m.atoms[y].element) });
+            }
+        }
+    }
+    out
+}
+
+/// AROMATIC TAUTOMER (lactam-lactim, 2-pyridone / 2-hydroxypyridine): a ring atom M (aromatic) next to a ring nitrogen N (aromatic) and carrying an exocyclic O / N / S E. Oxo form: N has a hydrogen and E is
+/// double-bonded to M (donor N). Hydroxy form: N has none (two ring connections) and E is single-bonded with a hydrogen (donor E). The site is a candidate; whether the other form is the same COMPOUND is
+/// the identity judge's, and the aromaticity of the moved form is NOT recomputed here (`degenerate` stays absent).
+pub fn aromatic_tautomer_sites(m: &ParsedMol) -> Vec<TautomerSite> {
+    let mut out = Vec::new();
+    for mid in 0..m.atoms.len() {
+        if !m.atoms[mid].aromatic || m.atoms[mid].element != "C" { continue; }
+        for (e, be) in nbrs(m, mid) {
+            if m.atoms[e].aromatic || !matches!(m.atoms[e].element.as_str(), "O" | "N" | "S") { continue; }
+            for (n, bn) in nbrs(m, mid) {
+                if n == e || !m.atoms[n].aromatic || m.atoms[n].element != "N" || !(bn.aromatic) { continue; }
+                let (hn, he) = (h_total(m, n).unwrap_or(0), h_total(m, e).unwrap_or(0));
+                if double(be) && hn >= 1 { out.push(TautomerSite { donor: n, middle: mid, acceptor: e, kind: "aromatic lactam-lactim (oxo form)".into(), degenerate: None }); }
+                else if single(be) && he >= 1 && hn == 0 { out.push(TautomerSite { donor: e, middle: mid, acceptor: n, kind: "aromatic lactam-lactim (hydroxy form)".into(), degenerate: None }); }
+            }
+        }
+    }
+    out
+}
+
+/// minimum atoms in a hydrophobic region: a SETTING of the convention, stated (three carbons is the smallest region that is more than a bonded pair plus a neighbour)
+pub const HYDROPHOBIC_MIN: usize = 3;
+/// HYDROPHOBIC regions by a stated convention: a hydrophobic atom is a carbon whose heavy neighbours are all carbon; a region is a connected set of them (at least HYDROPHOBIC_MIN atoms). Not a measured
+/// logP; the Crippen contributions are the measured quantity and are carried separately.
+pub fn hydrophobic_regions(m: &ParsedMol) -> Vec<PharmFeature> {
+    let n = m.atoms.len();
+    let hydro: Vec<bool> = (0..n).map(|i| m.atoms[i].element == "C" && nbrs(m, i).iter().all(|(j, _)| matches!(m.atoms[*j].element.as_str(), "C" | "H"))).collect();
+    let mut seen = vec![false; n]; let mut out = Vec::new();
+    for s in 0..n {
+        if !hydro[s] || seen[s] { continue; }
+        let (mut comp, mut stack) = (Vec::new(), vec![s]); seen[s] = true;
+        while let Some(u) = stack.pop() { comp.push(u); for (v, _) in nbrs(m, u) { if hydro[v] && !seen[v] { seen[v] = true; stack.push(v); } } }
+        if comp.len() >= HYDROPHOBIC_MIN { comp.sort(); let c = centroid(m, &comp); out.push(PharmFeature { kind: "hydrophobic".into(), atoms: comp, centre: c }); }
+    }
+    out
+}
+
+/// A functional-group LIBRARY written as SMARTS (native subset: no ring closures, no recursion). The engine reports where a match STARTS (the pattern's first atom), so a hit carries the anchor atoms, not the
+/// whole atom set; the hand-written `molparse::functional_groups` keeps the full atom sets. A pattern the subset cannot parse is listed in the gaps, never skipped silently. MACCS keys (166 published
+/// patterns) are NOT here: they are not reproduced from memory (they would be invented); they need the published definition file, held out until supplied.
+pub const GROUP_LIBRARY: &[(&str, &str)] = &[
+    ("carboxylic acid", "[CX3](=O)[OH]"), ("carboxylate", "[CX3](=O)[O-]"), ("aldehyde", "[CX3H1](=O)[#6]"), ("ketone", "[#6][CX3](=O)[#6]"),
+    ("ester", "[#6][CX3](=O)[OX2][#6]"), ("amide", "[CX3](=O)[NX3]"), ("primary amine", "[CX4][NX3;H2]"), ("nitrile", "[CX2]#[NX1]"),
+    ("nitro", "[N+](=O)[O-]"), ("alcohol", "[CX4][OH]"), ("phenol", "c[OH]"), ("thiol", "[CX4][SH]"), ("ether", "[#6][OX2][#6]"),
+    ("alkene", "[CX3]=[CX3]"), ("alkyne", "[CX2]#[CX2]"), ("alkyl halide", "[CX4][F,Cl,Br,I]"), ("sulfonamide", "[SX4](=O)(=O)[NX3]"),
+    ("imine", "[CX3]=[NX2]"), ("azo", "[#6][NX2]=[NX2][#6]"), ("acyl halide", "[CX3](=O)[Cl,Br,F,I]"),
+];
+pub fn smarts_groups(m: &ParsedMol) -> (Vec<GroupHit>, Vec<String>) {
+    use crate::smarts;
+    let (mut hits, mut gaps) = (Vec::new(), Vec::new());
+    let target = match smarts::Target::from_mol(m) { Ok(t) => t, Err(e) => { gaps.push(format!("SMARTS group library not run: {e}")); return (hits, gaps); } };
+    for (name, pat) in GROUP_LIBRARY {
+        match smarts::parse(pat) {
+            Ok(q) => { let anchors: Vec<usize> = (0..m.atoms.len().min(target.z.len())).filter(|&i| smarts::matches_at(&q, &target, i)).collect(); if !anchors.is_empty() { hits.push(GroupHit { name: (*name).into(), smarts: (*pat).into(), anchors }); } }
+            Err(e) => gaps.push(format!("{name} `{pat}`: the SMARTS subset cannot parse it ({e}); kept as a gap")),
+        }
+    }
+    (hits, gaps)
+}
+
+/// ATOM MAPPING by greedy common-substructure extension (call site 185, second half). NOMINATES a mapping when the reaction states none: heavy atoms are paired by element and aromaticity, seeds are
+/// tried in turn (up to `budget`), each extended along bonds of equal order to an unmapped neighbour of the same element; the best-extended seed wins and the remaining heavy atoms are paired by element
+/// in index order. NOT proven maximal and NOT judged: the caller says so. None when a side has no heavy atom or the budget is 0.
+pub fn mcs_mapping(reactants: &[ParsedMol], products: &[ParsedMol], budget: u64) -> Option<Vec<(usize, usize, usize, usize)>> {
+    type At = (usize, usize);
+    let heavy = |ms: &[ParsedMol]| -> Vec<At> { ms.iter().enumerate().flat_map(|(s, mm)| (0..mm.atoms.len()).filter(move |&i| mm.atoms[i].element != "H").map(move |i| (s, i))).collect() };
+    let (ra, pa) = (heavy(reactants), heavy(products));
+    if ra.is_empty() || pa.is_empty() || budget == 0 { return None; }
+    let key = |ms: &[ParsedMol], a: At| (ms[a.0].atoms[a.1].element.clone(), ms[a.0].atoms[a.1].aromatic);
+    let hn = |ms: &[ParsedMol], a: At| -> Vec<(At, u8)> { nbrs(&ms[a.0], a.1).into_iter().filter(|(j, _)| ms[a.0].atoms[*j].element != "H").map(|(j, b)| ((a.0, j), if b.aromatic { 9 } else { (b.order * 2.0).round() as u8 })).collect() };
+    let mut best: std::collections::BTreeMap<At, At> = std::collections::BTreeMap::new();
+    let mut tries = 0u64;
+    'seeds: for &r in &ra { for &p in &pa {
+        if key(reactants, r) != key(products, p) || hn(reactants, r).len() != hn(products, p).len() { continue; }
+        tries += 1; if tries > budget { break 'seeds; }
+        let (mut map, mut used): (std::collections::BTreeMap<At, At>, std::collections::BTreeSet<At>) = (std::collections::BTreeMap::new(), std::collections::BTreeSet::new());
+        map.insert(r, p); used.insert(p);
+        let mut queue = vec![(r, p)];
+        while let Some((x, y)) = queue.pop() {
+            for (nx, bx) in hn(reactants, x) {
+                if map.contains_key(&nx) { continue; }
+                let cand = hn(products, y).into_iter().find(|(ny, by)| !used.contains(ny) && *by == bx && key(products, *ny) == key(reactants, nx) && hn(products, *ny).len() == hn(reactants, nx).len())
+                    .or_else(|| hn(products, y).into_iter().find(|(ny, by)| !used.contains(ny) && *by == bx && key(products, *ny) == key(reactants, nx)));
+                if let Some((ny, _)) = cand { map.insert(nx, ny); used.insert(ny); queue.push((nx, ny)); }
+            }
+        }
+        if map.len() > best.len() { best = map; }
+    } }
+    let mut used: std::collections::BTreeSet<At> = best.values().copied().collect();
+    for &r in &ra { if best.contains_key(&r) { continue; } if let Some(&p) = pa.iter().find(|p| !used.contains(*p) && key(products, **p) == key(reactants, r)) { best.insert(r, p); used.insert(p); } }
+    if best.is_empty() { return None; }
+    Some(best.into_iter().map(|((rm, ra_), (pm, pa_))| (rm, ra_, pm, pa_)).collect())
+}
+
+/// Reaction centres under a (stated or nominated) mapping: ids (1-based positions in `mapping`) of mapped atoms whose set of bonds, expressed in the product's atoms, differs between the sides. A reactant
+/// neighbour with no partner counts as a bond that is gone; a product neighbour with no partner as a bond that is new.
+pub fn centres_from_mapping(reactants: &[ParsedMol], products: &[ParsedMol], mapping: &[(usize, usize, usize, usize)]) -> Vec<usize> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let to_p: BTreeMap<(usize, usize), (usize, usize)> = mapping.iter().map(|&(rm, ra, pm, pa)| ((rm, ra), (pm, pa))).collect();
+    let bt = |b: &PBond| if b.aromatic { 9u8 } else { (b.order * 2.0).round() as u8 };
+    let mut out = Vec::new();
+    for (k, &(rm, ra, pm, pa)) in mapping.iter().enumerate() {
+        let before: BTreeSet<(Option<(usize, usize)>, u8)> = nbrs(&reactants[rm], ra).into_iter().filter(|(j, _)| reactants[rm].atoms[*j].element != "H").map(|(j, b)| (to_p.get(&(rm, j)).copied(), bt(b))).collect();
+        let after: BTreeSet<(Option<(usize, usize)>, u8)> = nbrs(&products[pm], pa).into_iter().filter(|(j, _)| products[pm].atoms[*j].element != "H").map(|(j, b)| (Some((pm, j)), bt(b))).collect();
+        let before_known: BTreeSet<_> = before.iter().filter(|(p, _)| p.is_some()).cloned().collect();
+        let unmatched_before = before.iter().any(|(p, _)| p.is_none());
+        let all_after_mapped = after.iter().all(|(p, _)| to_p.values().any(|v| Some(*v) == *p));
+        if before_known != after || unmatched_before || !all_after_mapped { out.push(k + 1); }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -310,4 +465,39 @@ mod tests {
         assert_eq!(c, vec![1, 2, 3]); assert_eq!(map.len(), 4);
     }
     #[test] fn a_reaction_with_no_stated_maps_computes_nothing() { assert!(reaction_centres(&[p("CCO")], &[p("CC=O")]).is_none()); }
+
+    // ---- second batch ----
+    // DEFINITION: X-M=Y with X a lone-pair / negative donor, single bond X-M, double bond M=Y, non-aromatic.
+    #[test] fn acetate_and_acetamide_have_a_resonance_site_and_ethane_and_propanone_have_none() {
+        assert!(resonance_sites(&p("CC(=O)[O-]")).iter().any(|r| r.kind == "O-C=O"));
+        assert!(resonance_sites(&p("CC(N)=O")).iter().any(|r| r.kind == "N-C=O"));
+        assert!(resonance_sites(&p("CC")).is_empty()); assert!(resonance_sites(&p("CC(C)=O")).is_empty());
+    }
+    #[test] fn an_enol_ether_has_a_resonance_site() { assert!(resonance_sites(&p("C=COC")).iter().any(|r| r.kind == "O-C=C")); }
+    #[test] fn benzene_is_not_listed_as_a_resonance_site_its_aromatic_flag_carries_it() { assert!(resonance_sites(&p("c1ccccc1")).is_empty()); }
+    // DEFINITION: a ring N next to a ring C carrying exocyclic O: oxo form has N-H and C=O; hydroxy form has no N-H and C-OH.
+    #[test] fn pyridone_and_hydroxypyridine_each_give_one_aromatic_lactam_lactim_site() {
+        assert_eq!(aromatic_tautomer_sites(&p("O=c1cccc[nH]1")).len(), 1);
+        assert_eq!(aromatic_tautomer_sites(&p("Oc1ccccn1")).len(), 1);
+        assert!(aromatic_tautomer_sites(&p("c1ccccn1")).is_empty()); assert!(aromatic_tautomer_sites(&p("c1ccccc1")).is_empty());
+    }
+    // DEFINITION: hydrophobic atom = carbon with only carbon / hydrogen neighbours; region = connected set of at least HYDROPHOBIC_MIN.
+    #[test] fn propane_and_benzene_are_one_hydrophobic_region_and_ethanol_is_none() {
+        assert_eq!(hydrophobic_regions(&p("CCC")).len(), 1); assert_eq!(hydrophobic_regions(&p("CCC"))[0].atoms.len(), 3);
+        assert_eq!(hydrophobic_regions(&p("c1ccccc1"))[0].atoms.len(), 6); assert!(hydrophobic_regions(&p("CCO")).is_empty());
+    }
+    #[test] fn toluene_is_one_region_of_seven() { let r = hydrophobic_regions(&p("Cc1ccccc1")); assert_eq!(r.len(), 1); assert_eq!(r[0].atoms.len(), 7); }
+    // DEFINITION: the library finds each group where its SMARTS starts; every pattern must parse (a gap is a failure of the library, listed).
+    #[test] fn the_group_library_parses_completely_and_finds_the_obvious_groups() {
+        let (h, gaps) = smarts_groups(&p("CC(=O)O")); assert!(gaps.is_empty(), "{gaps:?}"); assert!(h.iter().any(|g| g.name == "carboxylic acid" && g.anchors == vec![1]));
+        assert!(smarts_groups(&p("CCO")).0.iter().any(|g| g.name == "alcohol")); assert!(smarts_groups(&p("CC#N")).0.iter().any(|g| g.name == "nitrile"));
+        assert!(!smarts_groups(&p("CCO")).0.iter().any(|g| g.name == "carboxylic acid"));
+    }
+    // DEFINITION: a mapping pairs atoms of one element along bonds of equal order; the substitution CCCl + OH- >> CCO + Cl- maps five heavy atoms and its centres are the carbon, the chlorine and the oxygen.
+    #[test] fn a_nominated_mapping_of_a_substitution_pairs_every_heavy_atom_and_finds_the_three_centres() {
+        let (r, pr) = (vec![p("CCCl"), p("[OH-]")], vec![p("CCO"), p("[Cl-]")]);
+        let map = mcs_mapping(&r, &pr, 1000).unwrap(); assert_eq!(map.len(), 5);
+        let c = centres_from_mapping(&r, &pr, &map); assert_eq!(c.len(), 3, "{c:?} {map:?}");
+    }
+    #[test] fn no_heavy_atoms_or_no_budget_gives_no_mapping() { assert!(mcs_mapping(&[p("CC")], &[p("CC")], 0).is_none()); }
 }
