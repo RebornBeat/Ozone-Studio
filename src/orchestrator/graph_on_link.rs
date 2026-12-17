@@ -301,6 +301,63 @@ pub(crate) fn record_semantic_layer(graph_id: u64, kind: &str, detail: Value) {
     }
 }
 
+/// Source graphs (`shared/source_graph.rs`: a file as editable parts) are written by the modality pipelines as files under `graphs/`. Registering each as a
+/// container is what lets search and span-out reach them (call-site row 139, 2026-12-17). A source graph is registered once its file has a completed graph
+/// (that row gives the project and the graph to link to: same file, so the link is by definition and is not judged). Idempotent. Returns how many were added.
+pub(crate) async fn register_source_graphs_once(store: &dyn StoreAccess) -> usize {
+    let dir = data_dir();
+    let Ok(entries) = std::fs::read_dir(dir.join("graphs")) else { return 0 };
+    let memo_path = dir.join("source_graphs_registered.json");
+    let mut memo: serde_json::Map<String, Value> = std::fs::read_to_string(&memo_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let rows = ledger_rows(None);
+    let mut added = 0usize;
+    for name in entries.filter_map(|e| e.ok()?.file_name().into_string().ok()) {
+        let Some(stem) = name.strip_prefix("source_").and_then(|n| n.strip_suffix(".json")) else { continue };
+        if memo.contains_key(&name) {
+            continue;
+        }
+        let Some(doc) = std::fs::read_to_string(dir.join("graphs").join(&name)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        let Some(file_path) = doc["file_path"].as_str() else { continue };
+        let Some((project_id, graph_id)) = rows.iter().filter(|r| r["path"].as_str() == Some(file_path)).find_map(|r| Some((r["project_id"].as_u64()?, r["graph_id"].as_u64().filter(|g| *g != 0)?))) else { continue };
+        let modality = stem.rsplit_once('_').map(|(m, _)| m).unwrap_or(stem);
+        let mut keywords: Vec<String> = doc["segments"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str()).map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
+        keywords.push("source graph".to_string());
+        keywords.push(modality.to_lowercase());
+        keywords.sort();
+        keywords.dedup();
+        let now = now_secs();
+        let container = json!({
+            "global_state": {"container_id": 0, "parent_id": project_id, "child_ids": [], "child_count": 0, "version": 1},
+            "local_state": {
+                "metadata": {"container_type": "ModalityGraph", "created_at": now, "updated_at": now, "provenance": "source_graph", "permissions": 0, "owner_id": 0,
+                    "name": format!("Source of {file_path} ({modality} parts)"), "materialized_path": null},
+                "context": {"categories": [], "methodologies": [], "keywords": keywords, "topics": [modality], "relationships": [], "learned_associations": [], "embedding": null},
+                "storage": {"db_shard_id": null, "vector_index_ref": null, "object_store_path": format!("graphs/{name}"), "compression_type": "None"},
+                "hints": {"access_frequency": 0, "hotness_score": 0.0, "last_accessed": 0, "centroid": null, "ml_prediction_weight": 0.0},
+                "integrity": {"content_hash": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "semantic_fingerprint": [], "last_verified": 0, "integrity_score": 1.0, "version_history": []},
+                "file_context": null, "code_context": null, "text_context": null, "external_ref": null
+            }
+        });
+        let id = match store.create_container(project_id, container).await {
+            Ok(id) => id,
+            Err(e) => {
+                tracing::warn!(file = %name, error = %e, "source graph could not be registered; retried on the next pass");
+                continue;
+            }
+        };
+        if let Err(e) = super::cross_modal_nominate::ensure_link(store, id, graph_id).await {
+            tracing::warn!(container = id, graph_id, error = %e, "source graph registered but not linked to its file's graph");
+        }
+        memo.insert(name, json!(id));
+        let tmp = memo_path.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_string(&memo).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &memo_path);
+        }
+        added += 1;
+    }
+    added
+}
+
 /// Read-only view for `GET /callgraph/files`: the ledger rows (optionally of one project), as stored, plus each row's task state.
 pub fn ledger_rows(project_id: Option<u64>) -> Vec<Value> {
     let mut out: Vec<Value> = load_ledger()

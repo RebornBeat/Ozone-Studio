@@ -96,6 +96,10 @@ pub async fn run_methodology_meta_loop(
                     if judged > 0 {
                         stats.notes.push(format!("methodology graph: {judged} judged short-name reference edge(s) added"));
                     }
+                    let sources = crate::orchestrator::graph_on_link::register_source_graphs_once(&*store).await;
+                    if sources > 0 {
+                        stats.notes.push(format!("{sources} source graph(s) registered in the store"));
+                    }
                     let _ = crate::orchestrator::method_graph::wire_duplicate_and_category_edges_once(&store).await;
                     let _ = crate::orchestrator::method_graph::refresh_adjacency_once(&store).await;
                     let _ = crate::orchestrator::method_graph::wire_legal_text_links_once(&store).await;
