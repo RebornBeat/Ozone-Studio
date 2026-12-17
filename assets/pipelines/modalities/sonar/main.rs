@@ -2062,6 +2062,36 @@ async fn create_graph(
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
+    // GEOREFERENCED AT (2026-12-17): every side-scan stripe states the sensor position of its ping. One GeographicLocation node per DISTINCT stated position (pings between two navigation fixes share one), and each stripe is linked to its own.
+    // The coordinates and their units stay as the file states them (a projected grid without zone or datum stays projected; `geo_location` is filled only for stated degrees).
+    {
+        let stripe_nodes: Vec<u64> = final_graph.nodes.iter().filter(|n| matches!(n.node_type, SonarNodeType::SideScanStripe)).map(|n| n.node_id).collect();
+        let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        let mut places: std::collections::HashMap<(u64, u64, String), u64> = std::collections::HashMap::new();
+        for (nid, stripe) in stripe_nodes.into_iter().zip(analysis.side_scan_stripes.iter()) {
+            let (Some(y), Some(x)) = (stripe["sensor_y"].as_f64(), stripe["sensor_x"].as_f64()) else { continue };
+            if !y.is_finite() || !x.is_finite() || (y == 0.0 && x == 0.0) { continue; }
+            let units = stripe["nav_units"].as_str().unwrap_or("units not stated").to_string();
+            let place = match places.get(&(y.to_bits(), x.to_bits(), units.clone())) {
+                Some(id) => *id,
+                None => {
+                    let id = next_node; next_node += 1;
+                    let mut properties = HashMap::new();
+                    properties.insert("y_as_stated".to_string(), serde_json::json!(y));
+                    properties.insert("x_as_stated".to_string(), serde_json::json!(x));
+                    properties.insert("units".to_string(), serde_json::json!(units.clone()));
+                    final_graph.nodes.push(SonarGraphNode { node_id: id, node_type: SonarNodeType::GeographicLocation, content: format!("Sensor position y={y} x={x} ({units})"), geo_location: (units == "degrees").then_some((y, x, 0.0)), version: 1, properties, ..Default::default() });
+                    final_graph.edges.push(SonarGraphEdge { edge_id: next_edge, from_node: final_graph.root_node_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, version: 1, ..Default::default() });
+                    next_edge += 1;
+                    places.insert((y.to_bits(), x.to_bits(), units), id);
+                    id
+                }
+            };
+            final_graph.edges.push(SonarGraphEdge { edge_id: next_edge, from_node: nid, to_node: place, edge_type: SonarEdgeType::GeoreferencedAt, weight: 1.0, version: 1, properties: HashMap::from([("basis".to_string(), serde_json::json!("the sensor position this stripe's ping states"))]), ..Default::default() });
+            next_edge += 1;
+        }
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sonar create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
