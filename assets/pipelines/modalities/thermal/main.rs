@@ -105,6 +105,9 @@ pub enum ThermalModalityAction {
         graph_id: u64,
         method: ThermalAnomalyMethod,
         threshold_kelvin: f32,
+        /// 2026-12-16: judge the anomaly TYPE a stored hotspot class does not state (strength-N yes/no on a declared pick; the host sets it for the thermal pipeline).
+        #[serde(default)]
+        judge: bool,
     },
     /// Track thermal evolution across a time series
     AnalyzeTemporalTrend {
@@ -592,6 +595,16 @@ pub struct ThermalAnomaly {
 pub enum ThermalAnomalyType {
     #[default] Unknown, Subsurface, Electrical, Mechanical, Biological,
     Environmental, Construction_Defect, Leak, Fire_Precursor, Custom(String),
+}
+
+/// 2026-12-16: a stored hotspot class name that STATES an anomaly type (READ, not judged). Any other class says nothing about the type.
+fn anomaly_type_of_class_name(class: &str) -> Option<ThermalAnomalyType> {
+    match class.trim() {
+        "ElectricalFault" => Some(ThermalAnomalyType::Electrical),
+        "BiologicalMetabolism" => Some(ThermalAnomalyType::Biological),
+        "Fire" | "Combustion" => Some(ThermalAnomalyType::Fire_Precursor),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2595,7 +2608,7 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             Ok(ThermalModalityOutput { success: true, graph_id: Some(graph_id), emissivity_map: Some(em_map), ..Default::default() })
         }
 
-        ThermalModalityAction::DetectAnomalies { graph_id, method, threshold_kelvin } => {
+        ThermalModalityAction::DetectAnomalies { graph_id, method, threshold_kelvin, judge } => {
             let graph = executor.load_graph(graph_id)?;
             // Extract analysis summary from root node
             let root = graph.nodes.iter().find(|n| matches!(n.node_type, ThermalNodeType::ThermalScene));
@@ -2606,7 +2619,7 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             };
             let hotspot_nodes: Vec<&ThermalGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, ThermalNodeType::HotspotNode)).collect();
 
-            let anomalies: Vec<ThermalAnomaly> = hotspot_nodes.iter().filter_map(|n| {
+            let mut anomalies: Vec<ThermalAnomaly> = hotspot_nodes.iter().filter_map(|n| {
                 let temp_k = n.temperature_k?;
                 let delta = temp_k - background_k;
                 if delta.abs() > threshold_kelvin {
@@ -2616,11 +2629,24 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
                         geo_location: n.geo_location,
                         anomaly_temp_k: temp_k, background_temp_k: background_k,
                         delta_t_k: delta, anomaly_score: None,
-                        anomaly_type: ThermalAnomalyType::Unknown,
+                        // READ: a stored hotspot class that names an anomaly type is that type (the same mapping the in-memory path uses)
+                        anomaly_type: n.thermal_class.as_deref().and_then(anomaly_type_of_class_name).unwrap_or(ThermalAnomalyType::Unknown),
                         possible_cause: n.thermal_class.clone(), timestamp: n.timestamp,
                     })
                 } else { None }
             }).collect();
+            // JUDGE (rule nominates, judge decides): what the stored class does not decide is picked among the declared types and voted (site thermal:anomaly_type).
+            // No judging, no pick or a NO leaves it Unknown (a row goes to the review store); the stated class stays in possible_cause.
+            if judge {
+                let ex = &executor;
+                for a in anomalies.iter_mut().filter(|a| matches!(a.anomaly_type, ThermalAnomalyType::Unknown)) {
+                    let evidence = format!("thermal anomaly: peak {:.2} K against a background of {:.2} K (difference {:+.2} K); hotspot class stored on the node: {}", a.anomaly_temp_k, a.background_temp_k, a.delta_t_k, a.possible_cause.as_deref().filter(|c| !not_stated::is_unknown_label(c)).unwrap_or("not stated"));
+                    let variants = ["Subsurface", "Electrical", "Mechanical", "Biological", "Environmental", "Construction_Defect", "Leak", "Fire_Precursor"];
+                    if let Some(name) = crate::judge::pick_declared("thermal:anomaly_type", &evidence, &variants, |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await {
+                        if let Ok(ty) = serde_json::from_value::<ThermalAnomalyType>(serde_json::json!(name)) { a.anomaly_type = ty; }
+                    }
+                }
+            }
 
             Ok(ThermalModalityOutput { success: true, graph_id: Some(graph_id), anomaly_map: Some(anomalies), ..Default::default() })
         }

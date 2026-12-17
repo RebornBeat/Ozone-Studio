@@ -82,6 +82,9 @@ pub enum AudioAction {
         detect_music: bool,
         #[serde(default)]
         detect_events: bool,
+        /// 2026-12-16: judge the KIND of each active segment (strength-N yes/no on a declared pick; the host sets it for the audio pipeline). Without it an active segment stays Unknown.
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Transcribe audio to text
@@ -1049,7 +1052,7 @@ async fn carried_analysis(request: Value, action: &Value, result: &Value) -> Res
         AudioAction::Transcribe { audio_data, .. } | AudioAction::Diarize { audio_data, .. } | AudioAction::AnalyzeMusic { audio_data, .. } | AudioAction::DetectEvents { audio_data, .. } => audio_data,
         _ => return Ok(None),
     };
-    let mut analysis = analyze_audio(data, AnalysisDepth::default(), false, false, false, false).await?;
+    let mut analysis = analyze_audio(data, AnalysisDepth::default(), false, false, false, false, false).await?;
     let read = |e: serde_json::Error| format!("the {action} result cannot be placed in the analysis: {e}");
     match action {
         "Transcribe" => analysis.transcription = Some(serde_json::from_value(result.clone()).map_err(read)?),
@@ -1101,6 +1104,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             diarize,
             detect_music,
             detect_events,
+            judge,
         } => {
             let analysis = analyze_audio(
                 &audio_data,
@@ -1109,6 +1113,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
                 diarize,
                 detect_music,
                 detect_events,
+                judge,
             )
             .await?;
             for (k, v) in &analysis.absent {
@@ -2394,6 +2399,7 @@ async fn analyze_audio(
     diarize: bool,
     detect_music: bool,
     detect_events: bool,
+    judge: bool,
 ) -> Result<AudioAnalysisResult, String> {
     let pcm = load_pcm(audio_data).await?;
     if pcm.frames() == 0 {
@@ -2401,7 +2407,28 @@ async fn analyze_audio(
     }
     let feats = analyze_signal(&pcm);
     let duration = pcm.duration();
-    let (segments, threshold_db, noise_floor_db, peak_db) = activity_segments(&feats, duration);
+    let (mut segments, threshold_db, noise_floor_db, peak_db) = activity_segments(&feats, duration);
+    // 2026-12-16: an ACTIVE segment is only "active" to the rule (it measures loudness, not kind). When judging is asked, one declared kind is picked on the segment's MEASURED
+    // features (length, level, spectral centroid, spectral flux) and voted (site audio:segment_type); no pick or a NO leaves it Unknown (a row goes to the review store).
+    if judge {
+        let hop_s = feats.hop as f64 / feats.sr.max(1) as f64;
+        let mean = |v: &[f64], a: usize, b: usize| -> Option<f64> { let s = v.get(a..b.min(v.len()))?; if s.is_empty() { None } else { Some(s.iter().sum::<f64>() / s.len() as f64) } };
+        for seg in segments.iter_mut().filter(|s| matches!(s.segment_type, SegmentType::Unknown)) {
+            let a = (seg.start_time as f64 / hop_s).floor() as usize;
+            let b = ((seg.end_time as f64 / hop_s).ceil() as usize).max(a + 1);
+            let fmt = |x: Option<f64>, unit: &str| x.map(|v| format!("{v:.1} {unit}")).unwrap_or_else(|| "not measured".to_string());
+            let evidence = format!("an active audio segment of {:.2} s; mean level {} dB; mean spectral centroid {}; mean spectral flux {:.4}; mean frame RMS {:.5}",
+                seg.end_time - seg.start_time, fmt(mean(&feats.rms.iter().map(|&r| to_db(r)).collect::<Vec<f64>>(), a, b), ""), fmt(mean(&feats.centroid_hz, a, b), "Hz"),
+                mean(&feats.flux, a, b).unwrap_or(0.0), mean(&feats.rms, a, b).unwrap_or(0.0));
+            let variants = ["Speech", "Music", "Noise", "Effect", "Singing", "Applause", "Laughter", "Mixed"];
+            if let Some(name) = judge::pick_declared("audio:segment_type", &evidence, &variants, |p: String| model_call::ask("audio", "segment_type", p, 20)).await {
+                if let Ok(ty) = serde_json::from_value::<SegmentType>(serde_json::json!(name)) {
+                    seg.label = Some(format!("{ty:?}"));
+                    seg.segment_type = ty;
+                }
+            }
+        }
+    }
     let mut absent: HashMap<String, String> = HashMap::new();
     let mut metadata: HashMap<String, Value> = HashMap::new();
     // an interrupted copy decodes without complaint: say how much is missing
@@ -3863,7 +3890,7 @@ mod tests {
         }
         let path = std::env::temp_dir().join(format!("ozone_audio_test_{}.wav", std::process::id()));
         std::fs::write(&path, make_wav_i16(16000, 2, &samples)).unwrap();
-        let r = analyze_audio(&AudioData::FilePath(path.to_string_lossy().to_string()), AnalysisDepth::Standard, true, true, false, true)
+        let r = analyze_audio(&AudioData::FilePath(path.to_string_lossy().to_string()), AnalysisDepth::Standard, true, true, false, true, false)
             .await
             .unwrap();
         let _ = std::fs::remove_file(&path);
@@ -3879,7 +3906,7 @@ mod tests {
 
     #[tokio::test]
     async fn analyze_refuses_a_missing_or_non_wav_file() {
-        let e = analyze_audio(&AudioData::FilePath("/nonexistent/audio.wav".to_string()), AnalysisDepth::Standard, false, false, false, false)
+        let e = analyze_audio(&AudioData::FilePath("/nonexistent/audio.wav".to_string()), AnalysisDepth::Standard, false, false, false, false, false)
             .await
             .unwrap_err();
         assert!(e.contains("cannot read"));
