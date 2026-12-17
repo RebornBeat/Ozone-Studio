@@ -1385,6 +1385,11 @@ pub(crate) struct OrchestrationState {
     clarification_points: Vec<String>,
     intent_captures: Vec<IntentCapture>,
     branch_captures: Vec<BranchCapture>,
+    /// Branches taken out of the ACTIVE plan, each whole with its details. Nothing is deleted: they are written into the AMT root, shown to the
+    /// planner as set aside, and come back into the plan by themselves if a later pass discovers them again.
+    set_aside_branches: Vec<(BranchCapture, Vec<DetailCapture>)>,
+    /// (branch, intent) keys that were set aside and then rediscovered: never nominated for setting aside again in this walk.
+    restored_branches: std::collections::HashSet<(String, String)>,
     detail_captures: Vec<DetailCapture>,
     cross_refs: Vec<CrossRef>,
     amt_pass_count: u32,
@@ -2128,6 +2133,8 @@ impl PromptOrchestrator {
             clarification_points: Vec::new(),
             intent_captures: Vec::new(),
             branch_captures: Vec::new(),
+            set_aside_branches: Vec::new(),
+            restored_branches: std::collections::HashSet::new(),
             detail_captures: Vec::new(),
             cross_refs: Vec::new(),
             amt_pass_count: 0,

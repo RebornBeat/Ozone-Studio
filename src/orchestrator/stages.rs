@@ -1946,6 +1946,24 @@ impl PromptOrchestrator {
             super::amt::render_within_window(state, "blueprint_branches", 4, branch_block)
         };
 
+        // Branches the planning passes set aside (kept whole in the AMT root): the drafter sees them and takes back any the request turns out to need.
+        let set_aside_block = amt
+            .metadata
+            .get("set_aside_branches")
+            .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(raw).ok())
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                let mut out = String::from("SET ASIDE WHILE PLANNING (kept, not deleted; no step is required for these, but add a step for any that the request does need):\n");
+                for b in v {
+                    out.push_str(&format!("- {} (under: {})\n", b["branch"].as_str().unwrap_or(""), b["intent"].as_str().unwrap_or("")));
+                    for d in b["details"].as_array().into_iter().flatten() {
+                        out.push_str(&format!("    - {}\n", d["content"].as_str().unwrap_or("")));
+                    }
+                }
+                out
+            })
+            .unwrap_or_default();
+
         let blueprint_prompt = format!(
             r#"Create a blueprint (execution plan) from this AMT.
 
@@ -1956,6 +1974,7 @@ AMT ROOT: {}
 BRANCHES ({branch_count} total — this AMT root represents {branch_count} distinct
 intent(s)/branch(es); the request asked for all of them, not just the first):
 {}
+{set_aside_block}
 
 REGISTERED CAPABILITIES (registered tools/MCPs — a step MAY route to one of
 these by capability name when the step's goal matches; route to pipeline 9
