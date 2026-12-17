@@ -42,6 +42,13 @@ use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../eeg/edf.rs"]
+#[allow(dead_code)]
+mod edf; // 2026-12-16: the EEG crate's native EDF / EDF+ / BDF reader, shared by path (one reader, not a copy)
+#[path = "../eeg/gdf.rs"]
+#[allow(dead_code)]
+mod gdf; // 2026-12-16: the EEG crate's native GDF 2.x reader
+mod bci_read; // 2026-12-16: Analyze over EEG with markers (markers -> epochs -> measured band power -> leave-one-out decode)
 #[path = "../../shared/stream_ui.rs"]
 mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 #[path = "../../shared/llm_review.rs"]
@@ -74,6 +81,12 @@ pub enum BCIModalityAction {
         estimate_cognitive_state: bool,
         extract_p300: bool,
         extract_ssvep: bool,
+        /// 2026-12-16: the annotation texts (or status-channel codes, written as numbers) that are trial cues, as the PROTOCOL states them. Empty: GDF cue events, else EDF+ annotations that state a duration.
+        #[serde(default)]
+        cue_labels: Vec<String>,
+        /// 2026-12-16: the epoch window as offsets in seconds from each cue, as the PROTOCOL states it (it is not in the file). Absent: the marker's own duration, else the gap to the next marker.
+        #[serde(default)]
+        epoch_window_s: Option<(f64, f64)>,
     },
     /// Create graph from analysis result
     CreateGraph {
@@ -2377,11 +2390,21 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                 Err(e) => Ok(BCIModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
-        BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep } => {
+        BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep, cue_labels, epoch_window_s } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
+            // 2026-12-16: EEG with markers in a MotorImagery paradigm is analysed for real (bci_read.rs); every other source and paradigm still fails, saying so.
+            if let BCIDataSource::EEGWithMarkers { file_path, format, marker_channel, paradigm } = &data {
+                if matches!(paradigm, BCIParadigm::MotorImagery) {
+                    let params = bci_read::AnalyzeParams { path: file_path, format, marker_channel, paradigm, decode: decode_motor_imagery, cue_labels: &cue_labels, epoch_window_s };
+                    return Ok(match bci_read::analyze_motor_imagery(&params, || executor.generate_id()) {
+                        Ok(analysis) => BCIModalityOutput { success: true, analysis: Some(analysis), notes: if sort_spikes || estimate_cognitive_state || extract_p300 || extract_ssvep { vec![format!("asked but NOT run for an EEG motor-imagery file read: sort_spikes={sort_spikes}, estimate_cognitive_state={estimate_cognitive_state}, extract_p300={extract_p300}, extract_ssvep={extract_ssvep} (their own actions read raw data; none was applied silently)")] } else { vec![] }, ..Default::default() },
+                        Err(e) => BCIModalityOutput { success: false, error: Some(e), ..Default::default() },
+                    });
+                }
+            }
             let source_description = match &data {
                 BCIDataSource::EEGWithMarkers { file_path, paradigm, .. } =>
                     format!("EEG+Markers: {} paradigm={:?}", file_path, paradigm),
