@@ -87,6 +87,9 @@ pub struct SpanOutResult {
     pub frontier_left: usize,
     /// the ids still queued when the budget filled: named, so a later pass or re-expansion can read them
     pub left: Vec<u64>,
+    /// What did NOT fit of containers that were packed only in part (content that did not fit whole, graph lines past the budget), each under its container's header. A packed
+    /// header is not a read container: `read_left_out` puts these to the judge.
+    pub remainders: Vec<String>,
     /// Containers reached (keyword seeds / relationship frontier) but skipped because they live under a DIFFERENT project/workspace.
     pub out_of_scope: usize,
 }
@@ -462,12 +465,15 @@ pub async fn span_out_excluding(
     // best-first) path that reaches it.
 
     while let Some(node) = heap.pop() {
+        // a container popped when the pass is over goes back on the frontier, so it is named in `left`
         if result.tokens >= token_budget {
             result.budget_filled = true;
+            heap.push(node);
             break;
         }
         if result.fetched >= cap {
             result.fetch_cap_hit = true;
+            heap.push(node);
             break;
         }
         result.fetched += 1;
@@ -493,6 +499,7 @@ pub async fn span_out_excluding(
         let remaining = token_budget.saturating_sub(result.tokens);
         if head_tokens > remaining {
             result.budget_filled = true;
+            heap.push(node);
             break;
         }
         let mut block = r.header_and_keywords.clone();
@@ -503,6 +510,8 @@ pub async fn span_out_excluding(
                 block.push_str(c);
                 block.push('\n');
                 tokens += ct;
+            } else {
+                result.remainders.push(format!("{}{c}\n", r.header_and_keywords));
             }
         }
         // Modality graph: entries -> flow/call sequence -> structure, whole LINES while they fit.
@@ -521,6 +530,10 @@ pub async fn span_out_excluding(
                 packed_lines += 1;
             }
             block.push_str(&gtext);
+            if packed_lines < d.lines.len() {
+                let rest: Vec<&str> = d.lines[packed_lines..].iter().map(|l| l.text.as_str()).collect();
+                result.remainders.push(format!("{}{}\n", r.header_and_keywords, rest.join("\n")));
+            }
             fanout = Some(FanoutInfo {
                 modality: d.modality.clone(),
                 nodes: d.nodes,
@@ -684,6 +697,7 @@ impl super::PromptOrchestrator {
         let budget = (state.model_context_limit / 4).max(256);
         let mut passes = 0u32;
         let mut not_needed: Vec<u64> = Vec::new();
+        let mut partial: Vec<String> = first.remainders.clone();
         // Every left-out block is put to the judge. A NO sets that block aside and the reading goes on: what the step needs may rank behind what it does not.
         while !left.is_empty() {
             let n = left.len() as f32;
@@ -696,6 +710,7 @@ impl super::PromptOrchestrator {
             let needed = self.confirm_yes_no_batch(state, vec![question], strength).await.first().copied().unwrap_or(false);
             let read_now: Vec<u64> = r.items.iter().map(|i| i.id).collect();
             packed.extend(read_now.iter().copied());
+            partial.extend(r.remainders);
             if needed {
                 passes += 1;
                 context.push_str("\n[Further context — read from what the first pass left out]\n");
@@ -710,6 +725,18 @@ impl super::PromptOrchestrator {
                 not_needed.extend(read_now);
             }
             left.retain(|id| !packed.contains(id));
+        }
+        // the rest of containers that were packed only in part, a window share at a time, each judged the same way
+        let share = (budget as usize).saturating_mul(3);
+        for remainder in partial {
+            for part in super::cross_modal_nominate::parts(&remainder.lines().map(String::from).collect::<Vec<_>>(), share) {
+                let question = format!("STEP:\n{}\n\nFURTHER MATERIAL NOT YET IN THE STEP'S CONTEXT:\n{part}\n\nQUESTION: Does this material hold information the step needs? Answer YES or NO.", step.description);
+                if self.confirm_yes_no_batch(state, vec![question], strength).await.first().copied().unwrap_or(false) {
+                    passes += 1;
+                    context.push_str("\n[Further context — the rest of a container that did not fit]\n");
+                    context.push_str(&part);
+                }
+            }
         }
         if !not_needed.is_empty() {
             super::amt::record_intent_event(state, "context_left_not_needed", serde_json::json!({"step": step.step_index, "ids": not_needed}));

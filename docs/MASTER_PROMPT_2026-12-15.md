@@ -89,10 +89,10 @@ Also done in the same run:
 
 ### 0.7b Found by tracing context overflow and re-expansion (2026-12-17, evening)
 The five findings are in 0.11. Fix status is updated here as each is done.
-- [ ] 0.11.1 re-expansion trigger has no producer
-- [ ] 0.11.2 step material summarized / truncated instead of windowed
-- [ ] 0.11.3 partly packed containers counted as read
-- [ ] 0.11.4 session text past window/8 dropped
+- [x] 0.11.1 re-expansion fires: every completed step's output is reviewed, a branch needs a unanimous need-and-novelty vote (`mod.rs::on_step_complete`, `1a79d47`). Unrun.
+- [x] 0.11.2 an over-size step is read in parts with the work carried forward (`stages.rs::read_material_in_windows`). Unrun. The work so far is capped at window/4: check on real tasks that nothing needed is lost between parts.
+- [x] 0.11.3 what did not fit of a packed container is kept (`SpanOutResult.remainders`) and judged part by part; a container popped as the budget filled goes back into `left`. Unrun.
+- [x] 0.11.4 the rest of the task's own text goes with the step, and the step is windowed if that is too much. Unrun.
 - [ ] node links traversed by search (0.8 A3)
 - [ ] remaining unbuilt node types (0.8 A2)
 
