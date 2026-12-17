@@ -2452,12 +2452,59 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         node_id += 1;
     }
 
+    // ── CONTACT LOCATED AT (2026-12-16; ledger: UNBUILT) ── a contact EVENT is located at a contact POINT when both state the SAME world coordinates (exact equality of the stated values: no tolerance is invented). Different or unstated coordinates: no edge.
+    {
+        let events: Vec<(u64, [f32; 3])> = nodes.iter().filter(|n| matches!(n.node_type, HapticNodeType::ContactEventNode)).filter_map(|n| n.location_world.map(|l| (n.node_id, l))).collect();
+        let points: Vec<(u64, [f32; 3])> = nodes.iter().filter(|n| matches!(n.node_type, HapticNodeType::ContactPointNode)).filter_map(|n| n.location_world.map(|l| (n.node_id, l))).collect();
+        for (eid, el) in &events { for (pid, pl) in &points { if el == pl {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!("the contact event and the contact point state identical world coordinates"));
+            edges.push(HapticGraphEdge { edge_id, from_node: *eid, to_node: *pid, edge_type: HapticEdgeType::ContactLocatedAt, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        } } }
+    }
+
     // ── SLIP→FORCE-PROFILE edges ──
     // Slip events are caused by force profiles exceeding friction limit
     for &(_, slip_nid) in &slip_node_ids {
         for fpid_node in nodes.iter().filter(|n| matches!(n.node_type, HapticNodeType::ForceProfileNode)).map(|n| n.node_id).collect::<Vec<_>>() {
             edges.push(HapticGraphEdge { edge_id, from_node: fpid_node, to_node: slip_nid, edge_type: HapticEdgeType::CausesSlip, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
             edge_id += 1;
+        }
+    }
+
+    // ── CAUSES VIBRATION (2026-12-16; docs/FUNDAMENTALS_LEDGER_2026-12-15.md: "ExperiencesForce, CausesVibration, ContactLocatedAt are UNBUILT") ──
+    // A vibration event that STATES its trigger as slip onset (`VibrationTrigger::SlipOnset`) and whose start falls inside the span of exactly ONE slip event is that slip's vibration: the trigger is stated, the time containment is
+    // measured, so the edge is written without a judge (`judged: false`, the basis on the edge). When several slips cover the start, which of them caused it is a judgement (site haptic:causes_vibration), asked only when judging is
+    // on; with no judging an ambiguous vibration gets no edge. A vibration that does not state a slip trigger is never linked here.
+    {
+        let mut ambiguous: Vec<(u64, u64, HapticEdgeType, String)> = Vec::new();
+        for ve in analysis.vibration_events.iter().filter(|v| matches!(v.trigger, VibrationTrigger::SlipOnset)) {
+            let Some(&(_, vid)) = vib_node_ids.iter().find(|(id, _)| *id == ve.event_id) else { continue };
+            let cands: Vec<&(u64, u64)> = analysis.slip_events.iter().filter(|s| ve.start_time_sec >= s.start_time_sec && ve.start_time_sec <= s.start_time_sec + s.duration_sec as f64)
+                .filter_map(|s| slip_node_ids.iter().find(|(id, _)| *id == s.slip_id)).collect();
+            if cands.len() == 1 {
+                let mut properties = HashMap::new();
+                properties.insert("basis".to_string(), serde_json::json!("the vibration states a slip-onset trigger and starts inside this slip's span (the only slip that covers its start)"));
+                properties.insert("judged".to_string(), serde_json::json!(false));
+                edges.push(HapticGraphEdge { edge_id, from_node: cands[0].1, to_node: vid, edge_type: HapticEdgeType::CausesVibration, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            } else if cands.len() > 1 && run_judge {
+                for c in cands { ambiguous.push((c.1, vid, HapticEdgeType::CausesVibration, format!("the vibration states a slip-onset trigger and starts at {:.4} s; {} slips cover that instant", ve.start_time_sec, analysis.slip_events.iter().filter(|s| ve.start_time_sec >= s.start_time_sec && ve.start_time_sec <= s.start_time_sec + s.duration_sec as f64).count()))); }
+            }
+        }
+        if !ambiguous.is_empty() {
+            let ex = executor;
+            let (kept, _refused) = {
+                let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| n.content.clone());
+                judge::vote_relations("haptic:causes_vibration", ambiguous, describe, |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await
+            };
+            for (f, tn, k, reason) in kept {
+                let mut properties = HashMap::new();
+                properties.insert("basis".to_string(), serde_json::json!(reason)); properties.insert("judged".to_string(), serde_json::json!(true));
+                edges.push(HapticGraphEdge { edge_id, from_node: f, to_node: tn, edge_type: k, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
         }
     }
 

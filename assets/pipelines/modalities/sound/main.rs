@@ -2182,6 +2182,35 @@ async fn create_graph(
         edge_id += 1; node_id += 1;
     }
 
+    // ── MASKING OF (2026-12-16; the definition was written BEFORE this build: docs/FUNDAMENTALS_LEDGER_2026-12-15.md, addendum "sound MaskingOf") ──
+    // A masks B when they share time, A's frequency range meets B's range widened to the critical band at B's centre (ERB = 24.7 (4.37 f_kHz + 1) Hz, Glasberg and Moore 1990; formula NOT verified against the paper here)
+    // and A's stated peak level is above B's. Nominated from stated measurements only; whether the measured level difference MASKS depends on tone / noise / listener, so it is a JUDGEMENT: the edge exists only after the
+    // strength-N yes/no says so (site sound:masking_of, the pair's numbers are in the question). Without judging nothing is written; the level difference is carried on the edge as a value, never a score.
+    if run_judge {
+        let evs: Vec<&SoundEvent> = analysis.sound_events.iter().filter(|e| e.end_sec > e.start_sec && e.freq_max_hz > e.freq_min_hz && e.peak_amplitude_db.is_finite()).collect();
+        let node_of = |nodes: &Vec<SoundGraphNode>, id: u64| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Event/{}", id)))).map(|n| n.node_id);
+        let mut proposals: Vec<(u64, u64, SoundEdgeType, String)> = Vec::new();
+        let mut level_diff: std::collections::HashMap<(u64, u64), f64> = std::collections::HashMap::new();
+        for (a_id, b_id, diff, reason) in masking_candidates(&evs) {
+            let (Some(an), Some(bn)) = (node_of(&nodes, a_id), node_of(&nodes, b_id)) else { continue };
+            level_diff.insert((an, bn), diff);
+            proposals.push((an, bn, SoundEdgeType::MaskingOf, reason));
+        }
+        let ex = executor;
+        let (kept, _refused) = {
+            let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| n.content.clone());
+            judge::vote_relations("sound:masking_of", proposals, describe, |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await
+        };
+        for (f, tn, k, reason) in kept {
+            let mut properties = HashMap::new();
+            properties.insert("level_difference_db".to_string(), serde_json::json!(level_diff.get(&(f, tn))));
+            properties.insert("basis".to_string(), serde_json::json!(reason));
+            properties.insert("judged".to_string(), serde_json::json!(true));
+            edges.push(SoundGraphEdge { edge_id, from_node: f, to_node: tn, edge_type: k, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+
     // ── PROPAGATES VIA (2026-12-02, relationship ledger): a path states its `source_id`; where that id is a vocalization or a sound event of THIS analysis,
     // `source —PropagatesVia→ path` (distance / delay / loss on the edge). No source id, or an id no node carries → no edge. ──
     {
@@ -3033,5 +3062,46 @@ mod level_tests {
     fn rms_level_of_a_full_scale_square_is_zero_db_and_half_scale_is_minus_six() {
         assert!(super::rms_dbfs(&[1.0, -1.0, 1.0, -1.0]).abs() < 1e-5);
         assert!((super::rms_dbfs(&[0.5, -0.5]) + 6.0206).abs() < 1e-3);
+    }
+}
+
+/// 2026-12-16: the MaskingOf NOMINATOR (definition: docs/FUNDAMENTALS_LEDGER_2026-12-15.md, addendum "sound MaskingOf"). For every ordered pair (A, B) of distinct events: they share time, A's frequency range meets B's range widened to the
+/// critical band at B's centre (ERB = 24.7 (4.37 f_kHz + 1) Hz, Glasberg and Moore 1990; NOT verified against the paper), and A's stated peak level exceeds B's. Returns (A id, B id, level difference in dB, the measured facts as text).
+/// It nominates; whether the difference masks is the judge's.
+fn masking_candidates(evs: &[&SoundEvent]) -> Vec<(u64, u64, f64, String)> {
+    let mut out = Vec::new();
+    for a in evs { for b in evs {
+        if a.event_id == b.event_id { continue; }
+        let shared = a.end_sec.min(b.end_sec) - a.start_sec.max(b.start_sec);
+        if shared <= 0.0 { continue; }
+        let fc = 0.5 * (b.freq_min_hz as f64 + b.freq_max_hz as f64);
+        let erb = 24.7 * (4.37 * fc / 1000.0 + 1.0);
+        let (lo, hi) = ((b.freq_min_hz as f64).min(fc - erb / 2.0), (b.freq_max_hz as f64).max(fc + erb / 2.0));
+        let (olo, ohi) = ((a.freq_min_hz as f64).max(lo), (a.freq_max_hz as f64).min(hi));
+        if ohi <= olo { continue; }
+        let diff = (a.peak_amplitude_db - b.peak_amplitude_db) as f64;
+        if !(diff > 0.0) { continue; }
+        out.push((a.event_id, b.event_id, diff, format!("measured: they share {shared:.3} s; A spans {:.0}-{:.0} Hz and meets B's range widened to the critical band ({lo:.0}-{hi:.0} Hz, ERB {erb:.0} Hz at {fc:.0} Hz) over {:.0} Hz; A's peak level exceeds B's by {diff:.1} dB (A {:.1} dB, B {:.1} dB)", a.freq_min_hz, a.freq_max_hz, ohi - olo, a.peak_amplitude_db, b.peak_amplitude_db)));
+    } }
+    out
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::*;
+    fn ev(id: u64, t0: f32, t1: f32, f0: f32, f1: f32, db: f32) -> SoundEvent { SoundEvent { event_id: id, start_sec: t0, end_sec: t1, freq_min_hz: f0, freq_max_hz: f1, peak_amplitude_db: db, ..Default::default() } }
+    #[test] fn a_louder_tone_in_the_same_critical_band_at_the_same_time_is_nominated_one_way_only() {
+        // 1000 Hz tones, 30 dB apart; the ERB at 1000 Hz is 24.7 x 5.37 = 132.6 Hz, so 1000 and 1040 share a critical band
+        let (a, b) = (ev(1, 0.0, 1.0, 990.0, 1010.0, 70.0), ev(2, 0.2, 0.8, 1030.0, 1050.0, 40.0));
+        let c = masking_candidates(&[&a, &b]);
+        assert_eq!(c.len(), 1); assert_eq!((c[0].0, c[0].1), (1, 2)); assert!((c[0].2 - 30.0).abs() < 1e-9);
+    }
+    #[test] fn a_different_critical_band_or_a_different_time_is_not_nominated() {
+        let (a, b) = (ev(1, 0.0, 1.0, 990.0, 1010.0, 70.0), ev(2, 0.0, 1.0, 4000.0, 4100.0, 40.0));
+        assert!(masking_candidates(&[&a, &b]).is_empty());
+        let (c, d) = (ev(3, 0.0, 1.0, 990.0, 1010.0, 70.0), ev(4, 2.0, 3.0, 1030.0, 1050.0, 40.0));
+        assert!(masking_candidates(&[&c, &d]).is_empty());
+        let (e, f) = (ev(5, 0.0, 1.0, 990.0, 1010.0, 50.0), ev(6, 0.0, 1.0, 1030.0, 1050.0, 50.0));
+        assert!(masking_candidates(&[&e, &f]).is_empty(), "equal levels: neither is above the other");
     }
 }
