@@ -1662,7 +1662,7 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("boundaries", "BoundaryNode"), ("raster_layers", "RasterLayerNode")]);
-    let supplied = supplied_records::records(&analysis, &["netcdf", "acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers"]);
+    let supplied = supplied_records::records(&analysis, &["netcdf", "acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers", "feature_count", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<GeoGraphNode> = Vec::new();

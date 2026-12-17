@@ -1770,7 +1770,7 @@ impl PipelineExecutor {
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("cross_modal_refs", "CrossModalMaterialRef"), ("geo_region", "GeographicRegionNode"), ("chemical_maps", "ChemicalMapNode")]);
-    let mut supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
+    let mut supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes", "atmospheric_correction_applied", "radiometric_correction_applied", "processing_notes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     supplied.extend(analysis.cross_modal_refs.iter().map(|r| ("cross_modal_refs".to_string(), r.clone())));
     if let Some(e) = analysis.geo_extent { supplied.push(("geo_region".to_string(), serde_json::json!({ "min_lat": e[0], "min_lon": e[1], "max_lat": e[2], "max_lon": e[3], "coordinate_reference": analysis.coordinate_reference }))); }
