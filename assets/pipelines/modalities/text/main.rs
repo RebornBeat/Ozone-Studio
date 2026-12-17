@@ -1360,6 +1360,171 @@ const GRAMMAR_TYPE_NAMES: &[&str] = &[
     "Unknown",
 ];
 
+/// 2026-12-16: what each declared grammar type IS, one traditional-grammar definition per type (English). The vote question and the resolution prompt show the definition so the judge decides on the meaning, not on the name
+/// alone. A DEFINITION is a claim: calibrate it (docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md B) and fix any that mislead. A test checks every listed type has exactly one definition.
+const GRAMMAR_TYPE_DEFINITIONS: &[(&str, &str)] = &[
+    ("Sentence", "a complete unit of text that states, asks, commands or exclaims, with a subject and predicate or an equivalent stand-alone form"),
+    ("MainClause", "a clause that can stand alone as a sentence, with its own subject and finite verb"),
+    ("SubordinateClause", "a clause with its own subject and verb that cannot stand alone and depends on a main clause, introduced by a subordinator or a relative word"),
+    ("RelativeClause", "a subordinate clause that modifies a noun and is introduced by a relative pronoun or adverb (who, which, that, whose, where)"),
+    ("ComplementClause", "a subordinate clause that completes a verb, noun or adjective, typically introduced by that, whether or if"),
+    ("AdverbialClause", "a subordinate clause that works as an adverb, giving time, reason, purpose, result, concession or manner for the main clause"),
+    ("ConditionalClause", "an adverbial clause that states a condition, introduced by if, unless, provided that or as long as"),
+    ("ComparativeClause", "a clause introduced by than or as that completes a comparison"),
+    ("CoordinateClause", "a clause joined to another clause of equal rank by a coordinating conjunction"),
+    ("ParentheticalClause", "a clause inserted into a sentence as an aside, set off by commas, dashes or brackets, that can be removed without breaking the sentence"),
+    ("EllipticalClause", "a clause in which words recoverable from context are left out"),
+    ("QuotedClause", "a clause reproduced as the words of a speaker or writer, inside quotation marks or reported speech"),
+    ("Phrase", "a group of words that works as one unit but has no subject and finite verb of its own (use a more specific phrase type when one fits)"),
+    ("NounPhrase", "a noun or pronoun with its determiners and modifiers, working as one noun"),
+    ("VerbPhrase", "a main verb with its auxiliaries (and, in some analyses, its complements)"),
+    ("AdjectivePhrase", "an adjective with its modifiers or complements, describing a noun"),
+    ("AdverbPhrase", "an adverb with its modifiers, working as an adverb"),
+    ("PrepositionalPhrase", "a preposition followed by its object (a noun phrase or equivalent), working as a modifier or complement"),
+    ("InfinitivePhrase", "an infinitive (to plus a base verb, or the bare base verb) with its object and modifiers"),
+    ("ParticipialPhrase", "a present or past participle with its object and modifiers, working as an adjective"),
+    ("GerundPhrase", "a gerund (verb + ing used as a noun) with its object and modifiers, working as a noun"),
+    ("AbsolutePhrase", "a noun phrase with a participle and its own subject, modifying the whole sentence and not tied to a word in it by grammar"),
+    ("AppositivePhrase", "a noun phrase placed next to another noun phrase to rename or explain it"),
+    ("CoordinatePhrase", "two or more phrases of the same kind joined by a coordinating conjunction"),
+    ("ParentheticalPhrase", "a phrase inserted as an aside, set off by commas, dashes or brackets"),
+    ("Predicate", "the part of a clause that says something about the subject, containing the verb and everything it governs"),
+    ("Verb", "a word that expresses an action, event, state or occurrence"),
+    ("MainVerb", "the verb that carries the principal meaning of a verb phrase or clause"),
+    ("AuxiliaryVerb", "a verb that combines with a main verb to mark tense, aspect, mood or voice (be, have, do and modals)"),
+    ("ModalVerb", "an auxiliary that expresses possibility, necessity, permission, obligation or ability (can, may, must, shall, will, should, would, could, might)"),
+    ("LinkingVerb", "a verb that joins the subject to a complement describing or identifying it (be, become, seem, appear, feel)"),
+    ("HelpingVerb", "a verb that helps a main verb form a tense, voice or mood (another name for an auxiliary verb)"),
+    ("PhrasalVerb", "a verb combined with an adverb particle or preposition to give a new meaning (give up, look after)"),
+    ("Copula", "the verb 'be' (or its equivalent) when it links a subject to a predicate"),
+    ("PredicateComplement", "a word or phrase after a linking verb that completes the predicate by describing or identifying the subject"),
+    ("PredicateNominative", "a noun or noun phrase after a linking verb that renames the subject"),
+    ("PredicateAdjective", "an adjective after a linking verb that describes the subject"),
+    ("Subject", "the noun phrase or clause that the predicate says something about and that agrees with the finite verb"),
+    ("ImpliedSubject", "a subject not written but understood from context (the 'you' of a command)"),
+    ("ExpletiveSubject", "a dummy subject (it, there) that fills the subject position without meaning"),
+    ("DirectObject", "the noun phrase that receives the action of a transitive verb"),
+    ("IndirectObject", "the noun phrase that receives the direct object or benefits from the action, usually the recipient"),
+    ("ObjectComplement", "a word or phrase after a direct object that describes or renames the object"),
+    ("SubjectComplement", "a word or phrase after a linking verb that describes or renames the subject"),
+    ("Complement", "a word or phrase required to complete the meaning of a verb, adjective, noun or preposition"),
+    ("Noun", "a word that names a person, place, thing, idea, quality or event"),
+    ("CommonNoun", "a noun naming a general class and not capitalised by rule"),
+    ("ProperNoun", "a noun naming a particular person, place, organisation or thing, normally capitalised"),
+    ("CollectiveNoun", "a noun naming a group as a unit (team, flock, committee)"),
+    ("MassNoun", "a noun for a substance or abstraction that is not counted (water, advice)"),
+    ("CountNoun", "a noun that has a plural and can be counted (book, idea)"),
+    ("ConcreteNoun", "a noun naming something that can be perceived by the senses"),
+    ("AbstractNoun", "a noun naming an idea, quality, state or concept that cannot be perceived by the senses"),
+    ("CompoundNoun", "a noun made of two or more words that together name one thing (toothbrush, mother-in-law, post office)"),
+    ("Pronoun", "a word that stands in for a noun or noun phrase"),
+    ("PersonalPronoun", "a pronoun that refers to the speaker, the addressee or another party (I, you, he, she, it, we, they and their case forms)"),
+    ("ReflexivePronoun", "a pronoun ending in -self or -selves that refers back to the subject of the clause"),
+    ("ReciprocalPronoun", "a pronoun expressing mutual action (each other, one another)"),
+    ("RelativePronoun", "a pronoun that introduces a relative clause and refers back to a noun (who, whom, whose, which, that)"),
+    ("DemonstrativePronoun", "a pronoun that points to something (this, that, these, those) and stands alone"),
+    ("InterrogativePronoun", "a pronoun used to ask a question (who, whom, whose, what, which)"),
+    ("IndefinitePronoun", "a pronoun that does not name a specific person or thing (someone, anything, nobody, all, some)"),
+    ("PossessivePronoun", "a pronoun showing ownership that stands alone (mine, yours, his, hers, ours, theirs)"),
+    ("Determiner", "a word before a noun that specifies it (article, demonstrative, possessive, quantifier, numeral)"),
+    ("Article", "the words a, an or the, which mark a noun as indefinite or definite"),
+    ("Demonstrative", "this, that, these or those used before a noun to point to it"),
+    ("PossessiveDeterminer", "a possessive form used before a noun (my, your, his, her, its, our, their)"),
+    ("Quantifier", "a word expressing an amount (some, any, many, much, few, several, all)"),
+    ("Numeral", "a word or figure that expresses a number or order (three, third, 3)"),
+    ("DistributiveDeterminer", "a determiner that refers to members of a group one by one (each, every, either, neither)"),
+    ("Modifier", "a word, phrase or clause that adds detail to another element (use a more specific modifier type when one fits)"),
+    ("Adjective", "a word that describes or limits a noun"),
+    ("AttributiveAdjective", "an adjective placed directly before the noun it describes"),
+    ("PredicativeAdjective", "an adjective that follows a linking verb and describes the subject"),
+    ("ComparativeAdjective", "an adjective in the form that compares two things (-er, more ...)"),
+    ("SuperlativeAdjective", "an adjective in the form that marks the highest degree among three or more (-est, most ...)"),
+    ("Adverb", "a word that modifies a verb, adjective, another adverb or a whole clause"),
+    ("AdverbOfTime", "an adverb telling when or for how long (now, yesterday, soon)"),
+    ("AdverbOfPlace", "an adverb telling where (here, there, outside)"),
+    ("AdverbOfManner", "an adverb telling how an action is done (quickly, carefully)"),
+    ("AdverbOfDegree", "an adverb telling how much or to what extent (very, quite, almost)"),
+    ("AdverbOfFrequency", "an adverb telling how often (always, never, often)"),
+    ("SentenceAdverb", "an adverb that comments on the whole sentence (fortunately, probably, honestly)"),
+    ("Preposition", "a word that links a noun phrase to another word and expresses a relation such as place, time or direction"),
+    ("SimplePreposition", "a one-word preposition (in, on, at, by, with)"),
+    ("CompoundPreposition", "a preposition made of more than one word (because of, in front of, according to)"),
+    ("PhrasalPreposition", "a multi-word unit that works as one preposition (in spite of, on behalf of)"),
+    ("Conjunction", "a word that joins words, phrases or clauses"),
+    ("CoordinatingConjunction", "a conjunction joining elements of equal rank (and, but, or, nor, for, so, yet)"),
+    ("SubordinatingConjunction", "a conjunction introducing a subordinate clause (because, although, if, when, that)"),
+    ("CorrelativeConjunction", "a paired conjunction joining equal elements (either ... or, neither ... nor, both ... and)"),
+    ("RelativePronounClause", "a clause introduced by a relative pronoun"),
+    ("RelativeModifier", "a relative clause or phrase that modifies a noun"),
+    ("AdjectivalModifier", "a word, phrase or clause that modifies a noun like an adjective"),
+    ("AdverbialModifier", "a word, phrase or clause that modifies a verb, adjective or clause like an adverb"),
+    ("NominalModifier", "a noun or noun phrase used to modify another noun (a stone wall)"),
+    ("DeterminerModifier", "a modifier attached to a determiner (almost all, nearly every)"),
+    ("PossessiveModifier", "a possessive form (noun + 's, or a possessive determiner) that modifies a noun"),
+    ("NumericModifier", "a number or numeral phrase that modifies a noun"),
+    ("QuantifierModifier", "a modifier of a quantifier (very many, not much)"),
+    ("Apposition", "the relation or phrase in which one noun phrase is placed beside another to rename it"),
+    ("Vocative", "a noun or noun phrase naming the person addressed"),
+    ("Parenthetical", "a word, phrase or clause inserted as an aside and set off from the rest"),
+    ("PrepositionalObject", "the noun phrase governed by a preposition, or a verb's object introduced by a preposition"),
+    ("ObjectOfPreposition", "the noun phrase that follows a preposition and completes it"),
+    ("ComplementOfPreposition", "the noun phrase or clause that completes a preposition"),
+    ("InfinitiveMarker", "the word 'to' that marks an infinitive"),
+    ("Infinitive", "the base form of a verb, usually with 'to', not marked for tense or person"),
+    ("Gerund", "a verb form ending in -ing that works as a noun"),
+    ("PresentParticiple", "a verb form ending in -ing used in continuous tenses or as an adjective"),
+    ("PastParticiple", "a verb form (-ed, -en or irregular) used in perfect tenses, the passive, or as an adjective"),
+    ("ClauseSubject", "a clause that functions as the subject of another clause"),
+    ("ClausePredicate", "the predicate of a clause"),
+    ("ClauseObject", "a clause that functions as the object of a verb"),
+    ("ClauseComplement", "a clause that functions as a complement"),
+    ("ClauseModifier", "a clause that modifies a noun, verb or another clause"),
+    ("Negation", "the expression of denial or absence in a clause or phrase"),
+    ("NegativeMarker", "a word or particle that makes a clause negative (not, n't, never)"),
+    ("NegativeDeterminer", "a determiner with a negative meaning (no)"),
+    ("NegativePronoun", "a pronoun with a negative meaning (nobody, nothing, none, no one)"),
+    ("QuestionMarker", "a word, particle or form that marks a clause as a question"),
+    ("InterrogativeWord", "a word that begins a question (who, what, where, when, why, how, which)"),
+    ("TagQuestion", "a short question added to a statement to seek confirmation (isn't it?, don't you?)"),
+    ("WhPhrase", "a phrase containing an interrogative or relative wh-word"),
+    ("Comparison", "a construction that compares two or more things"),
+    ("ComparativeMarker", "a word or ending that marks a comparison (more, less, -er, than)"),
+    ("SuperlativeMarker", "a word or ending that marks the highest degree (most, least, -est)"),
+    ("EqualityMarker", "a word that marks equality in a comparison (as ... as, the same ... as)"),
+    ("Coordination", "a construction in which elements of equal rank are joined"),
+    ("Coordinator", "the word that joins coordinated elements"),
+    ("CoordinatedElement", "one of the elements joined by a coordinator"),
+    ("AgreementMarker", "a form that marks agreement between words in person, number or gender"),
+    ("CaseMarker", "a form or word that marks grammatical case"),
+    ("NumberMarker", "a form that marks singular or plural"),
+    ("GenderMarker", "a form that marks grammatical gender"),
+    ("PersonMarker", "a form that marks first, second or third person"),
+    ("Punctuation", "a mark that organises text and shows pauses, structure or tone (any punctuation character)"),
+    ("Comma", "the mark , that separates items or sets off elements"),
+    ("Period", "the mark . that ends a sentence or marks an abbreviation"),
+    ("Colon", "the mark : that introduces a list, explanation or quotation"),
+    ("Semicolon", "the mark ; that joins related independent clauses or separates complex list items"),
+    ("Dash", "a long mark (en or em dash) that sets off or interrupts an element"),
+    ("Hyphen", "the short mark - that joins the parts of a compound or splits a word at a line end"),
+    ("Parenthesis", "a bracket mark ( ) [ ] { } that encloses an aside or insertion"),
+    ("Quotation", "quotation marks, or the quoted text they enclose"),
+    ("Apostrophe", "the mark ' that shows possession or omission"),
+    ("Ellipsis", "three dots (or the single ellipsis character) that mark an omission or trailing off"),
+    ("Exclamation", "the mark ! that ends an exclamation or strong statement"),
+    ("QuestionMark", "the mark ? that ends a direct question"),
+    ("Paragraph", "a block of sentences on one topic or idea, set apart as a unit of the text"),
+    ("Section", "a titled or numbered division of a document that groups paragraphs"),
+    ("Document", "the whole text being analysed"),
+    ("Token", "the smallest unit the text is split into for analysis: a word, number or punctuation mark"),
+    ("Word", "a unit of language made of letters, usually separated by spaces"),
+    ("Symbol", "a character that is neither a letter, digit nor punctuation (for example a currency or maths sign)"),
+    ("Number", "a figure made of digits, possibly with separators, a sign, a decimal point or a percent sign"),
+    ("Letter", "a single alphabetic character"),
+    ("Unknown", "a span whose type has not been confirmed; it is kept with its text and awaits resolution"),
+];
+
+fn grammar_type_definition(name: &str) -> Option<&'static str> { GRAMMAR_TYPE_DEFINITIONS.iter().find(|(n, _)| *n == name).map(|(_, d)| *d) }
+
 /// 2026-12-16: READ the type the model named. Exactly as declared first; otherwise the same name in another spelling (`noun_phrase`, `noun-phrase`, `noun phrase`, `nounPhrase`) is read as the PascalCase declared
 /// name. A name that still matches no declared type is NOT guessed here (that is a judgement: vote_grammar_types asks).
 fn grammar_type_by_name(name: &str) -> Option<GrammarNodeType> {
@@ -3935,7 +4100,8 @@ impl TextModalityPipeline {
                     Some(holds) => holds,
                     None if matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") || !voting => true,
                     None => {
-                        let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{}){}\n\nQUESTION: in this sentence, is the span a {proposed}? Judge by the span's role and form in THIS sentence; if it is not clearly a {proposed}, answer NO.\nAnswer YES or NO.",
+                        let def = grammar_type_definition(&proposed).map(|d| format!(" (a {proposed} is {d})")).unwrap_or_default();
+                        let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{}){}\n\nQUESTION: in this sentence, is the span a {proposed}{def}? Judge by the span's role and form in THIS sentence; if it is not clearly a {proposed}, answer NO.\nAnswer YES or NO.",
                             n.text, n.position.start_offset, n.position.end_offset, parent.as_deref().map(|p| format!("\nIT SITS INSIDE A {p}")).unwrap_or_default());
                         self.confirm_times_yes(q, k_validation::configured_strength()).await
                     }
@@ -3945,7 +4111,7 @@ impl TextModalityPipeline {
                     // `Unknown`; it is then written to the review queue (confetti: caught for review, never dropped).
                     let mut resolved: Option<GrammarNodeType> = None;
                     if voting && !matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") {
-                        let ask = serde_json::json!({ "prompt": format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\"\nThe type {proposed} was not confirmed for this span. What grammar type is the span, in THIS sentence? Answer with ONE type name taken EXACTLY from this list, or none: {}.", n.text, GRAMMAR_TYPE_NAMES.join(", ")), "max_tokens": 12, "temperature": 0.0 });
+                        let ask = serde_json::json!({ "prompt": format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\"\nThe type {proposed} was not confirmed for this span. What grammar type is the span, in THIS sentence? Answer with ONE type name taken EXACTLY from this list, or none (each line is name: what it is):\n{}", n.text, GRAMMAR_TYPE_DEFINITIONS.iter().map(|(n, d)| format!("{n}: {d}")).collect::<Vec<_>>().join("\n")), "max_tokens": 12, "temperature": 0.0 });
                         if let Ok(reply) = self.llm_execute_at("text_grammar_type_resolution", 9, ask).await {
                             let word = reply.get("response").and_then(|r| r.as_str()).unwrap_or("").trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
                             if !word.is_empty() && word != proposed && !word.eq_ignore_ascii_case("none") {
@@ -3955,7 +4121,8 @@ impl TextModalityPipeline {
                                         let holds = match grammar_type_by_characters(&candidate, &n.text) {
                                             Some(h) => h,
                                             None => {
-                                                let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{})\n\nQUESTION: in this sentence, is the span a {name}? Judge by the span's role and form in THIS sentence; if it is not clearly a {name}, answer NO.\nAnswer YES or NO.", n.text, n.position.start_offset, n.position.end_offset);
+                                                let def = grammar_type_definition(&name).map(|d| format!(" (a {name} is {d})")).unwrap_or_default();
+                        let q = format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\" (characters {}-{})\n\nQUESTION: in this sentence, is the span a {name}{def}? Judge by the span's role and form in THIS sentence; if it is not clearly a {name}, answer NO.\nAnswer YES or NO.", n.text, n.position.start_offset, n.position.end_offset);
                                                 self.confirm_times_yes(q, k_validation::configured_strength()).await
                                             }
                                         };
@@ -11884,6 +12051,7 @@ mod grammar_type_rule_tests {
     #[test] fn another_spelling_of_a_declared_type_is_read_as_it() { use super::grammar_type_by_name as by; assert!(matches!(by("NounPhrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("noun_phrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("noun-phrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("noun phrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("nounPhrase"), Some(GrammarNodeType::NounPhrase))); }
     #[test] fn a_name_that_is_not_a_declared_type_is_not_guessed() { use super::grammar_type_by_name as by; assert!(by("Gobbledygook").is_none()); assert!(by("").is_none()); assert!(by("nounphrase").is_none()); }
     #[test] fn every_listed_type_name_is_a_declared_type_and_the_list_has_no_repeats() { let mut seen = std::collections::HashSet::new(); for n in super::GRAMMAR_TYPE_NAMES { assert!(super::grammar_type_by_name(n).is_some(), "{n} does not deserialize"); assert!(seen.insert(*n), "{n} is listed twice"); } assert!(super::GRAMMAR_TYPE_NAMES.len() > 100); }
+    #[test] fn every_declared_type_has_exactly_one_definition() { for n in super::GRAMMAR_TYPE_NAMES { assert_eq!(super::GRAMMAR_TYPE_DEFINITIONS.iter().filter(|(x, _)| x == n).count(), 1, "{n}"); assert!(super::grammar_type_definition(n).map_or(false, |d| d.len() > 10), "{n}"); } assert_eq!(super::GRAMMAR_TYPE_DEFINITIONS.len(), super::GRAMMAR_TYPE_NAMES.len()); }
     #[test] fn a_comma_is_a_comma_and_nothing_else() { assert_eq!(rule(&GrammarNodeType::Comma, ","), Some(true)); assert_eq!(rule(&GrammarNodeType::Comma, "and"), Some(false)); }
     #[test] fn an_ellipsis_is_three_dots_or_the_one_character() { assert_eq!(rule(&GrammarNodeType::Ellipsis, "..."), Some(true)); assert_eq!(rule(&GrammarNodeType::Ellipsis, "…"), Some(true)); assert_eq!(rule(&GrammarNodeType::Ellipsis, ".."), Some(false)); }
     #[test] fn a_number_is_digits_with_separators() { assert_eq!(rule(&GrammarNodeType::Number, "1,234.5"), Some(true)); assert_eq!(rule(&GrammarNodeType::Number, "three"), Some(false)); assert_eq!(rule(&GrammarNodeType::Number, "-"), Some(false)); }
