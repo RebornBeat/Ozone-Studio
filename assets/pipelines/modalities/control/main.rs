@@ -1740,11 +1740,33 @@ fn map_ctrl_edge_str(s: &str) -> ControlEdgeType {
 /// 2026-12-16: the text of a value, or None when it is the `Unknown` variant (not stated). An Unknown is never written into a node as if it were a value; the gap goes to the notes.
 fn debug_unless_unknown<T: std::fmt::Debug>(v: &T) -> Option<String> { let s = format!("{:?}", v); if s == "Unknown" { None } else { Some(s) } }
 
+/// 2026-12-16: a type the supplier left Unknown is READ from what the record carries (no judge is needed, and none could add a fact the record does not hold):
+/// a plant given as constant matrices or transfer functions is linear time-invariant by definition; one given only as a nonlinear description is nonlinear;
+/// a controller whose only parameters are kp / ki / kd is P, PI, PD or PID. Anything else (both a linearisation and a nonlinear description, other parameters) stays Unknown.
+fn read_unknown_types(analysis: &mut ControlAnalysisResult) {
+    for p in analysis.plants.iter_mut().filter(|p| matches!(p.model_type, PlantModelType::Unknown)) {
+        let has_nonlinear = p.nonlinear_description.as_deref().map_or(false, |d| !d.trim().is_empty());
+        let has_linear = p.state_space.is_some() || !p.transfer_functions.is_empty();
+        match (has_nonlinear, has_linear) { (true, false) => p.model_type = PlantModelType::Nonlinear, (false, true) => p.model_type = PlantModelType::LinearTimeInvariant, _ => {} }
+    }
+    for c in analysis.controllers.iter_mut().filter(|c| matches!(c.controller_type, ControllerType::Unknown)) {
+        let q = &c.parameters;
+        let only_pid = q.gain.is_none() && q.zero_rad_s.is_none() && q.pole_rad_s.is_none() && q.q_matrix.is_none() && q.r_matrix.is_none() && q.lqr_gain.is_none() && q.gamma.is_none()
+            && q.schedule_variable.is_none() && q.schedule_breakpoints.is_none() && q.schedule_gains.is_none() && q.custom.is_empty() && c.state_space.is_none() && c.transfer_functions.is_empty();
+        if !only_pid { continue; }
+        match (q.kp.is_some(), q.ki.is_some(), q.kd.is_some()) {
+            (true, false, false) => c.controller_type = ControllerType::P, (true, true, false) => c.controller_type = ControllerType::PI,
+            (true, false, true) => c.controller_type = ControllerType::PD, (true, true, true) => c.controller_type = ControllerType::PID, _ => {}
+        }
+    }
+}
+
 async fn create_graph(
     executor: &PipelineExecutor,
-    analysis: ControlAnalysisResult,
+    mut analysis: ControlAnalysisResult,
     project_id: u64,
 ) -> ControlModalityOutput {
+    read_unknown_types(&mut analysis);
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("zeros", "ZeroNode"), ("identified_models", "IdentifiedModelNode"), ("cross_modal_refs", "CrossModalRef")]);
     let mut supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function", "zeros", "identified_models", "cross_modal_refs", "processing_notes"]);
@@ -5481,5 +5503,34 @@ mod carried_result_tests {
         assert_eq!(a.controllers.len(), 1);
         assert!(results_as_analysis(ControlModalityOutput { success: false, designed_controller: Some(Controller::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(ControlModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod unknown_type_read_tests {
+    use super::*;
+    fn controller(kp: bool, ki: bool, kd: bool) -> Controller { let mut c = Controller::default(); c.parameters.kp = kp.then_some(1.0); c.parameters.ki = ki.then_some(0.1); c.parameters.kd = kd.then_some(0.01); c }
+    #[test] fn only_kp_ki_kd_give_the_pid_family() {
+        let mut a = ControlAnalysisResult::default();
+        a.controllers = vec![controller(true, false, false), controller(true, true, false), controller(true, false, true), controller(true, true, true), controller(false, true, false)];
+        read_unknown_types(&mut a);
+        let t: Vec<String> = a.controllers.iter().map(|c| format!("{:?}", c.controller_type)).collect();
+        assert_eq!(t, vec!["P", "PI", "PD", "PID", "Unknown"]);
+    }
+    #[test] fn another_parameter_keeps_a_controller_unknown_and_a_stated_type_is_never_changed() {
+        let mut lead = controller(true, true, true); lead.parameters.zero_rad_s = Some(2.0);
+        let mut stated = controller(true, true, true); stated.controller_type = ControllerType::LQR;
+        let mut a = ControlAnalysisResult::default(); a.controllers = vec![lead, stated];
+        read_unknown_types(&mut a);
+        assert!(matches!(a.controllers[0].controller_type, ControllerType::Unknown) && matches!(a.controllers[1].controller_type, ControllerType::LQR));
+    }
+    #[test] fn a_plant_is_read_from_its_representation() {
+        let (mut lti, mut nl, mut both) = (PlantModel::default(), PlantModel::default(), PlantModel::default());
+        lti.state_space = Some(StateSpaceModel::default()); nl.nonlinear_description = Some("x' = sin(x)".into());
+        both.state_space = Some(StateSpaceModel::default()); both.nonlinear_description = Some("x' = sin(x)".into());
+        let mut a = ControlAnalysisResult::default(); a.plants = vec![lti, nl, both, PlantModel::default()];
+        read_unknown_types(&mut a);
+        let t: Vec<String> = a.plants.iter().map(|p| format!("{:?}", p.model_type)).collect();
+        assert_eq!(t, vec!["LinearTimeInvariant", "Nonlinear", "Unknown", "Unknown"]);
     }
 }

@@ -1550,6 +1550,12 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("depth:plane_type_fill", &mut analysis.extracted_planes, "plane_type", &["Floor", "Ceiling", "Wall", "Ramp", "Roof", "Road", "WaterSurface"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("registrations", "RegistrationResultNode")]);
     let supplied = supplied_records::records(&analysis, &["has_rgb", "has_intensity", "has_normals", "has_classification", "mean_point_spacing_m", "height_min_m", "height_max_m", "classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "free_space_volume_m3", "scan_count", "frame_count", "registration_error_m", "height_mean_m", "intensity_min", "intensity_max", "processing_notes"]);

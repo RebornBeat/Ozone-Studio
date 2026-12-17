@@ -110,6 +110,32 @@ where
     if yes { Some((*name).to_string()) } else { record_unresolved(site, name, evidence); None }
 }
 
+/// 2026-12-16: records whose TYPE field a supplier left `Unknown` (the model's JSON omitted it, or the reader cannot state it). For each such record the stated fields are the evidence: one declared value is picked and voted
+/// (`pick_declared`) and written back through serde, so it works for any record type without per-struct code. A record the pick does not survive is left Unknown and a row goes to the review store. Returns how many were filled.
+pub async fn fill_unknown_field<T, F, Fut>(site: &str, records: &mut Vec<T>, field: &str, variants: &[&str], ask: F) -> usize
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let mut filled = 0usize;
+    for rec in records.iter_mut() {
+        let Ok(mut v) = serde_json::to_value(&*rec) else { continue };
+        let is_unknown = matches!(v.get(field), Some(serde_json::Value::String(s)) if s == "Unknown");
+        if !is_unknown { continue; }
+        let stated: serde_json::Map<String, serde_json::Value> = match &v {
+            serde_json::Value::Object(m) => m.iter().filter(|(k, x)| k.as_str() != field && !x.is_null() && x.as_str() != Some("Unknown") && x.as_str() != Some("") && x.as_array().map_or(true, |a| !a.is_empty())).map(|(k, x)| (k.clone(), x.clone())).collect(),
+            _ => continue,
+        };
+        let evidence = format!("a record whose `{field}` is not stated; its stated fields: {}", serde_json::Value::Object(stated));
+        if let Some(name) = pick_declared(site, &evidence, variants, &ask).await {
+            v[field] = serde_json::json!(name);
+            if let Ok(r) = serde_json::from_value::<T>(v) { *rec = r; filled += 1; }
+        }
+    }
+    filled
+}
+
 /// The item of `items` whose `id_field` equals `id`, as JSON text: the evidence for a label on it.
 pub fn evidence_for<I: serde::Serialize>(items: &[I], id_field: &str, id: u64) -> Option<String> {
     items.iter().filter_map(|i| serde_json::to_value(i).ok()).find(|v| v.get(id_field).and_then(|x| x.as_u64()) == Some(id)).map(|v| v.to_string())

@@ -1673,6 +1673,7 @@ fn map_imu_edge_str(s: &str) -> IMUEdgeType {
 fn debug_unless_unknown<T: std::fmt::Debug>(v: &T) -> Option<String> { let s = format!("{:?}", v); if s == "Unknown" { None } else { Some(s) } }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64, judge_near_ties: bool) -> IMUModalityOutput {
+
     // every supplied item with no typed node is kept in the graph (2026-12-14: these stayed only in the analysis)
     // 2026-12-15: the mean magnetic field vector (the magnetometer observation) is a MagneticFieldNode, not a generic record
     supplied_records::typed(&[("body_segment", "BodySegmentNode"), ("mag_mean", "MagneticFieldNode")]);

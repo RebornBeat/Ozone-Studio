@@ -2412,14 +2412,31 @@ async fn analyze_audio(
     // features (length, level, spectral centroid, spectral flux) and voted (site audio:segment_type); no pick or a NO leaves it Unknown (a row goes to the review store).
     if judge {
         let hop_s = feats.hop as f64 / feats.sr.max(1) as f64;
+        let mono = pcm.mono();
+        let sr = pcm.sample_rate.max(1) as f64;
         let mean = |v: &[f64], a: usize, b: usize| -> Option<f64> { let s = v.get(a..b.min(v.len()))?; if s.is_empty() { None } else { Some(s.iter().sum::<f64>() / s.len() as f64) } };
+        // share of the loudness envelope's variation that lies at syllabic rates (2-8 Hz) of its 0.5-20 Hz variation: speech modulates there, steady noise and sustained music mostly do not
+        let syllabic_share = |env: &[f64]| -> Option<f64> {
+            if env.len() < 16 { return None; }
+            let m = env.iter().sum::<f64>() / env.len() as f64;
+            let power = |f: f64| { let (mut re, mut im) = (0.0f64, 0.0f64); for (i, &e) in env.iter().enumerate() { let ph = 2.0 * std::f64::consts::PI * f * i as f64 * hop_s; re += (e - m) * ph.cos(); im += (e - m) * ph.sin(); } re * re + im * im };
+            let (mut band, mut all) = (0.0f64, 0.0f64);
+            let mut f = 0.5f64; while f <= 20.0 { let p = power(f); all += p; if (2.0..=8.0).contains(&f) { band += p; } f += 0.5; }
+            if all > 1e-30 { Some(band / all) } else { None }
+        };
         for seg in segments.iter_mut().filter(|s| matches!(s.segment_type, SegmentType::Unknown)) {
             let a = (seg.start_time as f64 / hop_s).floor() as usize;
             let b = ((seg.end_time as f64 / hop_s).ceil() as usize).max(a + 1);
+            let (sa, sb) = (((seg.start_time as f64 * sr) as usize).min(mono.len()), ((seg.end_time as f64 * sr) as usize).min(mono.len()));
+            let samples = &mono[sa..sb.max(sa)];
+            let moments = spectral_moments(samples, pcm.sample_rate).map(|m| m.to_string()).unwrap_or_else(|| "not measured (segment too short)".to_string());
             let fmt = |x: Option<f64>, unit: &str| x.map(|v| format!("{v:.1} {unit}")).unwrap_or_else(|| "not measured".to_string());
-            let evidence = format!("an active audio segment of {:.2} s; mean level {} dB; mean spectral centroid {}; mean spectral flux {:.4}; mean frame RMS {:.5}",
+            let env = feats.rms.get(a..b.min(feats.rms.len())).unwrap_or(&[]);
+            let evidence = format!("an active audio segment of {:.2} s; mean level {} dB; mean spectral centroid {}; mean spectral flux {:.4}; zero-crossing rate {}; spectral moments of the whole segment {}; share of the loudness envelope's variation at syllabic rates (2-8 Hz) {}",
                 seg.end_time - seg.start_time, fmt(mean(&feats.rms.iter().map(|&r| to_db(r)).collect::<Vec<f64>>(), a, b), ""), fmt(mean(&feats.centroid_hz, a, b), "Hz"),
-                mean(&feats.flux, a, b).unwrap_or(0.0), mean(&feats.rms, a, b).unwrap_or(0.0));
+                mean(&feats.flux, a, b).unwrap_or(0.0),
+                if samples.len() > 1 { format!("{:.4}", zero_crossing_rate(samples)) } else { "not measured".to_string() }, moments,
+                syllabic_share(env).map(|v| format!("{v:.3}")).unwrap_or_else(|| "not measured (segment too short)".to_string()));
             let variants = ["Speech", "Music", "Noise", "Effect", "Singing", "Applause", "Laughter", "Mixed"];
             if let Some(name) = judge::pick_declared("audio:segment_type", &evidence, &variants, |p: String| model_call::ask("audio", "segment_type", p, 20)).await {
                 if let Ok(ty) = serde_json::from_value::<SegmentType>(serde_json::json!(name)) {

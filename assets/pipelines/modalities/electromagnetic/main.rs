@@ -460,8 +460,11 @@ pub struct SignalEmitter {
     pub signal_ids: Vec<u64>,
     pub emitter_class: EmitterClass,
     pub identifier: Option<String>,         // call sign, ICAO, MMSI, MAC, etc.
-    pub first_seen_utc: f64,
-    pub last_seen_utc: f64,
+    /// 2026-12-16: Option: an unstated time is absent, not 0.0
+    #[serde(default)]
+    pub first_seen_utc: Option<f64>,
+    #[serde(default)]
+    pub last_seen_utc: Option<f64>,
     pub mobility: EmitterMobility,
 }
 
@@ -735,6 +738,9 @@ pub struct EMGraphNode {
     pub modulation: Option<String>,
     pub protocol: Option<String>,
     pub emitter_class: Option<String>,
+    /// 2026-12-16: the emitter's mobility as a stated FIELD (it lived only inside `content` text, so nothing could read it back without parsing prose)
+    #[serde(default)]
+    pub mobility: Option<String>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -1667,6 +1673,17 @@ mod periodogram_tests {
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64, run_judge: bool) -> EMModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("electromagnetic:modulation_fill", &mut analysis.detected_signals, "modulation", &["AM", "FM", "SSB_USB", "SSB_LSB", "DSB", "PM", "CW", "BPSK", "QPSK", "QAM16", "QAM64", "QAM256", "QAM1024", "FSK2", "FSK4", "MSK", "GMSK", "OFDM", "FHSS", "DSSS", "WiFi_OFDM", "LTE_OFDM", "NR5G", "GSM_GMSK", "UMTS", "TETRA", "ADS_B", "AIS", "ACARS", "LoRa", "Zigbee", "Bluetooth", "UWB"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("electromagnetic:emitter_class_fill", &mut analysis.emitters, "emitter_class", &["CivilianAircraft", "MilitaryAircraft", "Vessel", "GroundVehicle", "BaseStation", "WiFiAP", "CellTower", "Satellite", "Radar", "Jammer", "IoTDevice", "HandheldRadio", "Broadcast"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("electromagnetic:mobility_fill", &mut analysis.emitters, "mobility", &["Stationary", "Mobile", "SlowMoving", "FastMoving"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("electromagnetic:antenna_type_fill", &mut analysis.antenna_patterns, "antenna_type", &["Dipole", "Monopole", "Yagi", "Log_Periodic", "Horn", "Patch", "Parabolic_Dish", "Phased_Array", "Helix", "Slot", "Fractal", "Whip", "Loop", "MIMO_Array"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("electromagnetic:interference_type_fill", &mut analysis.interference_events, "interference_type", &["Co_Channel", "Adjacent_Channel", "Intermodulation", "Harmonic", "Desensitization", "Phase_Noise", "Jamming", "Spoofing", "Unintentional", "Natural"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("electromagnetic:interference_type_fill", &mut analysis.interference_sources, "interference_type", &["Co_Channel", "Adjacent_Channel", "Intermodulation", "Harmonic", "Desensitization", "Phase_Noise", "Jamming", "Spoofing", "Unintentional", "Natural"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("frequency_allocations", "FrequencyAllocationNode"), ("unclassified_signals", "UnclassifiedSignalNode"), ("multipath_components", "MultipathComponentNode"), ("interference_sources", "InterferenceSourceNode")]);
     let mut supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals", "multipath_components", "noise_floor_db", "dynamic_range_db", "peak_signal_db", "capture_start_utc", "capture_duration_sec", "platform_location", "processing_notes"]);
@@ -1813,6 +1830,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
                 not_stated::shown(&em.emitter_class), em.signal_ids.len(), not_stated::shown(&em.mobility), em.identifier.as_deref().filter(|i| !not_stated::is_unknown_label(i)).map(|i| format!("{i:?}")).unwrap_or_else(|| "not stated".to_string())),
             location: em.location,
             emitter_class: if not_stated::is_stated(&em.emitter_class) { Some(format!("{:?}", em.emitter_class)) } else { None },
+            mobility: if not_stated::is_stated(&em.mobility) { Some(format!("{:?}", em.mobility)) } else { None },
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Emitter/{}", project_id, graph_id, em.emitter_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["emitter".to_string()]; if not_stated::is_stated(&em.emitter_class) { kw.push(format!("{:?}", em.emitter_class).to_lowercase()); } if let Some(ref id) = em.identifier { kw.push(id.to_lowercase()); } kw },
@@ -2982,15 +3000,16 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                         let emitter_nodes: Vec<SignalEmitter> = graph.nodes.iter()
                             .filter(|n| matches!(n.node_type, EMNodeType::SignalEmitterNode))
                             // 2026-12-16: the judge must SEE the evidence. This record was only an id and a location; it now carries what the node stores (position, power, times)
-                            // and the signals its TransmitsTo edges reach. Mobility is stored only inside the node's text, not as a field, so it stays Unknown here (not read back out of prose).
+                            // and the signals its TransmitsTo edges reach; mobility is now a stored node field.
                             .map(|n| SignalEmitter {
                                 emitter_id: n.node_id,
                                 location: n.location,
                                 transmit_power_dbm: n.power_dbm,
-                                first_seen_utc: n.timestamp_utc.unwrap_or(0.0),
-                                last_seen_utc: n.timestamp_utc.unwrap_or(0.0),
+                                first_seen_utc: n.timestamp_utc,
+                                last_seen_utc: n.timestamp_utc,
                                 signal_ids: graph.edges.iter().filter(|e| e.from_node == n.node_id && matches!(e.edge_type, EMEdgeType::TransmitsTo)).map(|e| e.to_node).collect(),
-                                mobility: EmitterMobility::Unknown,
+                                // the stored field, read as the declared type (absent = Unknown)
+                                mobility: n.mobility.as_deref().and_then(|m| serde_json::from_value::<EmitterMobility>(serde_json::json!(m)).ok()).unwrap_or(EmitterMobility::Unknown),
                                 ..Default::default()
                             })
                             .collect();

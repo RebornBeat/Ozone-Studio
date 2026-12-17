@@ -1637,6 +1637,16 @@ async fn create_graph(
     project_id: u64,
     run_judge: bool,
 ) -> SoundReconstructionOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("sound:event_type_fill", &mut analysis.sound_events, "event_type", &["Vocalization", "Echolocation", "Impact", "Rustling", "Wind", "Rain", "Water", "Machinery", "Vehicle", "Anthropogenic"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("sound:call_type_fill", &mut analysis.vocalizations, "call_type", &["Contact", "Alarm", "Distress", "Aggressive", "Social", "Territorial", "Mating_Advertisement", "Solicitation", "Begging", "Food_Call", "Warning", "Play", "Song", "Call", "Subsong", "Flight_Call", "Dawn_Song", "Click", "Whistle", "Burst_Pulse", "Song_Cetacean", "Echolocation_Pulse", "Social_Call", "Feeding_Buzz", "Advertisement_Call", "Release_Call", "Satellite_Call", "Stridulation", "Substrate_Vibration"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("sound:behavioral_context_fill", &mut analysis.vocalizations, "behavioral_context", &["Foraging", "Roosting", "Traveling", "Socializing", "Mating", "Nesting", "Vigilance", "Fleeing", "Resting", "Feeding"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("sound:unit_type_fill", &mut analysis.vocalization_units, "unit_type", &["Syllable", "Note", "Phrase", "Pulse", "Element", "Upswept", "Downswept", "Sinusoidal", "Harmonic", "Noisy", "Tonal", "Broadband", "Narrowband", "FrequencyModulated", "AmplitudeModulated", "FM_Pulse", "CF_Pulse", "FM_CF_Pulse", "QCFM_Pulse"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("sound:pulse_type_fill", &mut analysis.echolocation_pulses, "pulse_type", &["FM", "CF", "FM_CF", "QCFM", "Click", "MultiHarmonic"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("temporal_context", "TemporalContextNode"), ("recording_position_record", "GeographicLocationNode"), ("background_events", "BackgroundEventNode")]);
     let mut supplied = supplied_records::records(&analysis, &["background_events", "channel_count", "processing_notes"]);

@@ -1976,6 +1976,17 @@ fn thermal_statistics(executor: &PipelineExecutor, source: String, width: u32, h
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("thermal:classification_fill", &mut analysis.hotspots, "classification", &["IndustrialEquipment", "ElectricalFault", "Fire", "Combustion", "BiologicalMetabolism", "FrictionHeat", "ChemicalReaction", "SolarReflection", "GeothermalVent", "VehicleEngine", "PowerLine", "Building_HVAC"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("thermal:source_class_fill", &mut analysis.heat_sources, "source_class", &["IndustrialEquipment", "ElectricalFault", "Fire", "Combustion", "BiologicalMetabolism", "FrictionHeat", "ChemicalReaction", "SolarReflection", "GeothermalVent", "VehicleEngine", "PowerLine", "Building_HVAC"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("thermal:classification_fill", &mut analysis.coldspots, "classification", &["Water", "Shadow", "Vegetation", "IceSnow", "UndergroundFeature", "CoolAirInfiltration", "EvaporativeCooling", "Insulation"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("thermal:material_class_fill", &mut analysis.material_zones, "material_class", &["Metal_High_Emissivity", "Metal_Low_Emissivity", "Concrete", "Asphalt", "Vegetation", "Water", "Soil_Dry", "Soil_Wet", "Rock", "Wood", "Plastic", "Glass", "Ceramic", "Organic_Tissue", "Insulation", "Paint_Coated"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("thermal:anomaly_type_fill", &mut analysis.anomalies, "anomaly_type", &["Subsurface", "Electrical", "Mechanical", "Biological", "Environmental", "Construction_Defect", "Leak", "Fire_Precursor"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("thermal:organism_type_fill", &mut analysis.biological_signatures, "organism_type", &["Human", "Animal", "Plant", "Insect"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let region_graph = analysis.region_graph.clone();
     supplied_records::typed(&[("emissivity_map", "EmissivityZoneNode"), ("geo_extent", "GeographicLocationNode")]);

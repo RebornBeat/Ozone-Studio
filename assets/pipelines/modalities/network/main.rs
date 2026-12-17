@@ -2011,6 +2011,14 @@ fn map_net_edge_str(s: &str) -> NetworkEdgeType {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResult, project_id: u64, run_judge: bool) -> NetworkModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("network:host_type_fill", &mut analysis.hosts, "host_type", &["Server", "Workstation", "Router", "Switch", "Firewall", "Printer", "IoT", "Phone", "Tablet", "LoadBalancer", "Hypervisor", "Container", "VirtualMachine"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("network:segment_type_fill", &mut analysis.network_segments, "segment_type", &["Corporate", "Guest", "IoT", "OT", "DMZ", "Management", "Cloud"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("network:overlay_type_fill", &mut analysis.overlay_networks, "overlay_type", &["VXLAN", "GENEVE", "GRE", "IPinIP", "WireGuard", "OpenVPN", "ServiceMesh"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["resilience_metrics", "processing_notes", "as_paths", "network_segments", "overlay_networks", "wireless_aps", "capture_timestamp", "capture_duration_sec", "total_bytes_captured"]);
     let graph_id = executor.generate_id();

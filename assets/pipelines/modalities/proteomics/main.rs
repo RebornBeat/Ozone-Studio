@@ -1950,6 +1950,21 @@ async fn create_graph(
     project_id: u64,
     run_judge: bool,
 ) -> ProteomicsModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("proteomics:site_type_fill", &mut analysis.binding_sites, "site_type", &["SmallMolecule", "Peptide", "DNA", "RNA", "Metal", "Cofactor", "Allosteric", "Orthosteric", "Cryptic", "PPI_Interface"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:modification_type_fill", &mut analysis.ptms, "modification_type", &["Phosphorylation", "Ubiquitination", "SUMOylation", "Acetylation", "Methylation", "N_Glycosylation", "O_Glycosylation", "Palmitoylation", "Myristoylation", "Prenylation", "GPI_Anchor", "Hydroxylation", "Nitrosylation", "Sulfation", "Crotonylation", "Citrullination", "Propionylation", "Butyrylation", "Malonylation", "Succinylation", "ADP_Ribosylation", "Neddylation", "Deamidation", "Oxidation", "Carbamidomethylation", "Disulfide_Bond", "Carbamylation"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:glycan_type_fill", &mut analysis.glycosylation_sites, "glycan_type", &["N_Linked", "O_Linked", "GPI_Glycan", "C_Mannosylation"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:ubiquitin_chain_type_fill", &mut analysis.ubiquitination_sites, "ubiquitin_chain_type", &["K48_Degradation", "K63_DNA_Repair", "K11_Cell_Cycle", "M1_Linear", "Monoubiquitin"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:functional_outcome_fill", &mut analysis.ubiquitination_sites, "functional_outcome", &["Proteasomal_Degradation", "Endosomal_Sorting", "DNA_Repair", "NF_kB_Signaling", "Autophagy"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:cleavage_type_fill", &mut analysis.cleavage_sites, "cleavage_type", &["SignalPeptide", "Propeptide", "Furin", "Caspase", "Calpain", "Matriptase", "MMP"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:interaction_type_fill", &mut analysis.protein_protein_interactions, "interaction_type", &["Physical", "Genetic", "Regulatory", "Enzymatic", "Complex_Member", "Colocalization", "Phosphorylation", "Dephosphorylation", "Ubiquitination", "Deubiquitination", "Methylation", "Demethylation", "Acetylation", "Deacetylation", "Cleavage", "Binding"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:binding_mode_fill", &mut analysis.protein_dna_interactions, "binding_mode", &["SequenceSpecific", "NonSpecific", "Major_Groove", "Minor_Groove", "Intercalation"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:interaction_type_fill", &mut analysis.protein_ligand_interactions, "interaction_type", &["Competitive", "Noncompetitive", "Uncompetitive", "Allosteric", "Covalent"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("proteomics:complex_type_fill", &mut analysis.complexes, "complex_type", &["Homodimer", "Heterodimer", "RingComplex", "FilamentComplex", "ScaffoldComplex", "SignalosomeSupercomplex"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("sequence_alignments", "AlignmentNode")]);
     let supplied = supplied_records::records(&analysis, &["processing_notes", "ms_quantifications", "protein_dna_interactions", "sequence_alignments", "taxon_id"]);

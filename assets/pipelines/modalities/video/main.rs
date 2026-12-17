@@ -25,6 +25,16 @@ use std::env;
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/capture.rs"]
+#[allow(dead_code)]
+mod capture; // 2026-12-16: model-call capture for the shot-type judgement site
+#[path = "../../shared/model_call.rs"]
+mod model_call; // 2026-12-16: pipeline-9 call for the judgement site
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // 2026-12-16: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // 2026-12-16: yes/no strength-N judgement sites
 
 // ============================================================================
 // PIPELINE METADATA
@@ -58,9 +68,14 @@ pub enum VideoAction {
     /// PACING (shots, average shot length, CV), per-shot GRADE consistency (median luma, warm balance (R−B)/(R+B), across-shot spread), per-shot COMPOSITION (keyframe
     /// luminance-contrast centroid vs the rule-of-thirds points, 1/12-frame tolerance), AUDIO–VISUAL SYNC (spectral-flux onsets via an own radix-2 FFT on ffmpeg-decoded mono
     /// audio; cut→nearest-onset distance vs a DETERMINISTIC chance baseline = the same distance for an evenly spaced grid of times). ffmpeg stays the labelled decoder.
-    Cinema { path: String, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32> },
+    Cinema { path: String, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32>,
+        /// 2026-12-16: judge each shot's TYPE (close-up ... long shot) on its measured subject scale (strength-N yes/no on a declared pick; the host sets it). Without it the measurements are reported and the type is absent.
+        #[serde(default)] judge: bool },
     /// Analyze video: scenes, shots, objects, timeline
     Analyze {
+        /// 2026-12-16: measure the shots (the clip's own cut threshold) and judge each shot's type on its measured subject scale; the typed shots fill `shots` (the host sets it). Without it `shots` stays empty and says so.
+        #[serde(default)]
+        judge: bool,
         video_data: VideoData,
         #[serde(default)]
         depth: AnalysisDepth,
@@ -842,10 +857,11 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             if !audio_onsets_s.is_empty() && crate::feedback_enabled_video() { if let (Some(thr), Some(fps), Some(d)) = (v["boundary_threshold"].as_f64(), v["fps"].as_f64(), v.get("pair_distances").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|y| y.as_f64()).collect::<Vec<f64>>())) {
                 let cands: Vec<f64> = (0..d.len()).filter(|&i| d[i] <= thr && d[i] >= 0.7 * thr).map(|i| (i + 1) as f64 / fps).filter(|t| audio_onsets_s.iter().any(|o| (o - t).abs() <= 2.0 / fps)).collect();
                 v["candidate_cuts_near_audio_onsets_s"] = serde_json::json!(cands); v["f3_rule"] = serde_json::json!("pairs at 70-100 % of the threshold within ±2 frames of an audio onset (candidates only)"); } } ("MeasureFile", VideoResult::Measured(v)) }
-        VideoAction::Cinema { path, width, height } => { let v = cinema_study(&path, width.unwrap_or(160), height.unwrap_or(90))?; ("Cinema", VideoResult::Measured(v)) }
+        VideoAction::Cinema { path, width, height, judge } => { let mut v = cinema_study(&path, width.unwrap_or(160), height.unwrap_or(90))?; if judge { type_shots(&mut v).await; } ("Cinema", VideoResult::Measured(v)) }
         VideoAction::Measure { frames, items } => { let v = measure_video(&frames, &items)?; ("Measure", VideoResult::Measured(v)) }
 
         VideoAction::Analyze {
+            judge,
             video_data,
             depth,
             sample_rate_fps,
@@ -864,6 +880,8 @@ async fn execute_action(input: Value) -> Result<Value, String> {
                 extract_keyframes,
             )
             .await?;
+            let mut analysis = analysis;
+            if judge { fill_shots(&video_data, &mut analysis).await; }
             ("Analyze", VideoResult::Analysis(analysis))
         }
 
@@ -2714,6 +2732,54 @@ fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -
 /// F3 switch (shared contract semantics, local copy): OZONE_FEEDBACK=off kills it; it is computed only when OZONE_FEEDBACK_VIDEO=on (off until its gate passes)
 pub fn feedback_enabled_video() -> bool { if std::env::var("OZONE_FEEDBACK").map(|v| v == "off").unwrap_or(false) { return false; } std::env::var("OZONE_FEEDBACK_VIDEO").map(|v| v == "on").unwrap_or(false) }
 
+/// 2026-12-16: real `Shot` values for the analysis (the pipeline never produced any: "shots: absent"). The cuts are the clip's own (data-derived threshold, `cinema_study`), the type is the judged pick on the measured subject
+/// scale (`type_shots`; Unknown when no pick survives the vote), the scene is the one whose time span holds the shot's start. Camera movement stays absent: nothing here measures it. A measurement that fails is said, never filled.
+async fn fill_shots(video_data: &VideoData, analysis: &mut VideoAnalysisResult) {
+    let say = |analysis: &mut VideoAnalysisResult, why: String| {
+        if let Some(Value::Array(a)) = analysis.metadata.get_mut("absent_reasons") { a.push(Value::String(format!("shots: not measured — {why}"))); }
+    };
+    let lv = match materialize_video(video_data) { Ok(l) => l, Err(e) => { say(analysis, e); return; } };
+    let path = lv.path.clone();
+    let measured = tokio::task::spawn_blocking(move || { let r = cinema_study(&path, 160, 90); drop(lv); r }).await;
+    let mut v = match measured { Ok(Ok(v)) => v, Ok(Err(e)) => { say(analysis, e); return; } Err(e) => { say(analysis, format!("measurement task failed: {e}")); return; } };
+    type_shots(&mut v).await;
+    let fps = analysis.fps as f64;
+    let mut made = Vec::new();
+    for s in v.get("shots").and_then(|s| s.as_array()).cloned().unwrap_or_default() {
+        let (Some(a), Some(b), Some(k)) = (s["start_s"].as_f64(), s["end_s"].as_f64(), s["shot"].as_u64()) else { continue };
+        let scene = analysis.scenes.iter().find(|sc| (sc.start_time as f64) <= a + 1e-3 && a < sc.end_time as f64 + 1e-3);
+        made.push(Shot {
+            shot_id: format!("shot_{k}"),
+            scene_id: scene.map(|sc| sc.scene_id.clone()).unwrap_or_default(),
+            shot_number: k as usize,
+            start_time: a as f32, end_time: b as f32,
+            start_frame: (a * fps).round() as u64, end_frame: (b * fps).round() as u64,
+            shot_type: s.get("shot_type").and_then(|x| x.as_str()).and_then(|n| serde_json::from_value::<ShotType>(serde_json::json!(n)).ok()).unwrap_or(ShotType::Unknown),
+            camera_movement: None,
+        });
+    }
+    if let Some(Value::Array(a)) = analysis.metadata.get_mut("absent_reasons") {
+        a.retain(|x| !x.as_str().map_or(false, |s| s.starts_with("shots: absent")));
+        a.push(Value::String("shot camera movement: absent — nothing here measures it".to_string()));
+        if made.iter().any(|s| matches!(s.shot_type, ShotType::Unknown)) { a.push(Value::String("shot type: Unknown for a shot whose keyframe could not be measured or whose pick did not survive the vote (see the review store)".to_string())); }
+    }
+    analysis.shots = made;
+}
+
+/// 2026-12-16: the TYPE of each measured shot (rule measures, judge decides): one declared type is picked on the shot's subject-scale numbers and voted (site video:shot_type).
+/// No pick, a pick off the list, or a NO leaves `shot_type` absent and a row goes to the review store; a shot with no measurable keyframe is never typed.
+async fn type_shots(v: &mut serde_json::Value) {
+    let variants = ["ExtremeCloseUp", "CloseUp", "MediumCloseUp", "MediumShot", "MediumLongShot", "LongShot", "ExtremeLongShot", "OverTheShoulder", "PointOfView", "TwoShot", "GroupShot", "InsertShot", "CutawayShot"];
+    let Some(shots) = v.get_mut("shots").and_then(|s| s.as_array_mut()) else { return };
+    for s in shots.iter_mut() {
+        let Some(scale) = s.get("subject_scale").filter(|x| !x.is_null()).cloned() else { continue };
+        let evidence = format!("a video shot of {:.2} s; subject-scale measurements of its middle frame: {}", s["end_s"].as_f64().unwrap_or(0.0) - s["start_s"].as_f64().unwrap_or(0.0), scale);
+        if let Some(name) = judge::pick_declared("video:shot_type", &evidence, &variants, |p: String| model_call::ask("video", "shot_type", p, 20)).await {
+            s["shot_type"] = serde_json::json!(name);
+        }
+    }
+}
+
 /// Cinema core (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14) — see `VideoAction::Cinema`.
 fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String> {
     use std::io::Read;
@@ -2748,7 +2814,27 @@ fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String>
             let tw: f64 = top.iter().map(|t| t.0).sum::<f64>().max(1e-9); let (cx, cy) = (top.iter().map(|t| t.0 * t.1 as f64).sum::<f64>() / tw / w as f64, top.iter().map(|t| t.0 * t.2 as f64).sum::<f64>() / tw / h as f64);
             let on = [1.0 / 3.0, 2.0 / 3.0].iter().any(|&tx| [1.0 / 3.0, 2.0 / 3.0].iter().any(|&ty| (cx - tx).abs() <= 1.0 / 12.0 && (cy - ty).abs() <= 1.0 / 12.0)); (cx, cy, on) });
         if let Some((_, _, true)) = focal { thirds += 1; }
-        shots.push(serde_json::json!({"shot": k + 1, "start_s": b[0], "end_s": b[1], "mean_rgb": [r, g, bl], "warm_balance": wb, "mean_luma": y, "focal_xy": focal.map(|f| [f.0, f.1]), "focal_on_thirds": focal.map(|f| f.2)}));
+        // SUBJECT SCALE (2026-12-16, measured on the same keyframe): how much of the frame the detail occupies and where. A close-up fills the frame with contrast; a long shot concentrates it in a small region; a shallow depth of field
+        // puts the sharp detail in the centre and leaves the border soft. Three numbers, all from the gradient of the luminance: nothing is detected or named here, the judge reads them.
+        let scale = keys.get(&mids[k]).and_then(|f| {
+            let (wu, hu) = (w as usize, h as usize); if wu < 5 || hu < 5 { return None; }
+            let yy = |x: usize, yv: usize| { let i = (yv * wu + x) * 3; 0.299 * f[i] as f64 + 0.587 * f[i + 1] as f64 + 0.114 * f[i + 2] as f64 };
+            let mut g: Vec<(f64, usize, usize)> = Vec::with_capacity((wu - 2) * (hu - 2));
+            for yv in 1..hu - 1 { for x in 1..wu - 1 { let gx = yy(x + 1, yv) - yy(x - 1, yv); let gy = yy(x, yv + 1) - yy(x, yv - 1); g.push(((gx * gx + gy * gy).sqrt(), x, yv)); } }
+            let n = g.len() as f64; let mg = g.iter().map(|v| v.0).sum::<f64>() / n; if mg <= 1e-9 { return None; }
+            let area = g.iter().filter(|v| v.0 > 2.0 * mg).count() as f64 / n;
+            let mut s: Vec<&(f64, usize, usize)> = g.iter().collect(); s.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)); let top = &s[..(s.len() / 10).max(1)];
+            let tw: f64 = top.iter().map(|v| v.0).sum::<f64>().max(1e-9);
+            let (cx, cy) = (top.iter().map(|v| v.0 * v.1 as f64).sum::<f64>() / tw, top.iter().map(|v| v.0 * v.2 as f64).sum::<f64>() / tw);
+            let sx = (top.iter().map(|v| v.0 * (v.1 as f64 - cx).powi(2)).sum::<f64>() / tw).sqrt() / wu as f64;
+            let sy = (top.iter().map(|v| v.0 * (v.2 as f64 - cy).powi(2)).sum::<f64>() / tw).sqrt() / hu as f64;
+            let centre = |x: usize, yv: usize| x >= wu / 3 && x < 2 * wu / 3 && yv >= hu / 3 && yv < 2 * hu / 3;
+            let (mut cs, mut cn, mut bs, mut bn) = (0.0f64, 0usize, 0.0f64, 0usize);
+            for v in &g { if centre(v.1, v.2) { cs += v.0; cn += 1; } else { bs += v.0; bn += 1; } }
+            let ratio = if cn > 0 && bn > 0 && bs > 1e-9 { Some((cs / cn as f64) / (bs / bn as f64)) } else { None };
+            Some(serde_json::json!({ "high_contrast_area_fraction": area, "contrast_spread_x": sx, "contrast_spread_y": sy, "centre_to_border_contrast_ratio": ratio, "basis": "keyframe luminance gradient; high contrast = more than twice the frame's mean gradient; spread = contrast-weighted standard deviation of the top 10 % points as a fraction of the frame; the centre is the middle ninth" }))
+        });
+        shots.push(serde_json::json!({"shot": k + 1, "start_s": b[0], "end_s": b[1], "mean_rgb": [r, g, bl], "warm_balance": wb, "mean_luma": y, "focal_xy": focal.map(|f| [f.0, f.1]), "focal_on_thirds": focal.map(|f| f.2), "subject_scale": scale}));
     }
     // audio: ffmpeg → mono f32 at 22050 Hz; spectral flux (N 2048, hop 512, Hann); onsets = local maxima above mean + 1.5 sd (the reference rule)
     let sr = 22050.0; let av = (|| -> Result<serde_json::Value, String> {

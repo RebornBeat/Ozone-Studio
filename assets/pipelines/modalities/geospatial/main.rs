@@ -1650,6 +1650,16 @@ async fn create_graph(executor: &PipelineExecutor, analysis: GeoAnalysisResult, 
 }
 
 async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, run_judge: bool) -> GeoModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("geospatial:location_type_fill", &mut analysis.locations, "location_type", &["Building", "Intersection", "POI", "Airport", "Port", "RailStation", "BusStop", "Hospital", "School", "Government", "Emergency", "Industrial", "Residential", "Park", "Forest", "Beach", "Mountain", "Lake", "River", "Antenna", "Tower", "Sensor", "Vehicle", "Person", "Asset"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("geospatial:region_type_fill", &mut analysis.regions, "region_type", &["Country", "State", "Province", "County", "City", "District", "Neighborhood", "Parcel", "LandUse", "ZoningArea", "WatershedBasin", "NaturalArea", "ProtectedArea", "MilitaryZone", "MaritimeZone", "AirspaceZone", "CoverageZone"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("geospatial:route_type_fill", &mut analysis.routes, "route_type", &["Road", "Path", "Footway", "Cycleway", "Rail", "Waterway", "AirCorridor", "Pipeline", "PowerLine"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("geospatial:boundary_type_fill", &mut analysis.boundaries, "boundary_type", &["Administrative", "Natural", "Coastline", "WaterBody", "ZoningBoundary", "PropertyLine"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("geospatial:zone_type_fill", &mut analysis.flood_zones, "zone_type", &["AEZ_100yr", "AEZ_500yr", "Floodway", "Coastal", "RiverFloodplain"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("boundaries", "BoundaryNode"), ("raster_layers", "RasterLayerNode")]);
     let supplied = supplied_records::records(&analysis, &["netcdf", "acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers"]);

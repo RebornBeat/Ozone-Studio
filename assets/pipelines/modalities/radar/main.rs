@@ -1572,6 +1572,12 @@ async fn create_graph(
     project_id: u64,
     run_judge: bool,
 ) -> RadarModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("radar:precipitation_type_fill", &mut analysis.weather_patterns, "precipitation_type", &["Rain", "Snow", "Hail", "MixedPhase", "Drizzle", "GraupelSmallHail", "BiologicalScatter", "GroundClutter"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("sar_patches", "SARImagePatch"), ("beam_patterns", "BeamPattern"), ("interference_sources", "InterferenceSource"), ("polarimetric_decompositions", "PolarimetricDecompositionNode")]);
     let mut supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells", "carrier_freq_hz", "prf_hz", "vital_signs", "bandwidth_hz", "pulse_duration_us", "processing_notes"]);

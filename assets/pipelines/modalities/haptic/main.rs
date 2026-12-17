@@ -1962,6 +1962,15 @@ mod force_torque_tests {
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool) -> HapticModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("haptic:contact_type_fill", &mut analysis.contact_events, "contact_type", &["InitialContact", "SlidingContact", "RollingContact", "GraspContact", "TappingImpact", "GlidingStroke", "PunchingIndentation", "VibrotactileStimulation", "Palpation"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("haptic:slip_type_fill", &mut analysis.slip_events, "slip_type", &["TranslationalSlip", "RotationalSlip", "IncipientSlip"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("haptic:trigger_fill", &mut analysis.vibration_events, "trigger", &["SurfaceTexture", "SlipOnset", "Impact", "ExternalActuator", "MachineVibration", "ToolContact", "FluidFlow"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+        let _ = judge::fill_unknown_field("haptic:category_fill", &mut analysis.material_identification, "category", &["Metal", "Plastic", "Rubber", "Foam", "Fabric", "Wood", "Glass", "Ceramic", "SoftTissue", "Food", "Paper", "Composite"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     // 2026-12-16: each torque profile (a torque-vs-time curve of one axis, carried whole) is a TorqueProfileNode, not an untyped record
     supplied_records::typed(&[("sensor_geometry", "SensorGeometryNode"), ("torque_profiles", "TorqueProfileNode")]);

@@ -1645,6 +1645,12 @@ fn map_bci_edge_str(s: &str) -> BCIEdgeType {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64, run_judge: bool) -> BCIModalityOutput {
+    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    let mut analysis = analysis;
+    if run_judge {
+        let _ = judge::fill_unknown_field("BCI:brain_region_fill", &mut analysis.spike_units, "brain_region", &["M1", "S1", "PMC", "SMA", "PFC", "DLPFC", "PPC", "V1", "V2", "MT", "BrocalArea", "Hippocampus", "Amygdala", "Cerebellum", "Thalamus", "STG"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
+    }
+
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["electrode_labels", "impedances_kohm", "session_date", "subject_id", "command_accuracy", "information_transfer_rate_bpm", "closed_loop_latency_ms", "processing_notes"]);
     let graph_id = executor.generate_id();
