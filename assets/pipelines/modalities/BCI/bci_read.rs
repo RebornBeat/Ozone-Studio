@@ -6,8 +6,8 @@
 //! sampling rate reaches it, the high-gamma band (70-110 Hz). With `decode`, each labelled epoch is decoded by a decoder trained on all OTHER labelled epochs
 //! (leave-one-out), so the accuracy is never measured on trials the decoder has seen.
 //!
-//! What is NOT done, and is said in the notes: ERSP against a baseline (the baseline window is a protocol fact the file does not state), CSP (needs the
-//! trial set and a chosen filter count), and any trial window the file or the caller does not state (a cue that cannot be bounded is skipped, listed, never padded).
+//! CSP (`csp.rs`, 2026-12-17) is computed when exactly two classes are stated: decoding accuracy with the filters refitted inside every leave-one-out fold, and the all-trials filters and features for the graph.
+//! What is NOT done, and is said in the notes: ERSP without a stated baseline (the baseline window is a protocol fact the file does not state), and any trial window the file or the caller does not state (a cue that cannot be bounded is skipped, listed, never padded).
 use crate::{brainvision, edf, gdf};
 use crate::{BCIAnalysisResult, BCIFileFormat, BCIParadigm, MotorImageryEpoch, MotorImageryFeatures};
 use std::collections::HashMap;
@@ -184,6 +184,8 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
     if chan.is_empty() { return Err("the file holds no data channel besides the marker channel".to_string()); }
     let labels: Vec<String> = chan.iter().map(|&i| rec.labels[i].clone()).collect();
     let mut epochs: Vec<MotorImageryEpoch> = Vec::new();
+    // band-passed samples of each epoch, in step with `epochs`, for CSP; None where the epoch cannot be filtered
+    let mut filtered: Vec<Option<crate::csp::Trial>> = Vec::new();
     let (mut skipped_unbounded, mut skipped_short, mut rejected) = (0usize, 0usize, 0usize);
     let hg_ok = chan.iter().all(|&i| rec.fs[i] / 2.0 > 110.0);
     // a GDF trial the table marks REJECTED (1023) is kept out of the epochs and counted (never silently dropped)
@@ -194,6 +196,8 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
         if t1 > rec.duration_s + 1e-9 { skipped_short += 1; continue; }
         if rejected_at.iter().any(|r| *r >= m.onset_s && *r <= t1) { rejected += 1; continue; }
         let x = rec.span(t0, t1)?;
+        let same_rate = chan.iter().all(|&ci| rec.fs[ci] == rec.fs[chan[0]]);
+        filtered.push(if same_rate { crate::csp::band_pass(&chan.iter().map(|&ci| x[ci].clone()).collect(), rec.fs[chan[0]]) } else { None });
         let (mut alpha, mut beta, mut hg) = (Vec::new(), Vec::new(), Vec::new());
         for &ci in &chan {
             let (v, fs) = (&x[ci], rec.fs[ci]);
@@ -228,7 +232,7 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
     if skipped_unbounded > 0 { notes.push(format!("{skipped_unbounded} cue(s) skipped: no epoch window (the caller stated none, the marker states no duration and no marker follows)")); }
     if skipped_short > 0 { notes.push(format!("{skipped_short} cue(s) skipped: their window runs past the end of the recording")); }
     if rejected > 0 { notes.push(format!("{rejected} trial(s) the file marks REJECTED (event 1023) are not epoched")); }
-    notes.push("band power = mean PSD integrated over the band (Hann periodogram, mean removed), in the recording's unit squared; ERSP is computed only against a stated baseline_window_s; CSP (needs the trial set) is not computed".to_string());
+    notes.push("band power = mean PSD integrated over the band (Hann periodogram, mean removed), in the recording's unit squared; ERSP is computed only against a stated baseline_window_s".to_string());
     if !hg_ok { notes.push("high-gamma (70-110 Hz) not computed: the sampling rate does not reach it".to_string()); }
     if epochs.is_empty() { notes.push("no trial epochs: the file states no cue this reader recognises (GDF 769-772 / 783, or EDF+ annotations with a duration or in the stated cue list)".to_string()); }
     let mut accuracy = None;
@@ -248,12 +252,50 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
         if done > 0 { accuracy = Some(right as f32 / done as f32); notes.push(format!("decoded {done} labelled epoch(s) leave-one-out (each by a decoder trained on all the others); {right} correct")); }
         else { notes.push(format!("no epoch was decoded: {}", why.unwrap_or_else(|| "no labelled epoch with finite features".to_string()))); }
     }
+    // CSP, after the band-power decode above has run: the all-trials features attached below must never reach that decoder, which would then have seen the trial it predicts
+    let mut csp_components: Vec<crate::CSPComponent> = Vec::new();
+    let mut classes: Vec<String> = epochs.iter().filter_map(|e| e.features.trial_label.clone()).collect();
+    classes.sort();
+    classes.dedup();
+    if let [first_class, second_class] = classes.as_slice() {
+        let usable: Vec<(usize, &crate::csp::Trial, bool)> = epochs.iter().zip(&filtered).enumerate().filter_map(|(i, (e, t))| Some((i, t.as_ref()?, e.features.trial_label.as_ref()? == first_class))).collect();
+        if p.decode {
+            let (mut done, mut right) = (0usize, 0usize);
+            for &(held, test, truth) in &usable {
+                let train: Vec<(&crate::csp::Trial, bool)> = usable.iter().filter(|(i, _, _)| *i != held).map(|(_, t, c)| (*t, *c)).collect();
+                let Ok(filters) = crate::csp::fit(&train, 3) else { continue };
+                let rows: Vec<(&str, Vec<f32>)> = train.iter().map(|(t, c)| (if *c { first_class.as_str() } else { second_class.as_str() }, crate::csp::features(&filters, t))).filter(|(_, v)| v.iter().all(|x| x.is_finite())).collect();
+                let x = crate::csp::features(&filters, test);
+                if x.iter().any(|v| !v.is_finite()) { continue; }
+                if let Ok(predicted) = crate::diagonal_lda(&rows, &x) {
+                    done += 1;
+                    if (predicted == *first_class) == truth { right += 1; }
+                }
+            }
+            if done > 0 { notes.push(format!("CSP decode ({first_class} vs {second_class}, 8-30 Hz): {right} of {done} epoch(s) correct leave-one-out, the filters refitted on the other trials each time")); }
+            else { notes.push("CSP decode: no fold could be fitted and scored".to_string()); }
+        }
+        let all: Vec<(&crate::csp::Trial, bool)> = usable.iter().map(|(_, t, c)| (*t, *c)).collect();
+        match crate::csp::fit(&all, 3) {
+            Ok(filters) => {
+                let values: Vec<(usize, Vec<f32>)> = usable.iter().map(|(i, t, _)| (*i, crate::csp::features(&filters, t))).collect();
+                for (index, f) in filters.iter().enumerate() {
+                    csp_components.push(crate::CSPComponent { component_id: next_id(), component_index: index as u32 + 1, spatial_filter: f.weights.iter().map(|w| *w as f32).collect(), associated_class: if f.lambda >= 0.5 { first_class.clone() } else { second_class.clone() }, explained_variance: f.lambda as f32, discriminability: (f.lambda - 0.5).abs() as f32 * 2.0 });
+                }
+                for (i, v) in values { epochs[i].features.csp_features = v; }
+                notes.push(format!("CSP: {} filter(s) fitted on {} epoch(s), 8-30 Hz; explained_variance is the filter's share of variance in {first_class}; the stored csp_features come from the all-trials fit and are not an accuracy measurement", filters.len(), all.len()));
+            }
+            Err(why) => notes.push(format!("CSP not computed: {why}")),
+        }
+    } else {
+        notes.push(format!("CSP not computed: it compares two classes and the cues state {}", classes.len()));
+    }
     let sr = { let mut f: Vec<i64> = chan.iter().map(|&i| rec.fs[i].round() as i64).collect(); f.sort(); f.dedup(); if f.len() > 1 { notes.push(format!("channels differ in sampling rate ({f:?} Hz): each is analysed at its own rate; sample_rate_hz is the first channel's")); } rec.fs[chan[0]].round() as u32 };
     let session_date = match &rec.src { Source::Edf(e) => Some(e.start.clone()).filter(|s| !s.trim().is_empty()), Source::Gdf(_) | Source::Bv(_) => None };
     Ok(BCIAnalysisResult {
         analysis_id: next_id(), source_description: format!("native read of {} ({} data channels, {:.1} s, {} marker(s))", p.path, chan.len(), rec.duration_s, markers.len()),
         session_duration_sec: rec.duration_s as f32, paradigm: Some(p.paradigm.clone()), electrode_count: chan.len() as u32, sample_rate_hz: sr,
-        motor_imagery_epochs: epochs, electrode_labels: labels, session_date, command_accuracy: accuracy, processing_notes: notes, ..Default::default()
+        motor_imagery_epochs: epochs, csp_components, electrode_labels: labels, session_date, command_accuracy: accuracy, processing_notes: notes, ..Default::default()
     })
 }
 

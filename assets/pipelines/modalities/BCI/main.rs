@@ -51,6 +51,7 @@ mod gdf; // 2026-12-16: the EEG crate's native GDF 2.x reader
 #[path = "../eeg/brainvision.rs"]
 #[allow(dead_code)]
 mod brainvision; // 2026-12-17: the EEG crate's native BrainVision reader
+mod csp; // 2026-12-17: common spatial patterns for two-class motor imagery
 mod bci_read; // 2026-12-16: Analyze over EEG with markers (markers -> epochs -> measured band power -> leave-one-out decode)
 #[path = "../../shared/stream_ui.rs"]
 mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
