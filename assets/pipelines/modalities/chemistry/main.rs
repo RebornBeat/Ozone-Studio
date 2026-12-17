@@ -1841,11 +1841,21 @@ async fn analyze_reaction(
             }
         }
     }
+    // 2026-12-16: the reaction CLASS (rule nominates, judge decides): when judging is asked, one of the declared classes is picked on the reaction SMILES and its computed reaction centres, then voted (site reaction_type).
+    // No pick, a pick off the list, or a NO leaves the class Unknown (a row goes to the review store); it is never guessed from the name.
+    let reaction_type = if judge_on {
+        let evidence = format!("reaction SMILES {reaction_smiles}; reaction centres (atoms whose bonds change): {} found; balanced: {is_balanced}", centres.len());
+        let variants = ["Substitution", "Addition", "Elimination", "Rearrangement", "Oxidation", "Reduction", "Condensation", "Hydrolysis", "Polymerization", "Isomerization", "Cyclization", "Coupling", "Protection", "Deprotection"];
+        match judge::pick_declared("reaction_type", &evidence, &variants, |p: String| model_call::ask("chemistry", "reaction_type", p, 20)).await {
+            Some(n) => serde_json::from_value::<ReactionType>(serde_json::json!(n)).unwrap_or(ReactionType::Unknown),
+            None => ReactionType::Unknown,
+        }
+    } else { ReactionType::Unknown };
     Ok(ReactionAnalysis {
         reaction_id: format!("rxn_{}", generate_graph_id()),
         reaction_smiles,
         reaction_name: None,
-        reaction_type: ReactionType::Unknown,
+        reaction_type,
         is_balanced,
         balanced_equation: balanced,
         atom_mapping: mapping,

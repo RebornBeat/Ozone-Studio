@@ -132,6 +132,9 @@ pub enum HyperspectralModalityAction {
         wavelengths_nm: Vec<f32>,
         context: MaterialContext,
         library: Option<Vec<Endmember>>,
+        /// 2026-12-16: judge the material CLASS of a model-named material (strength-N yes/no; the host sets it). A library match states its own class and is never voted.
+        #[serde(default)]
+        judge: bool,
     },
     /// Map chemical composition across a spatial extent
     MapChemistry {
@@ -2814,10 +2817,10 @@ impl PipelineExecutor {
                     }).collect();
                     Ok(HyperspectralModalityOutput { success: true, unmixing_result: Some(unmixed_maps), measured: Some(detail), ..Default::default() })
                 }
-                HyperspectralModalityAction::IdentifyMaterial { spectrum, wavelengths_nm, context, library } => {
+                HyperspectralModalityAction::IdentifyMaterial { spectrum, wavelengths_nm, context, library, judge } => {
                     let features = executor.infer_absorption_features(&spectrum, &wavelengths_nm).await;
 
-                    let material_name = if let Some(ref lib) = library {
+                    let (material_name, read_class): (String, Option<String>) = if let Some(ref lib) = library {
                         // Compute SAM match against library
                         lib.iter().filter_map(|em| {
                             let dot: f32 = spectrum.iter().zip(em.reflectance.iter()).map(|(a, b)| a * b).sum();
@@ -2825,11 +2828,12 @@ impl PipelineExecutor {
                             let mb: f32 = em.reflectance.iter().map(|v| v * v).sum::<f32>().sqrt();
                             // 2026-12-16: a zero-norm spectrum has NO spectral angle. It was scored 0.0, which is a perfect match, so an empty entry won every identification.
                             if !(ma >= 1e-8 && mb >= 1e-8 && dot.is_finite()) || em.reflectance.len() != spectrum.len() { return None; }
-                            Some(((dot / (ma * mb)).clamp(-1.0, 1.0).acos(), em.name.clone()))
+                            Some(((dot / (ma * mb)).clamp(-1.0, 1.0).acos(), em.name.clone(), em.material_class.clone()))
                         })
-                        .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                        .map(|(_, name)| name)
-                        .unwrap_or_else(|| "unidentified (no library entry has the spectrum's length and a non-zero norm)".to_string())
+                        .min_by(|(a, _, _), (b, _, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+                        // the matched entry STATES its class: it is read, not judged
+                        .map(|(_, name, class)| (name, Some(class)))
+                        .unwrap_or_else(|| ("unidentified (no library entry has the spectrum's length and a non-zero norm)".to_string(), None))
                     } else {
                         // LLM-based identification
                         let abs_summary: Vec<_> = features.iter().map(|f| serde_json::json!({
@@ -2843,8 +2847,23 @@ impl PipelineExecutor {
         Return ONLY the material name as a plain string, nothing else."#,
                             context, serde_json::to_string_pretty(&abs_summary).unwrap_or_default());
                         // 2026-12-01 (no silent default): a failed call was "Unknown" as if judged; now the name says the identification failed.
-                        executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await.map(|x| x.trim().to_string()).ok().filter(|x| !x.is_empty())
-                            .unwrap_or_else(|| "unidentified (the model call failed)".to_string())
+                        (executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await.map(|x| x.trim().to_string()).ok().filter(|x| !x.is_empty())
+                            .unwrap_or_else(|| "unidentified (the model call failed)".to_string()), None)
+                    };
+                    // 2026-12-16: the CLASS (rule nominates, judge decides): read from the library entry when one matched; otherwise, when judging is asked, one declared class is picked for the named material and voted (site material_class).
+                    // No pick or a NO leaves it Unknown (a row goes to the review store).
+                    let material_class = match read_class.filter(|c| !not_stated::is_unknown_label(c)) {
+                        // the library states a class as text: a declared class is read as it, any other stated text is kept as CustomMaterial (stated, not dropped)
+                        Some(c) => serde_json::from_value::<MaterialClass>(serde_json::json!(c.trim())).unwrap_or_else(|_| MaterialClass::CustomMaterial(c)),
+                        None if judge && !material_name.starts_with("unidentified") => {
+                            let evidence = format!("material named from its spectrum: {material_name}; {} absorption feature(s) measured", features.len());
+                            let variants = ["SilicateMinereal", "OxideMinereal", "CarbonateMinereal", "SulfateMinereal", "PhosphateMinereal", "ClayMineral", "Organic", "Vegetation", "Water", "Ice", "Snow", "Urban", "Soil", "Polymer", "Textile", "Metal", "Pharmaceutical", "Food"];
+                            match crate::judge::pick_declared("hyperspectral:material_class", &evidence, &variants, |p: String| async move { executor.llm_zero_shot(&p, 20).await.map_err(|e| e.to_string()) }).await {
+                                Some(n) => serde_json::from_value::<MaterialClass>(serde_json::json!(n)).unwrap_or(MaterialClass::Unknown),
+                                None => MaterialClass::Unknown,
+                            }
+                        }
+                        None => MaterialClass::Unknown,
                     };
 
                     Ok(HyperspectralModalityOutput {
@@ -2852,7 +2871,7 @@ impl PipelineExecutor {
                         material_identification: Some(MaterialComponent {
                             material_id: executor.generate_id(),
                             name: material_name,
-                            material_class: MaterialClass::Unknown,
+                            material_class,
                             abundance_fraction: None, pixel_count: 1,
                             key_absorption_features: features,
                             ..Default::default()
