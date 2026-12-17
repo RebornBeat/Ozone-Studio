@@ -115,9 +115,24 @@ export async function crosslink(input) {
   const edges = []; const rule = typedRule(A.g, B.g);
   const rejected = [], unjudged = []; let yes = 0;
   const judge = input.judge !== false;   // default ON; `judge:false` records the nominations unjudged (marked), for an offline run
+  // A handle shared by many records on both sides nominates n x m pairs. They are searched by halves: a part is set aside only when the judge unanimously confirms
+  // that nothing in one list is the same thing as anything in the other; otherwise the larger list is halved, down to single pairs, which get the vote below.
+  const pairsToJudge = async (h, na, nb) => {
+    if (!judge || na.length * nb.length <= 4) return na.flatMap((x) => nb.map((y) => [x, y]));
+    const out = [], open = [[na, nb]];
+    while (open.length) {
+      const [xs, ys] = open.pop();
+      if (xs.length === 1 && ys.length === 1) { out.push([xs[0], ys[0]]); continue; }
+      const none = await judgeLink("identity_equivalence", `Is it true that NO record in list A names the same real-world thing as ANY record in list B? They were nominated because all of them carry the exact handle "${h}".`, `A:\n${xs.map((x) => brief(x, A.g)).join("\n")}\nB:\n${ys.map((y) => brief(y, B.g)).join("\n")}`);
+      if (none.judged && none.yes) { rejected.push({ handle: h, a: `${xs.length} record(s)`, b: `${ys.length} record(s)` }); continue; }
+      if (xs.length >= ys.length) { const m = xs.length >> 1; open.push([xs.slice(0, m), ys], [xs.slice(m), ys]); }
+      else { const m = ys.length >> 1; open.push([xs, ys.slice(0, m)], [xs, ys.slice(m)]); }
+    }
+    return out;
+  };
   for (const [h, na] of ha.m) {
     const nb = hb.m.get(h); if (!nb) continue;
-    for (const x of na) for (const y of nb) {
+    for (const [x, y] of await pairsToJudge(h, na, nb)) {
       let verdict = { judged: false, why: "judge switched off by the caller" };
       if (judge) {
         const site = rule ? "relationship_judgement" : "identity_equivalence";

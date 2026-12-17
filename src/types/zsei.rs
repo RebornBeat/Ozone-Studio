@@ -211,6 +211,9 @@ pub enum ZSEIQuery {
     // Write Operations
     CreateContainer { parent_id: ContainerID, container: Container },
     UpdateContainer { container_id: ContainerID, updates: ContainerUpdate },
+    /// Append one relationship to a container unless it already has one of that type to that target. Applied inside the store's write lock: a caller
+    /// that read the context, added to it and wrote it back could lose an edge another writer added in between.
+    AddRelationship { container_id: ContainerID, relation: super::container::Relation },
     DeleteContainer { container_id: ContainerID },
     /// Re-parent a container (ported 2026-11-26 from the removed ZSEIWrite pipeline 4, which wrote container files directly beside the host
     /// store). Refuses the root (0), itself, a parent that does not exist, and any move that would make a cycle.

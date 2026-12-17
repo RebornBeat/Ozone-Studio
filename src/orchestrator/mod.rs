@@ -1606,6 +1606,16 @@ pub trait StoreAccess: Send + Sync {
         container: serde_json::Value,
     ) -> Result<u64, String>;
 
+    /// Append one relationship to a container. The real store does it inside its write lock (adapters.rs); this default is for stores without that query.
+    async fn add_relationship(&self, container_id: u64, relation: serde_json::Value) -> Result<(), String> {
+        let container = self.get_container(container_id).await?.ok_or_else(|| format!("container {container_id} not found"))?;
+        let mut context = container["local_state"]["context"].clone();
+        let mut relationships = context["relationships"].as_array().cloned().unwrap_or_default();
+        relationships.push(relation);
+        context["relationships"] = serde_json::Value::Array(relationships);
+        self.update_container(container_id, serde_json::json!({ "metadata": null, "context": context, "storage": null, "hints": null })).await
+    }
+
     /// Update a container
     async fn update_container(
         &self,

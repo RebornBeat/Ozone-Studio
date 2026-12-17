@@ -157,6 +157,7 @@ impl ZSEI {
         // knows its target — grab it before `query` is consumed.
         let query_target_id = match &query {
             ZSEIQuery::UpdateContainer { container_id, .. } => Some(*container_id),
+            ZSEIQuery::AddRelationship { container_id, .. } => Some(*container_id),
             ZSEIQuery::DeleteContainer { container_id } => Some(*container_id),
             ZSEIQuery::MoveContainer { container_id, .. } => Some(*container_id),
             _ => None,
@@ -172,6 +173,7 @@ impl ZSEI {
         // has a real pre-write snapshot the periodic check can verify.
         match &query {
             ZSEIQuery::UpdateContainer { container_id, .. }
+            | ZSEIQuery::AddRelationship { container_id, .. }
             | ZSEIQuery::DeleteContainer { container_id }
             | ZSEIQuery::MoveContainer { container_id, .. } => {
                 self.pre_write_snapshot(*container_id).await;
@@ -295,7 +297,7 @@ impl ZSEI {
                 container.local_state.metadata.container_type.display_name().to_string(),
                 container.local_state.context.keywords.clone(),
             ),
-            ZSEIQuery::UpdateContainer { container_id, .. } => {
+            ZSEIQuery::UpdateContainer { container_id, .. } | ZSEIQuery::AddRelationship { container_id, .. } => {
                 ("updated", *container_id, ContainerType::default().display_name().to_string(), Vec::new())
             }
             ZSEIQuery::MoveContainer { container_id, .. } => {

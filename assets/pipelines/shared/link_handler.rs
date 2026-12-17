@@ -67,34 +67,24 @@ where
         .cloned()
         .ok_or_else(|| format!("Container {} has no local_state.context", container_id))?;
 
-    let mut relationships: Vec<Value> = context
+    let already_linked = context
         .get("relationships")
         .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let already_linked = relationships.iter().any(|r| {
-        r.get("target_id").and_then(|v| v.as_u64()) == Some(target_id)
-            && r.get("relation_type").and_then(|v| v.as_str()) == Some(LINK_RELATION_TYPE)
-            && r.get("discovered_via").and_then(|v| v.as_str()) == Some(LINK_DISCOVERED_VIA)
-    });
+        .map_or(false, |rs| {
+            rs.iter().any(|r| {
+                r.get("target_id").and_then(|v| v.as_u64()) == Some(target_id)
+                    && r.get("relation_type").and_then(|v| v.as_str()) == Some(LINK_RELATION_TYPE)
+            })
+        });
     if already_linked {
         return Ok(false);
     }
 
-    relationships.push(json!({
-        "target_id": target_id,
-        "relation_type": LINK_RELATION_TYPE,
-        // 2026-11-27: "confidence": 1.0 removed — the host retired Relation.confidence (a relationship is present or absent)
-        "discovered_via": LINK_DISCOVERED_VIA
-    }));
-    let mut context_updated = context.clone();
-    context_updated["relationships"] = Value::Array(relationships);
-
+    // appended inside the store's write lock (2026-12-17): reading the context and writing it back whole could lose an edge another writer added in between
     zsei_query(json!({
-        "UpdateContainer": {
+        "AddRelationship": {
             "container_id": container_id,
-            "updates": { "metadata": null, "context": context_updated, "storage": null, "hints": null }
+            "relation": { "target_id": target_id, "relation_type": LINK_RELATION_TYPE, "discovered_via": LINK_DISCOVERED_VIA }
         }
     }))
     .await?;

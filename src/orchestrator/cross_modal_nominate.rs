@@ -505,17 +505,10 @@ pub(crate) async fn ensure_link(store: &dyn super::StoreAccess, a: u64, b: u64, 
     let mut added = false;
     for (from, to) in [(a, b), (b, a)] {
         let container = store.get_container(from).await?.ok_or_else(|| format!("container {from} not found"))?;
-        let mut context = container["local_state"]["context"].clone();
-        if !context.is_object() {
-            return Err(format!("container {from} has no local_state.context"));
-        }
         if related_ids(&container).contains(&to) {
             continue;
         }
-        let mut relationships = context["relationships"].as_array().cloned().unwrap_or_default();
-        relationships.push(serde_json::json!({ "target_id": to, "relation_type": "RelatedTo", "discovered_via": discovered_via }));
-        context["relationships"] = Value::Array(relationships);
-        store.update_container(from, serde_json::json!({ "metadata": null, "context": context, "storage": null, "hints": null })).await?;
+        store.add_relationship(from, serde_json::json!({ "target_id": to, "relation_type": "RelatedTo", "discovered_via": discovered_via })).await?;
         added = true;
     }
     Ok(added)

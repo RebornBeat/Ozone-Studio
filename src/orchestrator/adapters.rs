@@ -441,6 +441,12 @@ impl super::StoreAccess for ZseiStoreAdapter {
         }
     }
 
+    async fn add_relationship(&self, container_id: u64, relation: serde_json::Value) -> Result<(), String> {
+        let relation: crate::types::container::Relation = serde_json::from_value(relation).map_err(|e| e.to_string())?;
+        let zsei = self.zsei.read().await;
+        zsei.query(ZSEIQuery::AddRelationship { container_id, relation }).await.map(|_| ()).map_err(|e| e.to_string())
+    }
+
     async fn update_container(
         &self,
         container_id: u64,

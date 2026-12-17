@@ -246,6 +246,18 @@ impl QueryProcessor {
                 self.update_container(storage, container_id, updates)?;
                 Ok(ZSEIQueryResult::Success)
             }
+            ZSEIQuery::AddRelationship { container_id, relation } => {
+                let container = storage.load(container_id)?
+                    .ok_or_else(|| crate::types::OzoneError::NotFound(format!("Container {} not found", container_id)))?;
+                let mut context = container.local_state.context;
+                let kind = serde_json::to_value(&relation.relation_type).ok();
+                let present = context.relationships.iter().any(|r| r.target_id == relation.target_id && serde_json::to_value(&r.relation_type).ok() == kind);
+                if !present {
+                    context.relationships.push(relation);
+                    self.update_container(storage, container_id, crate::types::zsei::ContainerUpdate { metadata: None, context: Some(context), storage: None, hints: None })?;
+                }
+                Ok(ZSEIQueryResult::Success)
+            }
             
             ZSEIQuery::DeleteContainer { container_id } => {
                 self.delete_container(storage, container_id)?;
