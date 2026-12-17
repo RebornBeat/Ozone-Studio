@@ -141,3 +141,7 @@ STILL OPEN, editable now: the remaining rows of CALL_SITE_DISPOSITION_WORKLIST s
 STILL OPEN, needs a file or a specification: JSF, CST, GRASP, HFSS, NEC2 readers (no held file to check against) | XTF bathymetry packets (record layout unverified) | Crippen H2 rows (the paper).
 STILL OPEN, needs the rebuild or the running host: the guarded rebuild + tests | all calibration in section 3 | node-type value review on real graphs | 11 quinoid and 9 organometallic chemistry cases.
 KEPT ON PURPOSE: the unreachable fabricated bodies in eeg/main.rs stay until their replacement has been built, run and gated (legacy-until-transferred doctrine).
+
+### Also closed later on 2026-12-17 (same conditions: committed, not parsed / built / tested)
+Text <-> modality links (phases A and B) take the same nominate-and-judge gate as phase C | unmeasured self-awareness efficiency and capability strengths are absent; self-model values count once | IMU body model and haptic sensor geometry readable from a JSON file | BCI ERSP against a stated baseline window. GeoTIFF elevation reading already existed (dem::parse_geotiff, uncompressed).
+STILL OPEN, editable, after these: call-site worklist section B rows without a recorded disposition | KMALL sounding decode | BrainVision Analyzer files | BCI CSP, and P300 / SSVEP run from a file (the actions exist on arrays) | CAD joint geometry from the kinematics link | per-pair cross-modal nominators beyond shared keywords | UI / walk animations / deployment guides.
