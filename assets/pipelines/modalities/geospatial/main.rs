@@ -737,6 +737,7 @@ pub enum GeoNodeType {
     #[default] GeoScene,            // root
     LocationNode,                   // point location
     RegionNode,                     // polygon region
+    FeatureNode,                    // one source feature that owns several polygon parts
     RouteNode,                      // linear route/road/path
     BoundaryNode,                   // boundary line
     POINode,                        // point of interest
@@ -1724,6 +1725,29 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         (r.region_id, rid)
     }).collect();
 
+    // MULTI-PART FEATURES (2026-12-17, call-site row 164): one node per source feature with several polygons, owning its parts. A value the source states for the whole feature (population) is stated here.
+    {
+        let mut features: std::collections::BTreeMap<String, Vec<usize>> = std::collections::BTreeMap::new();
+        for (i, r) in analysis.regions.iter().enumerate() {
+            if let Some(key) = r.properties.get("ozone:feature").and_then(|v| v.as_str()) { features.entry(key.to_string()).or_default().push(i); }
+        }
+        for (key, members) in features {
+            let parts: Vec<&GeoRegion> = members.iter().map(|&i| &analysis.regions[i]).collect();
+            let name = parts.iter().find_map(|r| r.name.clone());
+            let area: f64 = parts.iter().map(|r| r.area_km2).sum();
+            let population = parts.iter().find_map(|r| r.population);
+            let fid = node_id;
+            nodes.push(GeoGraphNode { node_id: fid, node_type: GeoNodeType::FeatureNode,
+                content: format!("Feature [{}]: {} parts, area={:.2}km²{}", name.as_deref().unwrap_or("unnamed"), parts.len(), area, population.map(|p| format!(", population {p} (stated for the whole feature)")).unwrap_or_default()),
+                name: name.clone(), area_km2: Some(area),
+                materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Feature/{}", project_id, graph_id, key)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: { let mut kw = vec!["feature".to_string()]; if let Some(n) = &name { kw.push(n.to_lowercase()); } kw }, hotness_score: 0.0, ..Default::default() });
+            edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: fid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1; node_id += 1;
+            for &m in &members { if let Some(&(_, rn)) = region_node_ids.get(m) { edges.push(GeoGraphEdge { edge_id, from_node: rn, to_node: fid, edge_type: GeoEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; } }
+        }
+    }
+
     // TOPOLOGY (2026-12-15; it was one loose record): a summary node with the counts, and one node per connected group of neighbouring regions (a continent, an island group)
     // holding its member regions, grouped from the neighbour pairs the file's boundaries state
     if let Some(topo) = analysis.topology.as_ref() {
@@ -2631,11 +2655,17 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                             let population = ["population", "POP_EST", "pop_est", "POPULATION"].iter().find_map(|k| props.get(*k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))).filter(|v| *v >= 0.0).map(|v| v as u64);
                             let area_of = |pl: &Vec<Vec<[f64; 2]>>| pl.first().map(|r| geodesy::ring_area_m2(r).abs()).unwrap_or(0.0);
                             let largest = polys.iter().enumerate().max_by(|a, b| area_of(a.1).total_cmp(&area_of(b.1))).map(|x| x.0);
+                            // call-site row 164 (2026-12-17): the parts of one multi-part feature say which feature they belong to; create_graph builds the feature node that owns them
+                            let mut part_props = props.clone();
+                            if polys.len() > 1 {
+                                part_props.insert("ozone:feature".to_string(), serde_json::json!(format!("{}#{}", f["id"].as_str().unwrap_or(""), res.regions.len())));
+                                part_props.insert("ozone:feature_parts".to_string(), serde_json::json!(polys.len()));
+                            }
                             for (part, pl) in polys.iter().enumerate() { if pl.is_empty() { continue; } for p in &pl[0] { seen(p); }
                                 if let Err(why) = geodesy::polygon_validity(pl) { invalid.push(format!("{}: {why}", name.clone().unwrap_or_else(|| "(unnamed)".into()))); }
                                 let area = (geodesy::ring_area_m2(&pl[0]) - pl[1..].iter().map(|h| geodesy::ring_area_m2(h)).sum::<f64>()).abs();
                                 let c = geodesy::centroid(&[pl.clone()]).map(|c| gp(&c)).unwrap_or_default();
-                                res.regions.push(GeoRegion { region_id: executor.generate_id(), name: name.clone(), polygon: GeoPolygon { exterior: pl[0].iter().map(|p| gp(p)).collect(), holes: pl[1..].iter().map(|h| h.iter().map(|p| gp(p)).collect()).collect(), area_m2: area, perimeter_m: geodesy::path_length_m(&pl[0], &mut fallbacks) + pl[1..].iter().map(|h| geodesy::path_length_m(h, &mut fallbacks)).sum::<f64>(), centroid: c }, area_km2: area / 1e6, population: population.filter(|_| Some(part) == largest), properties: props.clone(), ..Default::default() }); } }
+                                res.regions.push(GeoRegion { region_id: executor.generate_id(), name: name.clone(), polygon: GeoPolygon { exterior: pl[0].iter().map(|p| gp(p)).collect(), holes: pl[1..].iter().map(|h| h.iter().map(|p| gp(p)).collect()).collect(), area_m2: area, perimeter_m: geodesy::path_length_m(&pl[0], &mut fallbacks) + pl[1..].iter().map(|h| geodesy::path_length_m(h, &mut fallbacks)).sum::<f64>(), centroid: c }, area_km2: area / 1e6, population: population.filter(|_| Some(part) == largest), properties: part_props.clone(), ..Default::default() }); } }
                         // 2026-11-27: a feature WITHOUT geometry (OSM way with nodes outside the extract, a membership-only relation, a null shape) is
                         // reported with its id, name and the reader's reason — it was folded into "type '' is not mapped"
                         "" => invalid.push(format!("{} ({}): no geometry — {}", f["id"].as_str().unwrap_or("(no id)"), name.clone().unwrap_or_else(|| "(unnamed)".into()), f["geometry_absent"].as_str().unwrap_or("the source gave none"))),
