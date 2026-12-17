@@ -34,7 +34,7 @@ Pipeline ids: text 100, code 101, image 102, audio 103, video 104, math 105, che
 2. Call MCP `context_summary`. Stale claims from dead agents are normal; a LIVE claim by someone else is not yours to edit.
 3. `git log --oneline -40` and `git status`. If commits appear that nobody told you about, check for a second session before editing (it has happened).
 4. Read the operator's latest message for the regime. Unless they have lifted it, the regime in 0.4 applies.
-5. Read 0.12 (final handoff: what to do first) and 0.11 (context overflow and AMT re-expansion). Then 0.7 and 0.7b (what is fixed, what is not), then 0.8 (open work).
+5. Read **0.13 first** (final review: the three things that do not take effect, and the order of work), then 0.12 (final handoff) and 0.11 (context overflow and AMT re-expansion). Then 0.7 and 0.7b (what is fixed, what is not), then 0.8 (open work).
 
 ### 0.4 How the operator wants you to work
 - **Edits only** until they say "rebuild": no builds, no tests, no parse checks (not even `rustfmt --check`). **No forks or subagents** unless they tell you to.
@@ -85,7 +85,7 @@ All of the following was edited and committed later on 2026-12-17 (commits `1665
 Also done in the same run:
 - **AMT no longer deletes.** A low-evidence branch a judge takes out of the active plan is archived whole with its details (`set_aside_branches`), written into the AMT root's metadata, shown to the blueprint drafter, and restored automatically if a later pass discovers it again. The 50-pair stop on branch cross-referencing and the 6-neighbour cut in knowledge enrichment are removed.
 - **Node-to-node links.** After two graphs are judged linked, a worker finds which nodes are the same thing or about each other (bisection, unanimous YES to link), stores them in `<data_dir>/graph_links/<graph id>.json` on both sides, and span-out shows them with the graph (`cross_modal_nodes.rs`).
-- **Text's six unbuilt node types are built:** Chunk, ChunkReference, TrueTextSpan, FileReference from data already held; SupplementarySection and InferredConcept by judge (`text/main.rs::draw_document_parts`).
+- **Text's six unbuilt node types are written:** Chunk, ChunkReference, TrueTextSpan, FileReference from data already held; SupplementarySection and InferredConcept by judge (`text/main.rs::draw_document_parts`). **Only FileReference is produced today: the host sends no chunks. See 0.13 A.**
 
 ### 0.7b Found by tracing context overflow and re-expansion (2026-12-17, evening)
 The five findings are in 0.11. Fix status is updated here as each is done.
@@ -139,7 +139,7 @@ Measure every judge site on known answers, weakest model included (`docs/CALIBRA
 - Work in small commits with messages that say what changed and that it is unbuilt.
 
 ### 0.10 Direct answers to the questions the operator asks most
-- *Were all node types captured?* All but seven 3D types have code that builds them (0.8 A2 says what each of the seven needs). "Has a construction site" is still not "appears in a real graph"; only real graphs after the rebuild show that.
+- *Were all node types captured?* Not in a real run yet: text's sentence-level and grammar nodes are written but the host does not pass the data that produces them (0.13 A). Otherwise all but seven 3D types have code that builds them (0.8 A2 says what each of the seven needs). "Has a construction site" is still not "appears in a real graph"; only real graphs after the rebuild show that.
 - *Was everything captured to expand intelligence?* The largest known gaps by editing are now written (graph content for the judge, all graphs paired, node-to-node links, no first-NO stop, no AMT deletion). What remains is in 0.8 A.
 - *Were all call-site rows reviewed?* All have a recorded decision. Not all were re-verified in code (0.8 A4).
 - *Why is there AMT pruning?* There is not, any more. See 0.5 point 8 and 0.7.
@@ -199,6 +199,59 @@ Status of each is in 0.7b.
 - A gate that decides whether a mechanism runs (`if field.is_empty() { return }`) needs its producer checked: grep for who WRITES the field. A mechanism with no producer looks finished and does nothing.
 - Give a judge the thing it is judging. A review of a step's work must see the step's output.
 - Anything that can create more work needs a novelty test, not a round cap.
+
+### 0.13 Final review sweep (2026-12-17, last session): READ THIS BEFORE 0.12
+The last thing done: a read-only sweep asking three questions. Did every edit land? Did every crashed patch get redone? Does anything actually call what was written?
+
+#### Results
+- **Every claimed change is in the tree.** 40 changes from the last day were checked by a marker in the source: all 40 present. Tree clean at `4cbb902`.
+- **Every crashed patch was redone.** Five patch scripts crashed between 12-16 and 12-17 (BCI session fields, removal of the unknown-scrub module, alternate spellings of grammar type names, the 158 grammar definitions, the network segment-type site). Each was checked individually: all five are completed in the tree. **No lost edits are known.**
+- **Three things were written but do not take effect as reported.** They are below, most important first.
+
+#### A. Text's sentence and grammar capture does not reach the stored graph. HIGHEST PRIORITY.
+- **What is true:** `text/main.rs::create_graph` builds Sentence, Paragraph, grammar subject / verb / object, the grammar-tree constituents, coreference edges, modality-reference nodes, and (new) Chunk, ChunkReference, TrueTextSpan **only from its `chunks` argument**. SupplementarySection and InferredConcept return early when there are no sentences (`~10612`).
+- **What the host does:** all three places that build a text `CreateGraph` payload send no `chunks` (`graphs.rs:~289` prompt graph, `file_reader.rs:~130` attached and linked files, `chat_store.rs:~343` chat). The host passes `state.processed_chunks` only to `ReconstructFromChunks` (`mod.rs:~2552`).
+- **So:** a text graph made by a real run has document, sections, entities, topics, keywords, and (new) a FileReference. Of the six text node types reported as built, **only FileReference will appear.** The grammar work from earlier in the week does not appear either.
+- **Why it matters most:** text capture is the leverage for everything else (0.5 point 5): cross-modal judging is shown graph nodes, node-to-node linking matches sentences to parts, search and span-out traverse them. All of that is running on a thin text graph until this is connected.
+- **Correct approach:**
+  1. Prompt graph (stage 4b): send `"chunks": state.processed_chunks` in the text `CreateGraph`. Check first that the host's smaller `ProcessedChunk` / sentence structs carry what `create_graph` reads (there are `#[serde(default)]`s for the gap, and the text crate's sentence nodes need positions and grammar nodes); if not, have the text pipeline produce the chunks and pass its output through unchanged.
+  2. Files: run the same chunk extraction on a text file's content before its `CreateGraph`, in the one shared file reader so walks and linked files behave the same.
+  3. Chat: decide whether chat turns get sentence-level graphs; same mechanism if yes.
+  4. Add the test that was missing: build a text graph through the HOST payload and assert it contains Sentence nodes. A unit test of `create_graph` with hand-made chunks passes today and proves nothing.
+  5. Expect model cost to rise substantially once this is on. That is intended. Measure it.
+
+#### B. The "no hang without a model" fix does not hold for kinematics or text on the host route
+- The kinematics link-length votes were put behind a `judge` flag, but 121 was added to the host's judged `CreateGraph` list in the same change, so the host turns them on for every kinematics graph. 100 (text) was added to that list too.
+- A vote retries until a model answers, so with no model reachable these graph creations wait, inside file processing or stage 4b.
+- **Correct approach:** split graph creation from graph enrichment. `CreateGraph` commits the structural graph with no votes and returns. Judged nodes and fields are added by a resumable worker afterwards, the pattern already used for cross-modal judging (`cross_modal_nominate.rs::spawn_worker`). Do not fix it with a timeout: a failed vote must never count as a NO.
+
+#### C. Set-aside AMT branches do not survive a pause and resume as restorable
+- `run_checkpoint.rs` stores `walk_expansion` but not `set_aside_branches` or `restored_branches`. The branches are still in the AMT root's metadata, so nothing is deleted, but after a resume the automatic restore-on-rediscovery has nothing to match against.
+- **Correct approach:** add both to the checkpoint with `#[serde(default)]`, or rebuild them on resume from the AMT root's `set_aside_branches` metadata. Test: set aside, pause, resume, rediscover, assert restored with its details.
+
+#### Standing concerns, in order of how much they could hurt
+1. **Nothing has compiled.** Everything else is secondary to the first rebuild.
+2. **Re-expansion has never run.** Too many appended steps is the risk. Improve the vote's evidence; no round cap.
+3. **Cost.** Whole files and whole earlier outputs go to every step; windowing multiplies calls; pair judging grows with the square of a project's graphs. Measure before optimizing, and optimize by selection that a judge approves, never by cutting.
+4. **A windowed step carries its work in window/4.** Test with an answer that needs a fact from part 1.
+5. **Node links are computed once per pair** and are found through `OZONE_ZSEI_DATA_DIR`. Graph growth is not picked up; a non-default data dir without the variable hides them.
+6. **The judges are unmeasured.** Every yes/no site is a hypothesis until it has been run against known answers, weakest model included.
+
+#### Insights from the whole stretch, for whoever continues
+1. **"Written" is four claims, check all four:** it is in the tree; it compiles; something calls it with the data it needs; the result is read by something. This sweep's main finding passed the first and failed the third. The re-expansion bug failed the third. The source-graph bug would have failed at runtime between the third and fourth.
+2. **Verify through the real entry point.** Unit tests that construct the input by hand hide a missing producer every time.
+3. **A patch script that asserts can die halfway.** After any multi-edit script, confirm the last edit in it landed, and search for the traceback before assuming.
+4. **Silent loss has one shape** (did not fit, did not match, was not passed along) **and one fix** (keep it, split it, pass it on, let a judge who can see it decide).
+5. **More to read -> window. More to do -> re-expand. More to decide -> ask per part and combine so that a block in any part blocks. More to judge later -> a resumable worker, not the critical path.**
+6. **Report what was verified, at the strength it was verified.** "Built" has been read as "works" more than once. Say "written, unrun" until it has run.
+
+#### Order of work for the next session
+1. Rebuild (when the operator says so), host first, data backed up.
+2. A: connect chunks to text graph creation.
+3. B: split graph creation from judged enrichment.
+4. C: set-aside branches into the checkpoint.
+5. One small real task end to end; read the resulting graphs and count the model calls.
+6. Calibrate the judges. Then the remaining items in 0.12 and 0.8.
 
 ### 0.12 Final handoff, end of 2026-12-17: everything known that is not yet right
 The last session ended here. This is the complete list of what its author knew or suspected at the end, beyond what is already in 0.7, 0.7b and 0.8. **Nothing below has been observed running; these come from reading code.**
@@ -483,3 +536,4 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-17 (after the fixes): section 0 updated: doctrine 0.5.8 (archive, never delete), 0.7 rewritten as defect -> what was done, open work and answers updated.
 2026-12-17 (evening): added 0.11 (context overflow, span-out, fan-out, search and AMT re-expansion: the model, how the parts connect, termination, five findings from tracing the code) and 0.7b (their fix status). Written before the fixes, by operator order.
 2026-12-17 (final): added 0.12, the closing handoff: first steps, suspected problems in the newest work, what is not started, insights.
+2026-12-17 (final review sweep): added 0.13: all 40 checked changes present, all five crashed patches redone, three items that do not take effect (text chunks not passed, judged CreateGraph on the host route, set-aside not checkpointed) with the correct approach for each, standing concerns, insights, order of work. Corrected 0.7 and 0.10 where they overstated.
