@@ -3258,11 +3258,19 @@ Return JSON:
             }
         }
 
-        // Methodology rules (every methodology, was take(4)) and the whole
-        // request (was a 600-char cut) are sized against the window; cuts
-        // are recorded.
-        let methods_render =
-            super::amt::render_within_window(state, "gate_methodologies", 8, methods_render);
+        // Methodology rules are never trimmed for the gate (2026-12-17): over their window share they are judged in parts, like the AMT. A gate cannot hold a plan to a rule it was not shown.
+        let method_spans: Vec<String> = {
+            let w = state.model_context_limit as usize;
+            if w > 0 && crate::context_budget::estimate_tokens(&methods_render) > (w / 8).max(1) {
+                super::amt::split_into_line_spans(&methods_render, (w / 8).max(1), false, "methodology rules")
+            } else {
+                vec![methods_render.clone()]
+            }
+        };
+        if method_spans.len() > 1 {
+            super::amt::record_intent_event(state, "gate_methodology_spans", serde_json::json!({ "spans": method_spans.len() }));
+        }
+        let methods_render = method_spans.first().cloned().unwrap_or_default();
         // E9 §8 (2026-12-01): the gate never judges a partial request — whole; an over-share request is RECORDED, not trimmed.
         let request_text = state.cleaned_prompt.clone();
         {
@@ -3314,6 +3322,24 @@ Return JSON:
                 .collect()
         } else {
             vec![input.clone()]
+        };
+        // every part of the rules against every part of the plan
+        let gate_inputs: Vec<serde_json::Value> = if method_spans.len() > 1 {
+            gate_inputs
+                .into_iter()
+                .flat_map(|input| {
+                    let shown = methods_render.clone();
+                    method_spans.iter().map(move |rules| {
+                        let mut v = input.clone();
+                        if let Some(ts) = v.get("task_summary").and_then(|t| t.as_str()).map(|t| t.replacen(&shown, rules, 1)) {
+                            v["task_summary"] = serde_json::json!(ts);
+                        }
+                        v
+                    }).collect::<Vec<_>>()
+                })
+                .collect()
+        } else {
+            gate_inputs
         };
         let span_count = gate_inputs.len();
         let mut span_results: Vec<serde_json::Value> = Vec::with_capacity(span_count);
