@@ -4459,7 +4459,7 @@ fn parse_cli_input() -> Result<Value, String> {
 #[tokio::main]
 async fn main() {
     // graph-first editing, shared by every modality (shared/source_graph.rs)
-    if source_graph::intercept("math", source_graph::record_starts) {
+    if source_graph::intercept_judged("math", source_graph::record_starts, judge::confirm_blocking) {
         return;
     }
     let input: Value = match parse_cli_input() {

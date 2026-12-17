@@ -2712,7 +2712,7 @@ fn generate_graph_id() -> u64 {
 #[tokio::main]
 async fn main() {
     // graph-first editing, shared by every modality (shared/source_graph.rs)
-    if source_graph::intercept("chemistry", source_graph::record_starts) {
+    if source_graph::intercept_judged("chemistry", source_graph::record_starts, judge::confirm_blocking) {
         return;
     }
     let args: Vec<String> = env::args().collect();

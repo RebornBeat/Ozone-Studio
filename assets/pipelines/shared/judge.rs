@@ -136,6 +136,30 @@ where
     filled
 }
 
+/// The same vote for a caller that is not async (the source-edit interceptor runs before some crates build their runtime, and inside it in others): runs on its own thread and runtime, asking through pipeline 9.
+/// A runtime that cannot start or a call that fails is a NO, recorded like any other.
+pub fn confirm_blocking(modality: &str, question: String) -> bool {
+    let site = format!("{modality}:affected_part");
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return false };
+        rt.block_on(async {
+            let ask = |prompt: String| {
+                let site = site.clone();
+                async move {
+                    let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
+                    let input = serde_json::json!({ "action": "Prompt", "call_site": site, "prompt": prompt, "max_tokens": 20, "temperature": 0.0 }).to_string();
+                    let out = std::process::Command::new(&path).arg("--input").arg(input).output().map_err(|e| e.to_string())?;
+                    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+                    v["response"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.to_string()).ok_or_else(|| "prompt pipeline returned no response".to_string())
+                }
+            };
+            let yes = confirm(ask, &question, true).await;
+            let _ = verdict_record(&site, "a whole-word mention nominated the part", &question, yes);
+            yes
+        })
+    }).join().unwrap_or(false)
+}
+
 /// The item of `items` whose `id_field` equals `id`, as JSON text: the evidence for a label on it.
 pub fn evidence_for<I: serde::Serialize>(items: &[I], id_field: &str, id: u64) -> Option<String> {
     items.iter().filter_map(|i| serde_json::to_value(i).ok()).find(|v| v.get(id_field).and_then(|x| x.as_u64()) == Some(id)).map(|v| v.to_string())

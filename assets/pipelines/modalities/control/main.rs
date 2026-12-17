@@ -5021,7 +5021,7 @@ fn loops_from_graph(graph: &ControlGraph) -> (Vec<StabilityRequest>, Vec<String>
 
 fn main() {
     // graph-first editing, shared by every modality (shared/source_graph.rs)
-    if source_graph::intercept("control", source_graph::record_starts) {
+    if source_graph::intercept_judged("control", source_graph::record_starts, judge::confirm_blocking) {
         return;
     }
     let args: Vec<String> = std::env::args().collect();
