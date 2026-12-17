@@ -110,6 +110,7 @@ pub enum HyperspectralModalityAction {
         method: UnmixingMethod,
         /// "first_derivative", "second_derivative" or "absorbance", applied to the pixel and every endmember before solving; absent = as given.
         /// The answer states which was used. (On measured plastic mixtures the derivative found far more trace material.)
+        /// "judged" (call-site row 133): one of the three, or none, is picked on the spectrum and the endmember names and put to the strength-N vote; no confirmed pick = as given.
         #[serde(default)]
         preprocessing: Option<String>,
         /// 2026-12-12: the scene the pixel belongs to ([band][line][sample]) — what VCA and NFINDR
@@ -2662,6 +2663,19 @@ impl PipelineExecutor {
                 }
 
                 HyperspectralModalityAction::UnmixPixel { mut pixel_spectrum, mut wavelengths_nm, mut endmember_library, method, preprocessing, mut scene_cube, endmember_count, vca_snr_db } => {
+                    let (preprocessing, preprocessing_basis): (Option<String>, String) = if preprocessing.as_deref() == Some("judged") {
+                        let finite: Vec<f32> = pixel_spectrum.iter().copied().filter(|v| v.is_finite()).collect();
+                        let evidence = format!("a pixel spectrum of {} bands from {:?} to {:?} nm, values {:?} to {:?}, to be unmixed against these endmembers: {}. first_derivative and second_derivative remove offset / slope and sharpen narrow absorption features (and amplify noise, and drop 7 bands at each end); absorbance suits mixing that is linear in absorbance and needs positive reflectance; as_given applies nothing", pixel_spectrum.len(), wavelengths_nm.first(), wavelengths_nm.last(), finite.iter().cloned().reduce(f32::min), finite.iter().cloned().reduce(f32::max), endmember_library.iter().map(|e| e.name.clone()).collect::<Vec<_>>().join(", "));
+                        let ex = &executor;
+                        match crate::judge::pick_declared("hyperspectral:unmix_preprocessing", &evidence, &["as_given", "first_derivative", "second_derivative", "absorbance"], |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await {
+                            Some(k) if k == "as_given" => (None, "judged: as given".to_string()),
+                            Some(k) => (Some(k.clone()), format!("judged: {k}")),
+                            None => (None, "judging was asked and no preprocessing was confirmed: as given".to_string()),
+                        }
+                    } else {
+                        let basis = if preprocessing.is_some() { "stated by the caller" } else { "none stated: as given" };
+                        (preprocessing, basis.to_string())
+                    };
                     if let Some(kind) = preprocessing.as_deref() {
                         if scene_cube.take().is_some() { return Ok(HyperspectralModalityOutput { success: false, error: Some("preprocessing is not applied to a scene: give endmembers, or no preprocessing".into()), ..Default::default() }); }
                         let apply = |v: &[f32]| preprocess(v, kind);
@@ -2795,6 +2809,8 @@ impl PipelineExecutor {
                     let detail = serde_json::json!({
                         "action": "UnmixPixel",
                         "method_requested": format!("{:?}", method),
+                        "preprocessing": preprocessing.clone().unwrap_or_else(|| "as_given".to_string()),
+                        "preprocessing_basis": preprocessing_basis,
                         "method_applied": if extraction.is_some() { format!("{method_applied} — run as the unmixing step after {:?} extraction", method) } else { method_applied },
                         "basis": basis,
                         "extraction": extraction,
