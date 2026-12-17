@@ -1218,7 +1218,7 @@ impl PipelineExecutor {
         // NOMINATION -> JUDGE (2026-12-16): the model proposes (`_proposed`), a strength-N yes/no decides; a NO leaves it unset.
         let proposed = self.identify_material_llm_proposed(analysis).await;
         let evidence = crate::judge::summary_of(analysis);
-        crate::judge::vote_labels("haptic:material", proposed, |x| Some((evidence.clone(), format!("material {} ({:?})", x.material_name, x.category))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
+        crate::judge::vote_labels("haptic:material", proposed, |x| Some((evidence.clone(), format!("material {} ({})", x.material_name, not_stated::shown(&x.category)))), |p: String| async move { self.llm_zero_shot(&p, 20).await }).await
     }
 
     async fn identify_material_llm_proposed(&self, analysis: &HapticAnalysisResult) -> Vec<MaterialCandidate> {
@@ -1233,7 +1233,7 @@ impl PipelineExecutor {
             "vibration_events_count": analysis.vibration_events.len(),
             "dominant_vibration_freq_hz": analysis.vibration_spectra.first().map(|s| s.peak_freq_hz),
             "slip_ratio": analysis.slip_ratio,
-            "texture_roughness_class": analysis.texture_classification.as_ref().map(|t| format!("{:?}", t.roughness_class)),
+            "texture_roughness_class": analysis.texture_classification.as_ref().filter(|t| not_stated::is_stated(&t.roughness_class)).map(|t| format!("{:?}", t.roughness_class)),
         });
 
         let prompt = format!(r#"
@@ -1261,9 +1261,12 @@ Return ONLY valid JSON array of material candidates (most likely first):
                     .unwrap_or_default()
                     .into_iter()
                     .enumerate()
-                    .map(|(i, v)| MaterialCandidate {
+                    .filter_map(|(_i, v)| {
+                        // 2026-12-16: a proposal that names no material is not a candidate (it used to become one called "Unknown")
+                        let name = v["material_name"].as_str().filter(|n| !not_stated::is_unknown_label(n))?.to_string();
+                        Some(MaterialCandidate {
                         candidate_id: self.generate_id(),
-                        material_name: v["material_name"].as_str().unwrap_or("Unknown").to_string(),
+                        material_name: name,
                         category: match v["category"].as_str().unwrap_or("Unknown") {
                             "Metal" => MaterialCategory::Metal, "Plastic" => MaterialCategory::Plastic,
                             "Rubber" => MaterialCategory::Rubber, "Foam" => MaterialCategory::Foam,
@@ -1280,7 +1283,7 @@ Return ONLY valid JSON array of material candidates (most likely first):
                         youngs_modulus_estimate_pa: v["youngs_modulus_estimate_pa"].as_f64(),
                         hardness_estimate_mpa: v["hardness_estimate_mpa"].as_f64().map(|v| v as f32),
                         roughness_estimate_ra_um: v["roughness_estimate_ra_um"].as_f64().map(|v| v as f32),
-                    })
+                    }) })
                     .collect()
             }
             Err(_) => vec![],
@@ -1400,12 +1403,14 @@ Return ONLY valid JSON:
         match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_object(&raw);
-                serde_json::from_str::<serde_json::Value>(&json_str).ok().map(|v| {
-                    TextureClassification {
+                serde_json::from_str::<serde_json::Value>(&json_str).ok().and_then(|v| {
+                    // 2026-12-16: a reply that names no material is no classification (it used to be one called "Unknown")
+                    let material = v["material_name"].as_str().filter(|n| !not_stated::is_unknown_label(n))?.to_string();
+                    Some(TextureClassification {
                         judgements: Vec::new(),
                         classification_id: self.generate_id(),
-                        material_name: v["material_name"].as_str().unwrap_or("Unknown").to_string(),
-                        surface_finish: v["surface_finish"].as_str().unwrap_or("Unknown").to_string(),
+                        material_name: material,
+                        surface_finish: v["surface_finish"].as_str().filter(|n| !not_stated::is_unknown_label(n)).unwrap_or("not stated").to_string(),
                         roughness_class: match v["roughness_class"].as_str().unwrap_or("Unknown") {
                             "VerySmooth"   => RoughnessClass::VerySmooth,
                             "Smooth"       => RoughnessClass::Smooth,
@@ -1429,7 +1434,7 @@ Return ONLY valid JSON:
                                 Some((name, score))
                             })
                             .collect(),
-                    }
+                    })
                 })
             }
             Err(_) => None,
@@ -2365,12 +2370,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let cgid = node_id;
         nodes.push(HapticGraphNode {
             node_id: cgid, node_type: HapticNodeType::ContactGeometryNode,
-            content: format!("ContactGeometry [{:?}]: area={:.1}mm² ellipse={}×{}mm",
-                cg.contact_type, cg.contact_area_mm2, cg.contact_ellipse_major_mm, cg.contact_ellipse_minor_mm),
+            content: format!("ContactGeometry [{}]: area={:.1}mm² ellipse={}×{}mm",
+                not_stated::shown(&cg.contact_type), cg.contact_area_mm2, cg.contact_ellipse_major_mm, cg.contact_ellipse_minor_mm),
             contact_area_mm2: Some(cg.contact_area_mm2), location_world: Some(cg.center_of_pressure),
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/ContactGeometry", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["contact-geometry".into(), format!("{:?}", cg.contact_type).to_lowercase()], hotness_score: 0.0, ..Default::default()
+            keywords: { let mut __kw: Vec<String> = vec!["contact-geometry".into()]; if not_stated::is_stated(&cg.contact_type) { __kw.push(format!("{:?}", cg.contact_type).to_lowercase()); } __kw }, hotness_score: 0.0, ..Default::default()
         });
         edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: cgid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;

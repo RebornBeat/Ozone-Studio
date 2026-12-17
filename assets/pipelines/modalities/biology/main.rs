@@ -3326,7 +3326,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             }
         }
         for c in &analysis.tissue_compartments {
-            let cn = new_node(&mut nodes, &mut node_id, BiologyNodeType::TissueCompartmentNode, format!("Compartment {} vascularity={:?}", c.name, c.vascularity), c.name.to_lowercase(), format!("Compartment/{}", c.compartment_id));
+            let cn = new_node(&mut nodes, &mut node_id, BiologyNodeType::TissueCompartmentNode, format!("Compartment {} vascularity={}", c.name, not_stated::shown(&c.vascularity)), c.name.to_lowercase(), format!("Compartment/{}", c.compartment_id));
             link(&mut edges, &mut edge_id, root_id, cn, BiologyEdgeType::Contains, "tissue compartment of the analysis");
             for name in &c.cell_types { if let Some(&ct) = cell_by_name.get(name) { link(&mut edges, &mut edge_id, ct, cn, BiologyEdgeType::LocatedIn, "listed among the compartment's cell types"); } }
         }

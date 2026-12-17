@@ -1681,12 +1681,13 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     let region_type_map: HashMap<u64, String> = region_type_classifications.into_iter().collect();
 
     let region_node_ids: Vec<(u64, u64)> = analysis.regions.iter().map(|r| {
-        let rtype = region_type_map.get(&r.region_id).cloned().unwrap_or_else(|| format!("{:?}", r.region_type));
+        // 2026-12-16: the voted type, else the type the source states, else ABSENT (it used to be the word "Unknown")
+        let rtype: Option<String> = region_type_map.get(&r.region_id).cloned().or_else(|| if not_stated::is_stated(&r.region_type) { Some(format!("{:?}", r.region_type)) } else { None });
         let rid = node_id;
         nodes.push(GeoGraphNode {
             node_id: rid, node_type: GeoNodeType::RegionNode,
-            content: format!("Region [{}]: {:?} area={:.2}km² pop={:?}",
-                r.name.as_deref().unwrap_or("unnamed"), rtype, r.area_km2, r.population),
+            content: format!("Region [{}]: {} area={:.2}km² pop={:?}",
+                r.name.as_deref().unwrap_or("unnamed"), rtype.as_deref().unwrap_or("type not stated"), r.area_km2, r.population),
             bounding_box: Some(GeoBoundingBox {
                 min_lon: r.polygon.exterior.iter().map(|p| p.lon).fold(f64::INFINITY, f64::min),
                 min_lat: r.polygon.exterior.iter().map(|p| p.lat).fold(f64::INFINITY, f64::min),
@@ -1695,15 +1696,15 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                 ..Default::default()
             }),
             area_km2: Some(r.area_km2),
-            region_type: Some(rtype.clone()),
+            region_type: rtype.clone(),
             admin_level: r.admin_level,
             name: r.name.clone(),
             point: Some(r.polygon.centroid.clone()),
             materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/Region/{}", project_id, graph_id, r.region_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["region".into(), rtype.to_lowercase()]; if let Some(ref name) = r.name { kw.push(name.to_lowercase()); } kw },
+            keywords: { let mut kw: Vec<String> = vec!["region".into()]; if let Some(t) = &rtype { kw.push(t.to_lowercase()); } if let Some(ref name) = r.name { kw.push(name.to_lowercase()); } kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("geographic region:{} type: {}", r.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), rtype)),   // 2026-12-16: an unnamed region is not named "unknown"
+            embedding_hint: Some(format!("geographic region:{} type: {}", r.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), rtype.as_deref().unwrap_or("not stated"))),   // 2026-12-16: an unnamed region is not named "unknown"
             // 2026-11-27: the FULL polygon (exterior + holes, GeoJSON) is kept on the node — the graph used to keep only a bbox + centroid (geometry stripped)
             attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "Polygon", "coordinates": std::iter::once(&r.polygon.exterior).chain(r.polygon.holes.iter()).map(|ring| ring.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()).collect::<Vec<_>>()}))]),
             ..Default::default()
@@ -2249,8 +2250,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             let Some((d, route)) = nearest else { continue };
             let (Some(pn), Some(rn)) = (by_path(&nodes, format!("/POI/{}", poi.poi_id)), by_path(&nodes, format!("/Route/{}", route.route_id))) else { continue };
             nominations.push((pn, rn, GeoEdgeType::OnRoute, "geo:on_route", "nearest route to the point", format!(
-                "Point of interest \"{}\" ({}) at lat {:.6}, lon {:.6}. Its nearest route is \"{}\" ({:?}, {:.0} m long), {:.1} m away. Is this point on that route (not merely near it)?",
-                poi.name, poi.poi_type, poi.point.lat, poi.point.lon, route.name.as_deref().unwrap_or("unnamed"), route.route_type, route.length_m, d)));
+                "Point of interest \"{}\" ({}) at lat {:.6}, lon {:.6}. Its nearest route is \"{}\" ({}, {:.0} m long), {:.1} m away. Is this point on that route (not merely near it)?",
+                poi.name, poi.poi_type, poi.point.lat, poi.point.lon, route.name.as_deref().unwrap_or("unnamed"), not_stated::shown(&route.route_type), route.length_m, d)));
         }
         for loc in &analysis.locations {
             let Some(name) = loc.name.as_ref() else { continue };
@@ -2511,7 +2512,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
             for f in &feats {
                 let geom = if f["type"] == "Feature" { &f["geometry"] } else { f }; let props = &f["properties"];
                 let name = ["NAME", "name", "ADMIN"].iter().find_map(|k| props.get(*k).and_then(|x| x.as_str())).unwrap_or("").to_string();
-                let gt = geom["type"].as_str().unwrap_or("Unknown").to_string();
+                let gt = geom["type"].as_str().unwrap_or("not stated").to_string();
                 let polys: Vec<Vec<Vec<[f64; 2]>>> = match gt.as_str() { "Polygon" => vec![geom["coordinates"].as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()], "MultiPolygon" => geom["coordinates"].as_array().map(|ps| ps.iter().map(|p| p.as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()).collect()).unwrap_or_default(), _ => vec![] };
                 let mut item = serde_json::json!({"name": name, "type": gt});
                 if !polys.is_empty() {

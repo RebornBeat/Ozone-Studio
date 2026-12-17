@@ -356,7 +356,8 @@ pub struct OpenPort {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum TransportProtocol { #[default] TCP, UDP, SCTP, DCCP, ICMP }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub enum PortState { #[default] Open, Closed, Filtered, OpenFiltered, Unfiltered }
+/// 2026-12-16: `Unknown` (not stated) is now the default: the default used to be `Open`, which claimed a state nobody stated; `ClosedFiltered` is nmap's own `closed|filtered`
+pub enum PortState { Open, Closed, Filtered, OpenFiltered, ClosedFiltered, Unfiltered, #[default] Unknown }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum HostType { #[default] Unknown, Server, Workstation, Router, Switch, Firewall, Printer, IoT, Phone, Tablet, LoadBalancer, Hypervisor, Container, VirtualMachine, Custom(String) }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2021,7 +2022,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
     nodes.push(NetworkGraphNode {
         node_id: root_id, node_type: NetworkNodeType::NetworkScene,
         content: format!("Network [{}]: hosts={} services={} flows={} subnets={} anomalies={}",
-            format!("{:?}", analysis.topology_type),
+            not_stated::shown(&analysis.topology_type),
             analysis.total_host_count, analysis.total_service_count, analysis.total_flow_count,
             analysis.subnets.len(), analysis.anomalies.len()),
         materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}", project_id, graph_id)),
@@ -2593,7 +2594,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
             if said.is_empty() { continue; }
             if let Some(n) = nodes.iter_mut().find(|n| n.node_id == hnid) {
                 n.content.push_str(&format!(" | {} (model-proposed, voted)", said.join("; ")));
-                for k in [format!("judged-{}", judged_t.to_lowercase()), format!("judged-criticality-{}", judged_c.to_lowercase())] { if !n.keywords.contains(&k) { n.keywords.push(k); } }
+                // a keyword only for what was actually judged: an Unknown is no keyword
+                let mut judged_keywords: Vec<String> = Vec::new();
+                if judged_t != "Unknown" { judged_keywords.push(format!("judged-{}", judged_t.to_lowercase())); }
+                if judged_c != "Unknown" { judged_keywords.push(format!("judged-criticality-{}", judged_c.to_lowercase())); }
+                for k in judged_keywords { if !n.keywords.contains(&k) { n.keywords.push(k); } }
             }
         }
     }
@@ -2814,9 +2819,9 @@ fn file_analysis(executor: &PipelineExecutor, data: &NetworkDataSource) -> Optio
             if let Some(s) = &h.status { entry.tags.push(format!("state:{s}")); }
             for p in &h.ports {
                 let protocol = match p.protocol.as_str() { "udp" => TransportProtocol::UDP, "sctp" => TransportProtocol::SCTP, "icmp" => TransportProtocol::ICMP, _ => TransportProtocol::TCP };
-                let state = match p.state.as_str() { "open" => PortState::Open, "closed" => PortState::Closed, "filtered" => PortState::Filtered, "open|filtered" => PortState::OpenFiltered, _ => PortState::Unfiltered };
+                let state = match p.state.as_deref() { Some("open") => PortState::Open, Some("closed") => PortState::Closed, Some("filtered") => PortState::Filtered, Some("open|filtered") => PortState::OpenFiltered, Some("closed|filtered") => PortState::ClosedFiltered, Some("unfiltered") => PortState::Unfiltered, _ => PortState::Unknown };   // 2026-12-16: a state the file does not state (or states in a word nmap does not define) is Unknown, never Unfiltered
                 entry.open_ports.push(OpenPort { port: p.port, protocol: protocol.clone(), state, service_name: p.service.clone(), service_version: p.version.clone(), banner: p.banner.clone(), ..Default::default() });
-                if p.state == "open" { if let Some(name) = &p.service { services.push(NetworkService { service_id: services.len() as u64 + 1, host_id: entry.host_id, name: name.clone(), port: p.port, protocol, version: p.version.clone(), ..Default::default() }); } }
+                if p.state.as_deref() == Some("open") { if let Some(name) = &p.service { services.push(NetworkService { service_id: services.len() as u64 + 1, host_id: entry.host_id, name: name.clone(), port: p.port, protocol, version: p.version.clone(), ..Default::default() }); } }
             }
         }
         let flow_paths: Vec<FlowPath> = found.flows.iter().enumerate().map(|(i, f)| {
@@ -3237,10 +3242,11 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                             n.node_type == NetworkNodeType::HostNode &&
                             n.content.contains(&host_id.to_string())
                         }) {
-                            n.host_type = Some(format!("{:?}", new_type));
-                            n.criticality = Some(format!("{:?}", criticality));
+                            // an Unknown in the update is "not stated": it does not overwrite what the node already holds
+                            if not_stated::is_stated(&new_type) { n.host_type = Some(format!("{:?}", new_type)); }
+                            if not_stated::is_stated(&criticality) { n.criticality = Some(format!("{:?}", criticality)); }
                             n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: format!("Status updated: {:?}/{:?}", new_type, criticality), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
+                            n.version_notes.push(VersionNote { version: n.version, note: format!("Status updated: {}/{}", not_stated::shown(&new_type), not_stated::shown(&criticality)), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
                         }
                     }
                     NetworkUpdate::AddService { service } => {

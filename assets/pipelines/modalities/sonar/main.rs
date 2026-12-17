@@ -1895,7 +1895,7 @@ async fn create_graph(
                 }
                 // SEABED (2026-12-16): the strongest echo of each ping is NOMINATED; whether those echoes trace the seabed is one yes/no per channel, on the measured series
                 if run_judge {
-                    if let Some(q) = bottom::question(freq, &ordered, &analysis.echo_returns, &format!("{:?}", analysis.bottom_type)) {
+                    if let Some(q) = bottom::question(freq, &ordered, &analysis.echo_returns, &not_stated::shown(&analysis.bottom_type)) {
                         let ex = executor;
                         let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                         let record = judge::verdict_record("sonar:seabed_echo", "the strongest echo of each ping", &q, yes);

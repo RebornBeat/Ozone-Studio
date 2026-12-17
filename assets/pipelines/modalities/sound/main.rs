@@ -56,6 +56,7 @@ mod capture;
 
 #[path = "../../shared/acoustics.rs"]
 mod acoustics;
+mod wav_meta; // 2026-12-16: recording time / position a WAV states (bext, GUANO)
 mod tonal;   // 2026-12-14: tonal contours (whistles) that the energy detector cannot see
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -553,7 +554,7 @@ pub struct AcousticSignature {
     pub signature_id: u64,
     pub species_name: Option<String>,
     pub call_type: Option<CallType>,
-    pub source_class: String,                   // "bird", "bat", "cetacean", etc.
+    pub source_class: Option<String>,           // "bird", "bat", "cetacean", etc.; None when no source is stated (2026-12-16: was a made-up "unknown")
     pub characteristic_frequencies_hz: Vec<f32>,
     pub freq_min_hz: Option<f32>,
     pub freq_max_hz: Option<f32>,
@@ -1228,7 +1229,7 @@ Return ONLY valid JSON array:
                     .filter_map(|v| {
                         let id = v["vocalization_id"].as_u64()?;
                         let ct = v["call_type"].as_str()?.to_string();
-                        let bc = v["behavioral_context"].as_str().unwrap_or("Unknown").to_string();
+                        let bc = v["behavioral_context"].as_str().filter(|b| !not_stated::is_unknown_label(b)).unwrap_or("not stated").to_string();
                         Some((id, ct, bc))
                     }).collect()
             }
@@ -1998,8 +1999,8 @@ async fn create_graph(
         let sid = node_id;
         nodes.push(SoundGraphNode {
             node_id: sid, node_type: SoundNodeType::AcousticSignatureNode,
-            content: format!("Signature: source={} call={:?} freq={:?}–{:?}Hz dur={:?}ms units={:?}",
-                sig.source_class, sig.call_type,
+            content: format!("Signature: source={} call={} freq={:?}–{:?}Hz dur={:?}ms units={:?}",
+                sig.source_class.as_deref().unwrap_or("not stated"), sig.call_type.as_ref().map(|c| not_stated::shown(c)).unwrap_or_else(|| "not stated".to_string()),
                 sig.freq_min_hz, sig.freq_max_hz,
                 sig.typical_duration_ms, sig.typical_unit_count),
             species_name: sig.species_name.clone(),
@@ -2008,7 +2009,8 @@ async fn create_graph(
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Signature/{}", project_id, graph_id, sig.signature_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: {
-                let mut kw = vec!["signature".into(), sig.source_class.to_lowercase()];
+                let mut kw: Vec<String> = vec!["signature".into()];
+                if let Some(sc) = &sig.source_class { kw.push(sc.to_lowercase()); }
                 if let Some(ref sn) = sig.species_name { kw.push(sn.to_lowercase()); }
                 kw
             },
@@ -2393,6 +2395,7 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
             };
             let bytes = match std::fs::read(&path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
             let truncated = acoustics::wav_truncation(&bytes);
+            let wav_meta = wav_meta::read(&bytes);
             let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
             let sr = (m.sr as f64 * tef).round() as u32;
             let fm = if m.sr > 96000 { 1.0 } else { 10.0 }; // ultrasonic pulses are 1–3 ms: a 10 ms frame cannot see them
@@ -2414,13 +2417,14 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
                 notes.push(format!("{} tonal contour(s): spectral peaks {} dB above each bin's median, at least {} s; clicks and noise are not contours", c.len(), tonal_snr_db.unwrap_or(tonal::SNR_DB), tonal_min_duration_s.unwrap_or(tonal::MIN_DURATION_S)));
                 c
             } else { Vec::new() };
+            notes.extend(wav_meta.notes.iter().cloned());
             if let Some((declared, present)) = truncated { notes.push(format!("THE FILE IS TRUNCATED: it declares {declared:.1} s and holds {present:.1} s; only what is there was analysed")); }
             for (asked, what) in [(identify_species, "species identification"), (decompose_units, "unit decomposition"), (reconstruct_scene, "scene reconstruction"), (extract_signatures, "signature extraction")] {
                 if asked { notes.push(format!("{what}: requested but NOT performed — no native detector yet (absent, not guessed)")); }
             }
             Ok(SoundReconstructionOutput {
                 success: true,
-                analysis: Some(SoundAnalysisResult { tonal_contours, analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, modulations, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, ..Default::default() }),
+                analysis: Some(SoundAnalysisResult { tonal_contours, analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, modulations, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, recorded_at: wav_meta.recorded_at.clone(), recording_position: wav_meta.position, ..Default::default() }),
                 ..Default::default()
             })
         }
@@ -2545,18 +2549,23 @@ Return ONLY valid JSON:
                 duration_ms, peak_freq, features.spectral_centroid_hz,
                 features.spectral_bandwidth_hz, context, reference_library);
 
-            let (common_name, scientific_name, call_type_str, tax_group) = match executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
+            // 2026-12-16: a name is a proposal, voted strength-N; no name (no reply, an unreadable reply, "Unknown", or a NO) is NO identification, said, never a species called "Unknown"
+            let proposed: Option<(String, String, String)> = match executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
                 Ok(raw) => {
                     let json_str = PipelineExecutor::extract_json_object(&raw);
-                    let v: serde_json::Value = serde_json::from_str(&json_str).unwrap_or_default();
-                    (
-                        v["common_name"].as_str().unwrap_or("Unknown").to_string(),
-                        v["scientific_name"].as_str().unwrap_or("").to_string(),
-                        v["call_type"].as_str().unwrap_or("Unknown").to_string(),
-                        v["taxonomic_group"].as_str().unwrap_or("Unknown").to_string(),
-                    )
+                    serde_json::from_str::<serde_json::Value>(&json_str).ok().and_then(|v| {
+                        let name = v["common_name"].as_str().filter(|n| !not_stated::is_unknown_label(n))?.to_string();
+                        Some((name, v["scientific_name"].as_str().filter(|n| !not_stated::is_unknown_label(n)).unwrap_or("").to_string(), v["taxonomic_group"].as_str().unwrap_or("").to_string()))
+                    })
                 }
-                Err(_) => ("Unknown".into(), "".into(), "Unknown".into(), "Unknown".into()),
+                Err(_) => None,
+            };
+            let evidence = format!("a vocalization of {:.1} ms, peak {:.0} Hz, spectral centroid {:.0} Hz, bandwidth {:.0} Hz", duration_ms, peak_freq, features.spectral_centroid_hz, features.spectral_bandwidth_hz);
+            let named = judge::vote_labels("sound:identify_species", proposed.map(|p| vec![p]).unwrap_or_default(),
+                |p: &(String, String, String)| Some((evidence.clone(), format!("species {} ({})", p.0, p.1))),
+                |q: String| async move { executor.llm_zero_shot(&q, 20).await }).await;
+            let Some((common_name, scientific_name, tax_group)) = named.into_iter().next() else {
+                return Ok(SoundReconstructionOutput { success: true, species_identification: None, error: Some("species: no name was proposed or none was confirmed by the yes/no vote: not identified (absent, not a species called Unknown)".to_string()), ..Default::default() });
             };
 
             let tax = match tax_group.as_str() {
@@ -2637,8 +2646,9 @@ Return ONLY valid JSON:
                 .map(|n| AcousticSignature {
                     signature_id: executor.generate_id(),
                     species_name: n.species_name.clone(),
-                    call_type: n.call_type.as_ref().map(|_| CallType::Unknown),
-                    source_class: n.species_name.clone().unwrap_or_else(|| "unknown".into()),
+                    // 2026-12-16: the call type the node STATES is read; a word that is not a CallType stays absent (it was always Unknown)
+                    call_type: n.call_type.as_ref().and_then(|c| serde_json::from_value::<CallType>(serde_json::Value::String(c.clone())).ok()).filter(|c| not_stated::is_stated(c)),
+                    source_class: n.species_name.clone(),
                     characteristic_frequencies_hz: n.peak_freq_hz.map(|f| vec![f]).unwrap_or_default(),
                     freq_min_hz: n.freq_min_hz,
                     freq_max_hz: n.freq_max_hz,
@@ -2703,7 +2713,7 @@ Return ONLY valid JSON:
                 .map(|n| AcousticSignature {
                     signature_id: executor.generate_id(),
                     species_name: n.species_name.clone(),
-                    source_class: "individual".into(),
+                    source_class: Some("individual".into()),
                     characteristic_frequencies_hz: n.peak_freq_hz.map(|f| vec![f]).unwrap_or_default(),
                     freq_min_hz: n.freq_min_hz,
                     freq_max_hz: n.freq_max_hz,

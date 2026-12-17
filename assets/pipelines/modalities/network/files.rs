@@ -2,7 +2,7 @@
 //! returned; records that cannot be decoded are counted and named in `notes`.
 
 #[derive(Debug, Clone, Default)]
-pub struct Port { pub port: u16, pub protocol: String, pub state: String, pub service: Option<String>, pub version: Option<String>, pub banner: Option<String> }
+pub struct Port { pub port: u16, pub protocol: String, /** the state the file states (nmap: open, closed, filtered, unfiltered, open|filtered, closed|filtered); None when the <port> states none: never a made-up word */ pub state: Option<String>, pub service: Option<String>, pub version: Option<String>, pub banner: Option<String> }
 #[derive(Debug, Clone, Default)]
 pub struct Host { pub addresses: Vec<String>, pub mac: Option<String>, pub name: Option<String>, pub status: Option<String>, pub ports: Vec<Port> }
 #[derive(Debug, Clone, Default)]
@@ -26,7 +26,7 @@ pub fn nmap(path: &str) -> Result<Found, String> {
                 let Some(port) = p.attr("portid").and_then(|v| v.parse().ok()) else { continue };
                 let service = p.child("service");
                 let version = service.map(|s| ["product", "version"].iter().filter_map(|k| s.attr(k)).collect::<Vec<_>>().join(" ")).filter(|v| !v.is_empty());
-                host.ports.push(Port { port, protocol: p.attr("protocol").unwrap_or("tcp").to_string(), state: p.child("state").and_then(|s| s.attr("state")).unwrap_or("unknown").to_string(),
+                host.ports.push(Port { port, protocol: p.attr("protocol").unwrap_or("tcp").to_string(), state: p.child("state").and_then(|s| s.attr("state")).map(String::from),
                     service: service.and_then(|s| s.attr("name")).map(String::from), version, banner: p.all("script").find(|s| s.attr("id") == Some("banner")).and_then(|s| s.attr("output")).map(String::from) });
             }
         }

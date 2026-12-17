@@ -1459,7 +1459,7 @@ Return ONLY valid JSON array:
     async fn infer_ptm_effects_proposed(&self, ptms: &[PostTranslationalModification], proteins: &[Protein]) -> Vec<(u64, String)> {
         if ptms.is_empty() { return vec![]; }
         let list: Vec<serde_json::Value> = ptms.iter().map(|ptm| {
-            let protein_name = proteins.iter().find(|p| p.protein_id == ptm.protein_id).map(|p| p.entry_name.as_str()).unwrap_or("unknown");
+            let protein_name = proteins.iter().find(|p| p.protein_id == ptm.protein_id).map(|p| p.entry_name.as_str()).unwrap_or("not in this analysis");
             serde_json::json!({
                 "ptm_id": ptm.ptm_id,
                 "modification_type": not_stated::shown(&ptm.modification_type),
@@ -1622,9 +1622,9 @@ Interaction types: Physical, Genetic, Regulatory, Enzymatic, Complex_Member, Col
 Phosphorylation, Dephosphorylation, Ubiquitination, Binding, Unknown
 
 Return ONLY the interaction type string, nothing else."#,
-            prot_a.map(|p| p.entry_name.as_str()).unwrap_or("unknown"),
+            prot_a.map(|p| p.entry_name.as_str()).unwrap_or("not in this analysis"),
             prot_a.map(|p| p.full_name.clone()).unwrap_or_default(),
-            prot_b.map(|p| p.entry_name.as_str()).unwrap_or("unknown"),
+            prot_b.map(|p| p.entry_name.as_str()).unwrap_or("not in this analysis"),
             prot_b.map(|p| p.full_name.clone()).unwrap_or_default(),
             ppi.experimental_method,
             ppi.combined_score,
@@ -2226,7 +2226,7 @@ async fn create_graph(
             if !matches!(judged, PPIType::Unknown) {
                 if let Some(n) = nodes.last_mut() {
                     n.properties.insert("judged_interaction_type".to_string(), serde_json::json!(format!("{:?}", judged)));
-                    n.properties.insert("judged_interaction_type_basis".to_string(), serde_json::json!(format!("model-proposed and confirmed by the strength-N yes/no (site proteomics:interaction_type); the stated type is {:?}", ppi.interaction_type)));
+                    n.properties.insert("judged_interaction_type_basis".to_string(), serde_json::json!(format!("model-proposed and confirmed by the strength-N yes/no (site proteomics:interaction_type); the stated type is {}", not_stated::shown(&ppi.interaction_type))));
                 }
             }
         }
@@ -2529,9 +2529,9 @@ async fn create_graph(
         for sp in &analysis.signal_peptides { if let Some(&pn) = prot_nid.get(&sp.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("SignalPeptide {:?} residues {}-{} cleaved after {}", sp.signal_type, sp.start, sp.end, sp.cleavage_site), format!("SignalPeptide/{}", sp.sp_id), "signal-peptide", Some(sp.cleavage_site)); plink!(pn, id, ProteomicsEdgeType::HasSignalPeptide, none()); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
         // 2026-12-15 (EDITED, not compiled): the modification and isoform lists the analysis carries, each as a node joined to its protein by the relation the edge type states
         // (they were loose records): glycosylation (`GlycosylatedAt`), ubiquitination (`UbiquitinatedAt`), cleavage (`CleavedAt`), isoform (`Contains`, the isoform node holds its changes)
-        for g in &analysis.glycosylation_sites { if let Some(&pn) = prot_nid.get(&g.protein_id) { let id = pnode!(ProteomicsNodeType::GlycosylationNode, format!("Glycosylation {:?} at {}{}{}{}", g.glycan_type, g.amino_acid, g.residue_position, g.glycan_composition.as_ref().map(|c| format!(" composition {c}")).unwrap_or_default(), g.sequon.as_ref().map(|q| format!(" sequon {q}")).unwrap_or_default()), format!("Glycosylation/{}", g.site_id), "glycosylation", Some(g.residue_position)); plink!(pn, id, ProteomicsEdgeType::GlycosylatedAt, none()); } }
-        for u in &analysis.ubiquitination_sites { if let Some(&pn) = prot_nid.get(&u.protein_id) { let id = pnode!(ProteomicsNodeType::UbiquitinationNode, format!("Ubiquitination at K{} chain {:?} outcome {:?}{}", u.lysine_position, u.ubiquitin_chain_type, u.functional_outcome, u.e3_ligase.as_ref().map(|e| format!(" E3 {e}")).unwrap_or_default()), format!("Ubiquitination/{}", u.site_id), "ubiquitination", Some(u.lysine_position)); plink!(pn, id, ProteomicsEdgeType::UbiquitinatedAt, none()); } }
-        for c in &analysis.cleavage_sites { if let Some(&pn) = prot_nid.get(&c.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("Cleavage {:?} after residue {}{}{}", c.cleavage_type, c.position, c.protease.as_ref().map(|p| format!(" by {p}")).unwrap_or_default(), if c.resulting_fragment_names.is_empty() { String::new() } else { format!(" giving {}", c.resulting_fragment_names.join(", ")) }), format!("Cleavage/{}", c.site_id), "cleavage", Some(c.position)); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
+        for g in &analysis.glycosylation_sites { if let Some(&pn) = prot_nid.get(&g.protein_id) { let id = pnode!(ProteomicsNodeType::GlycosylationNode, format!("Glycosylation {} at {}{}{}{}", not_stated::shown(&g.glycan_type), g.amino_acid, g.residue_position, g.glycan_composition.as_ref().map(|c| format!(" composition {c}")).unwrap_or_default(), g.sequon.as_ref().map(|q| format!(" sequon {q}")).unwrap_or_default()), format!("Glycosylation/{}", g.site_id), "glycosylation", Some(g.residue_position)); plink!(pn, id, ProteomicsEdgeType::GlycosylatedAt, none()); } }
+        for u in &analysis.ubiquitination_sites { if let Some(&pn) = prot_nid.get(&u.protein_id) { let id = pnode!(ProteomicsNodeType::UbiquitinationNode, format!("Ubiquitination at K{} chain {} outcome {}{}", u.lysine_position, not_stated::shown(&u.ubiquitin_chain_type), not_stated::shown(&u.functional_outcome), u.e3_ligase.as_ref().map(|e| format!(" E3 {e}")).unwrap_or_default()), format!("Ubiquitination/{}", u.site_id), "ubiquitination", Some(u.lysine_position)); plink!(pn, id, ProteomicsEdgeType::UbiquitinatedAt, none()); } }
+        for c in &analysis.cleavage_sites { if let Some(&pn) = prot_nid.get(&c.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("Cleavage {} after residue {}{}{}", not_stated::shown(&c.cleavage_type), c.position, c.protease.as_ref().map(|p| format!(" by {p}")).unwrap_or_default(), if c.resulting_fragment_names.is_empty() { String::new() } else { format!(" giving {}", c.resulting_fragment_names.join(", ")) }), format!("Cleavage/{}", c.site_id), "cleavage", Some(c.position)); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
         for iso in &analysis.protein_isoforms { if let Some(&pn) = prot_nid.get(&iso.parent_protein_id) { let changes: Vec<String> = iso.sequence_changes.iter().map(|c| format!("{:?} {}-{}{}", c.change_type, c.start_pos, c.end_pos, c.alternative_sequence.as_ref().map(|a| format!(" -> {a}")).unwrap_or_default())).collect(); let id = pnode!(ProteomicsNodeType::ProteinIsoformNode, format!("Isoform {} of the protein: {}{}", iso.isoform_number, if changes.is_empty() { "no sequence change stated".to_string() } else { changes.join("; ") }, if iso.note.is_empty() { String::new() } else { format!(" ({})", iso.note) }), format!("Isoform/{}", iso.isoform_id), "isoform", None); plink!(pn, id, ProteomicsEdgeType::Contains, none()); } }
         let mut lig_nid: HashMap<String, u64> = HashMap::new();
         for li in &analysis.protein_ligand_interactions { if let Some(&pn) = prot_nid.get(&li.protein_id) {
@@ -2998,7 +2998,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                                 edge_type: ProteomicsEdgeType::ModifiedBy, weight: 1.0,
                                 provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
                                 properties: HashMap::from([
-                                    ("modification_type".to_string(), serde_json::json!(format!("{:?}", ptm.modification_type))),
+                                    ("modification_type".to_string(), serde_json::json!(not_stated::shown(&ptm.modification_type))),
                                     ("residue_position".to_string(), serde_json::json!(ptm.residue_position)),
                                     ("mass_shift_da".to_string(), serde_json::json!(ptm.mass_shift_da)),
                                 ]),
@@ -3116,8 +3116,8 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                             next_eid += 1;
                         }
                         record(&mut applied, i, kind(update), iid, format!(
-                            "interaction {} added as node {iid} ({:?}, score {:.3}) between protein nodes {:?} and {:?}",
-                            interaction.interaction_id, interaction.interaction_type, interaction.combined_score, a, b
+                            "interaction {} added as node {iid} ({}, score {:.3}) between protein nodes {:?} and {:?}",
+                            interaction.interaction_id, not_stated::shown(&interaction.interaction_type), interaction.combined_score, a, b
                         ));
                     }
                     ProteomicsUpdate::AddStructure { structure } => {
@@ -3148,7 +3148,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                             linked = format!("linked to its protein node {prot} by a FoldsInto edge");
                         }
                         record(&mut applied, i, kind(update), sid, format!(
-                            "structure {} ({:?}) added as node {sid}; {linked}", structure.structure_id, structure.structure_method
+                            "structure {} ({}) added as node {sid}; {linked}", structure.structure_id, not_stated::shown(&structure.structure_method)
                         ));
                     }
                     ProteomicsUpdate::AddMSResult { identification, quantification } => {
