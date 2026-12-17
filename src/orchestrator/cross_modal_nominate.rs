@@ -13,7 +13,9 @@
 //! * containers both are already related to (a shared text graph is the usual one);
 //! * what each graph is already linked to, so links made earlier in the walk (text first) inform later pairs;
 //! * a name or identifier one graph states that appears, as a whole word, INSIDE running text of the other (a paper's sentence
-//!   naming the accession a proteomics graph holds). This is what makes a text graph a bridge.
+//!   naming the accession a proteomics graph holds, a document quoting a stored formula). This is what makes a text graph a bridge;
+//! * measured agreement: overlapping stated coordinates, overlapping stated time, the same duration, the same extent or volume,
+//!   a shared port number, and a nucleotide sequence in one graph that translates to a protein sequence stored in the other.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +81,7 @@ fn stated_values(value: &Value, key: &str, out: &mut BTreeMap<String, BTreeSet<S
 }
 
 fn name_field(key: &str) -> bool {
-    matches!(key.to_ascii_lowercase().as_str(), "name" | "label" | "title" | "species" | "scientific_name" | "material_name")
+    matches!(key.to_ascii_lowercase().as_str(), "name" | "label" | "title" | "species" | "scientific_name" | "material_name" | "expression" | "formula" | "latex")
 }
 
 fn contains_word(text: &str, word: &str) -> bool {
@@ -100,6 +102,173 @@ fn mentions(from: &BTreeMap<String, BTreeSet<String>>, into: &BTreeMap<String, B
         }
         if let Some(text) = running.iter().find(|t| contains_word(t, value)) {
             out.push(format!("  `{value}` (graph {from_label}: {}) appears in graph {into_label}: \"{text}\"", joined(fields)));
+        }
+    }
+    out
+}
+
+/// What a stored graph states that can agree with another graph without sharing a word.
+#[derive(Default)]
+struct Measured {
+    lat: Option<(f64, f64)>,
+    lon: Option<(f64, f64)>,
+    time: Option<(i64, i64)>,
+    durations: Vec<f64>,
+    volumes: Vec<f64>,
+    extents: Vec<[f64; 3]>,
+    ports: BTreeSet<u64>,
+    nucleotides: BTreeSet<String>,
+    proteins: BTreeSet<String>,
+}
+
+fn widen<T: PartialOrd + Copy>(range: &mut Option<(T, T)>, v: T) {
+    *range = Some(match *range {
+        None => (v, v),
+        Some((lo, hi)) => (if v < lo { v } else { lo }, if v > hi { v } else { hi }),
+    });
+}
+
+fn measure(value: &Value, key: &str, m: &mut Measured) {
+    let k = key.to_ascii_lowercase();
+    match value {
+        Value::Object(map) => {
+            let number = |names: &[&str]| map.iter().find(|(f, _)| names.contains(&f.to_ascii_lowercase().as_str())).and_then(|(_, v)| v.as_f64());
+            if let (Some(lat), Some(lon)) = (number(&["lat", "latitude"]), number(&["lon", "lng", "longitude"])) {
+                if lat.abs() <= 90.0 && lon.abs() <= 180.0 {
+                    widen(&mut m.lat, lat);
+                    widen(&mut m.lon, lon);
+                }
+            }
+            for (f, v) in map {
+                measure(v, f, m);
+            }
+        }
+        Value::Array(items) => {
+            if ["bounding_box_size", "dimensions", "extent", "size_m", "size_mm"].contains(&k.as_str()) && items.len() == 3 {
+                if let [Some(x), Some(y), Some(z)] = [items[0].as_f64(), items[1].as_f64(), items[2].as_f64()] {
+                    let mut e = [x.abs(), y.abs(), z.abs()];
+                    e.sort_by(|a, b| a.total_cmp(b));
+                    if e[0] > 0.0 {
+                        m.extents.push(e);
+                    }
+                }
+            }
+            for v in items {
+                measure(v, key, m);
+            }
+        }
+        Value::Number(n) => {
+            if let Some(x) = n.as_f64().filter(|x| *x > 0.0) {
+                if matches!(k.as_str(), "duration" | "duration_s" | "duration_seconds" | "duration_secs") {
+                    m.durations.push(x);
+                } else if matches!(k.as_str(), "volume" | "volume_m3" | "volume_mm3") {
+                    m.volumes.push(x);
+                } else if matches!(k.as_str(), "port" | "port_number") && x.fract() == 0.0 && x < 65536.0 {
+                    m.ports.insert(x as u64);
+                }
+            }
+        }
+        Value::String(s) => {
+            let records_when = ["time", "date", "start", "end", "acquired", "recorded", "captured"].iter().any(|w| k.contains(w));
+            if records_when && !["created", "updated", "modified", "generated", "indexed"].iter().any(|w| k.contains(w)) {
+                if let Ok(at) = chrono::DateTime::parse_from_rfc3339(s.trim()) {
+                    widen(&mut m.time, at.timestamp());
+                }
+            }
+            if k.contains("sequence") {
+                let seq = s.trim().to_ascii_uppercase();
+                if seq.len() >= 60 && seq.bytes().all(|b| matches!(b, b'A' | b'C' | b'G' | b'T' | b'U' | b'N')) {
+                    m.nucleotides.insert(seq.replace('U', "T"));
+                } else if seq.len() >= 20 && seq.bytes().all(|b| b"ACDEFGHIKLMNPQRSTVWY".contains(&b)) {
+                    m.proteins.insert(seq);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Standard genetic code (NCBI translation table 1), all six reading frames. Codons with N read as X.
+fn six_frames(dna: &str) -> Vec<String> {
+    const AA: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
+    let index = |b: u8| match b {
+        b'T' => Some(0usize),
+        b'C' => Some(1),
+        b'A' => Some(2),
+        b'G' => Some(3),
+        _ => None,
+    };
+    let forward = dna.as_bytes().to_vec();
+    let reverse: Vec<u8> = forward
+        .iter()
+        .rev()
+        .map(|b| match b {
+            b'A' => b'T',
+            b'T' => b'A',
+            b'C' => b'G',
+            b'G' => b'C',
+            other => *other,
+        })
+        .collect();
+    let mut out = Vec::new();
+    for strand in [&forward, &reverse] {
+        for offset in 0..3 {
+            let protein: String = strand[offset.min(strand.len())..]
+                .chunks_exact(3)
+                .map(|c| match (index(c[0]), index(c[1]), index(c[2])) {
+                    (Some(a), Some(b), Some(d)) => AA[a * 16 + b * 4 + d] as char,
+                    _ => 'X',
+                })
+                .collect();
+            out.push(protein);
+        }
+    }
+    out
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 0.01 * a.abs().max(b.abs())
+}
+
+fn overlap<T: PartialOrd + Copy>(a: Option<(T, T)>, b: Option<(T, T)>) -> bool {
+    matches!((a, b), (Some((al, ah)), Some((bl, bh))) if al <= bh && bl <= ah)
+}
+
+/// Agreements between what the two graphs state numerically or as sequence. (nominator, line for the judge)
+fn measured_agreements(ga: &Value, gb: &Value) -> Vec<(&'static str, String)> {
+    let (mut a, mut b) = (Measured::default(), Measured::default());
+    measure(ga, "", &mut a);
+    measure(gb, "", &mut b);
+    let mut out = Vec::new();
+    if overlap(a.lat, b.lat) && overlap(a.lon, b.lon) {
+        out.push(("shared_place", format!("Stated coordinates overlap. A: latitude {:?}, longitude {:?}. B: latitude {:?}, longitude {:?}.", a.lat.unwrap_or_default(), a.lon.unwrap_or_default(), b.lat.unwrap_or_default(), b.lon.unwrap_or_default())));
+    }
+    if overlap(a.time, b.time) {
+        out.push(("shared_time", format!("Stated times overlap (Unix seconds). A: {:?}. B: {:?}.", a.time.unwrap_or_default(), b.time.unwrap_or_default())));
+    }
+    if let Some((x, y)) = a.durations.iter().find_map(|x| b.durations.iter().find(|y| close(*x, **y)).map(|y| (*x, *y))) {
+        out.push(("same_duration", format!("Both state the same duration within 1%: A {x}, B {y}.")));
+    }
+    if let Some((x, y)) = a.volumes.iter().find_map(|x| b.volumes.iter().find(|y| close(*x, **y)).map(|y| (*x, *y))) {
+        out.push(("same_volume", format!("Both state the same volume within 1%: A {x}, B {y}.")));
+    }
+    if let Some((x, y)) = a.extents.iter().find_map(|x| b.extents.iter().find(|y| (0..3).all(|i| close(x[i], y[i]))).map(|y| (*x, *y))) {
+        out.push(("same_extent", format!("Both state the same bounding extent within 1% (sorted sides): A {x:?}, B {y:?}.")));
+    }
+    let ports: Vec<String> = a.ports.intersection(&b.ports).map(|p| p.to_string()).collect();
+    if !ports.is_empty() {
+        out.push(("shared_port", format!("Both state the same port number(s): {}.", ports.join(", "))));
+    }
+    for (dna, prot, dna_label, prot_label) in [(&a.nucleotides, &b.proteins, "A", "B"), (&b.nucleotides, &a.proteins, "B", "A")] {
+        if prot.is_empty() {
+            continue;
+        }
+        for seq in dna {
+            let frames = six_frames(seq);
+            if let Some(p) = prot.iter().find(|p| frames.iter().any(|f| f.contains(p.as_str()))) {
+                out.push(("translated_sequence", format!("A nucleotide sequence in graph {dna_label} ({} bases) translates (standard code, one of six frames) to a protein sequence stored in graph {prot_label} ({} residues).", seq.len(), p.len())));
+                break;
+            }
         }
     }
     out
@@ -175,6 +344,11 @@ pub(crate) fn evidence(a: &Side, b: &Side) -> PairEvidence {
             } else {
                 others.push(line);
             }
+        }
+        for (name, line) in measured_agreements(ga, gb) {
+            nominators.push(name);
+            text.push_str(&line);
+            text.push('\n');
         }
         let mut mentioned = mentions(&va, &vb, "A", "B");
         mentioned.extend(mentions(&vb, &va, "B", "A"));
@@ -429,6 +603,34 @@ mod tests {
         let gc = json!({"nodes": [{"content": "See XP69905B for details."}]});
         let e = evidence(&side(1, "text", &a, Some(&gc)), &side(2, "proteomics", &b, Some(&gb)));
         assert!(!e.nominators.contains(&"mentioned"));
+    }
+
+    #[test]
+    fn overlapping_coordinates_and_times_nominate() {
+        let ga = json!({"nodes": [{"lat": 41.0, "lon": -72.0, "recorded_at": "2026-01-01T10:00:00Z"}, {"lat": 41.5, "lon": -71.0, "recorded_at": "2026-01-01T12:00:00Z"}]});
+        let gb = json!({"nodes": [{"latitude": 41.2, "longitude": -71.5, "start_time": "2026-01-01T11:00:00Z"}]});
+        let names: Vec<_> = measured_agreements(&ga, &gb).into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"shared_place") && names.contains(&"shared_time"));
+        let far = json!({"nodes": [{"latitude": 10.0, "longitude": 10.0, "created_at": "2026-01-01T11:00:00Z"}]});
+        assert!(measured_agreements(&ga, &far).is_empty());
+    }
+
+    #[test]
+    fn an_orf_that_translates_to_the_stored_protein_nominates() {
+        // ATG + 20 x GCT (Ala) on the forward strand
+        let dna = json!({"sequence": format!("ATG{}", "GCT".repeat(20))});
+        let protein = json!({"sequence": format!("M{}", "A".repeat(20))});
+        let other = json!({"sequence": format!("M{}", "W".repeat(20))});
+        assert!(measured_agreements(&dna, &protein).iter().any(|(n, _)| *n == "translated_sequence"));
+        assert!(!measured_agreements(&dna, &other).iter().any(|(n, _)| *n == "translated_sequence"));
+    }
+
+    #[test]
+    fn same_extent_is_compared_regardless_of_axis_order() {
+        let cad = json!({"dimensions": [120.0, 40.0, 80.0], "port": 8080});
+        let mesh = json!({"dimensions": [40.2, 80.0, 119.5], "port": 8080});
+        let names: Vec<_> = measured_agreements(&cad, &mesh).into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"same_extent") && names.contains(&"shared_port"));
     }
 
     #[test]
