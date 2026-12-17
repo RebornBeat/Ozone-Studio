@@ -2755,12 +2755,12 @@ async fn fill_shots(video_data: &VideoData, analysis: &mut VideoAnalysisResult) 
             start_time: a as f32, end_time: b as f32,
             start_frame: (a * fps).round() as u64, end_frame: (b * fps).round() as u64,
             shot_type: s.get("shot_type").and_then(|x| x.as_str()).and_then(|n| serde_json::from_value::<ShotType>(serde_json::json!(n)).ok()).unwrap_or(ShotType::Unknown),
-            camera_movement: None,
+            camera_movement: s.get("camera_movement").and_then(|x| x.as_str()).and_then(|n| serde_json::from_value::<CameraMovement>(serde_json::json!(n)).ok()),
         });
     }
     if let Some(Value::Array(a)) = analysis.metadata.get_mut("absent_reasons") {
         a.retain(|x| !x.as_str().map_or(false, |s| s.starts_with("shots: absent")));
-        a.push(Value::String("shot camera movement: absent — nothing here measures it".to_string()));
+        if made.iter().any(|s| s.camera_movement.is_none()) { a.push(Value::String("shot camera movement: absent for a shot with no measurable frame-to-frame motion, or whose pick did not survive the vote".to_string())); }
         if made.iter().any(|s| matches!(s.shot_type, ShotType::Unknown)) { a.push(Value::String("shot type: Unknown for a shot whose keyframe could not be measured or whose pick did not survive the vote (see the review store)".to_string())); }
     }
     analysis.shots = made;
@@ -2777,7 +2777,50 @@ async fn type_shots(v: &mut serde_json::Value) {
         if let Some(name) = judge::pick_declared("video:shot_type", &evidence, &variants, |p: String| model_call::ask("video", "shot_type", p, 20)).await {
             s["shot_type"] = serde_json::json!(name);
         }
+        // the camera movement, named on the measured frame-to-frame motion and voted (site video:camera_movement); translation alone cannot tell a pan from a truck, which is what the judge is told
+        if let Some(motion) = s.get("camera_motion").filter(|x| !x.is_null()).cloned() {
+            let evidence = format!("a video shot; measured whole-frame motion between consecutive frames: {motion}. A horizontal drift with low jitter suggests a pan or a lateral move, a vertical one a tilt or crane, high jitter a handheld camera, no drift and no jitter a static camera; zoom and dolly are not measured by translation");
+            let movements = ["Static", "Pan", "Tilt", "Zoom", "Dolly", "Tracking", "Crane", "Handheld", "Steadicam", "Aerial"];
+            if let Some(name) = judge::pick_declared("video:camera_movement", &evidence, &movements, |p: String| model_call::ask("video", "camera_movement", p, 20)).await {
+                s["camera_movement"] = serde_json::json!(name);
+            }
+        }
     }
+}
+
+/// The whole-frame translation (dx, dy) in pixels that best maps `prev` onto `cur`: the offset within +-6 px with the smallest mean absolute luminance difference over the common area. None for a frame too small or flat (every offset fits equally).
+fn global_shift(prev: &[u8], cur: &[u8], w: usize, h: usize) -> Option<(i32, i32)> {
+    const R: i32 = 6;
+    if w <= 4 * R as usize || h <= 4 * R as usize || prev.len() != w * h || cur.len() != w * h { return None; }
+    let (mut best, mut worst, mut at) = (f64::INFINITY, 0.0f64, (0, 0));
+    for dy in -R..=R { for dx in -R..=R {
+        let (mut sum, mut n) = (0u64, 0u64);
+        for y in R as usize..h - R as usize { let py = (y as i32 - dy) as usize; for x in R as usize..w - R as usize {
+            sum += cur[y * w + x].abs_diff(prev[py * w + (x as i32 - dx) as usize]) as u64; n += 1;
+        } }
+        let m = sum as f64 / n as f64;
+        if m < best || (m == best && dx.abs() + dy.abs() < i32::abs(at.0) + i32::abs(at.1)) { best = m; at = (dx, dy); }
+        worst = worst.max(m);
+    } }
+    if worst - best < 0.5 { None } else { Some(at) }
+}
+
+/// What a shot's frame-to-frame shifts add up to, as fractions of the frame per second. None when no pair of frames could be measured.
+fn shift_summary(pairs: &[Option<(i32, i32)>], w: u32, h: u32, fps: f64) -> Option<serde_json::Value> {
+    let v: Vec<(f64, f64)> = pairs.iter().flatten().map(|(dx, dy)| (*dx as f64 / w as f64 * fps, *dy as f64 / h as f64 * fps)).collect();
+    if v.is_empty() { return None; }
+    let n = v.len() as f64;
+    let (mx, my) = (v.iter().map(|p| p.0).sum::<f64>() / n, v.iter().map(|p| p.1).sum::<f64>() / n);
+    let jitter = (v.iter().map(|p| (p.0 - mx).powi(2) + (p.1 - my).powi(2)).sum::<f64>() / n).sqrt();
+    Some(serde_json::json!({ "frame_pairs_measured": v.len(), "mean_horizontal_frames_per_s": mx, "mean_vertical_frames_per_s": my, "jitter_frames_per_s": jitter, "basis": "best whole-frame translation within 6 px between consecutive decoded frames; positive = picture content moves right / down" }))
+}
+
+#[cfg(test)]
+mod global_shift_tests {
+    use super::*;
+    fn frame(ox: i32, oy: i32) -> Vec<u8> { (0..90).flat_map(|y| (0..160).map(move |x| { let (u, v) = (x - ox, y - oy); (((u * 7 + v * 13).rem_euclid(97) * 2) + ((u / 9 + v / 7).rem_euclid(5) * 12)) as u8 })).collect() }
+    #[test] fn a_translated_frame_gives_its_translation() { assert_eq!(global_shift(&frame(0, 0), &frame(3, -2), 160, 90), Some((3, -2))); }
+    #[test] fn a_flat_frame_gives_nothing() { assert_eq!(global_shift(&vec![80; 160 * 90], &vec![80; 160 * 90], 160, 90), None); }
 }
 
 /// Cinema core (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14) — see `VideoAction::Cinema`.
@@ -2797,7 +2840,14 @@ fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String>
     let mut out = child.stdout.take().ok_or("no ffmpeg stdout")?; let fsz = (w * h * 3) as usize; let mut buf = vec![0u8; fsz];
     let (mut rgb, mut keys): (Vec<[f64; 3]>, std::collections::HashMap<usize, Vec<u8>>) = (Vec::new(), std::collections::HashMap::new());
     let mut fi = 0usize;
-    loop { if out.read_exact(&mut buf).is_err() { break; } let n = (w * h) as f64; let mut s = [0f64; 3]; for p in buf.chunks_exact(3) { s[0] += p[0] as f64; s[1] += p[1] as f64; s[2] += p[2] as f64; } rgb.push([s[0] / n, s[1] / n, s[2] / n]); if mids.contains(&fi) { keys.insert(fi, buf.clone()); } fi += 1; }
+    // 2026-12-17: the global shift of every frame against the one before it (index i = frames i-1 -> i), measured in the same pass
+    let mut shifts: Vec<Option<(i32, i32)>> = Vec::new();
+    let mut previous: Option<Vec<u8>> = None;
+    loop { if out.read_exact(&mut buf).is_err() { break; }
+        let luma: Vec<u8> = buf.chunks_exact(3).map(|p| (0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64) as u8).collect();
+        shifts.push(previous.as_ref().and_then(|p| global_shift(p, &luma, w as usize, h as usize)));
+        previous = Some(luma);
+        let n = (w * h) as f64; let mut s = [0f64; 3]; for p in buf.chunks_exact(3) { s[0] += p[0] as f64; s[1] += p[1] as f64; s[2] += p[2] as f64; } rgb.push([s[0] / n, s[1] / n, s[2] / n]); if mids.contains(&fi) { keys.insert(fi, buf.clone()); } fi += 1; }
     let _ = child.wait();
     let mut shots = Vec::new(); let (mut warm, mut lum, mut thirds) = (Vec::new(), Vec::new(), 0usize);
     for (k, b) in bounds.windows(2).enumerate() {
@@ -2834,7 +2884,7 @@ fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String>
             let ratio = if cn > 0 && bn > 0 && bs > 1e-9 { Some((cs / cn as f64) / (bs / bn as f64)) } else { None };
             Some(serde_json::json!({ "high_contrast_area_fraction": area, "contrast_spread_x": sx, "contrast_spread_y": sy, "centre_to_border_contrast_ratio": ratio, "basis": "keyframe luminance gradient; high contrast = more than twice the frame's mean gradient; spread = contrast-weighted standard deviation of the top 10 % points as a fraction of the frame; the centre is the middle ninth" }))
         });
-        shots.push(serde_json::json!({"shot": k + 1, "start_s": b[0], "end_s": b[1], "mean_rgb": [r, g, bl], "warm_balance": wb, "mean_luma": y, "focal_xy": focal.map(|f| [f.0, f.1]), "focal_on_thirds": focal.map(|f| f.2), "subject_scale": scale}));
+        shots.push(serde_json::json!({"shot": k + 1, "start_s": b[0], "end_s": b[1], "mean_rgb": [r, g, bl], "warm_balance": wb, "mean_luma": y, "focal_xy": focal.map(|f| [f.0, f.1]), "focal_on_thirds": focal.map(|f| f.2), "subject_scale": scale, "camera_motion": shift_summary(shifts.get(a + 1..z).unwrap_or(&[]), w, h, fps)}));
     }
     // audio: ffmpeg → mono f32 at 22050 Hz; spectral flux (N 2048, hop 512, Hann); onsets = local maxima above mean + 1.5 sd (the reference rule)
     let sr = 22050.0; let av = (|| -> Result<serde_json::Value, String> {
