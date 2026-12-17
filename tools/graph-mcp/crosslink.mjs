@@ -9,6 +9,7 @@ import { getContainer, addEdges, edge } from "../shared/study_record.mjs";
 import { recordGraph, dataDir } from "../shared/graph_record.mjs";
 import { internalTokenValue } from "../shared/guard.mjs";
 
+// 2026-12-17 (call-site row 179): no longer a filter. A generic name still nominates and the judge sees both nodes; kept as the record of which names are weak evidence.
 const GENERIC = new Set(["body", "part", "mesh", "object", "node", "group", "default", "none", "board", "sketch", "cube", "plane", "origin", "scene", "root"]);
 // K17 CROSS (EDITED 2026-11-25, not run): TYPED cross-modal relationships. When an exact-handle (or Lexeme-hub) link joins two graphs of these modalities, the Link carries the
 // declared relationship type of the modality that owns it (direction from → to), and the two graph containers get one container edge of that type. No rule = plain Link.
@@ -100,7 +101,7 @@ function handles(g, types) {
     for (const k of ["translation", "protein_sequence", "sequence"]) { const q = norm(n.properties?.[k]); if (q.length >= 20) hs.add(`seq:${q}`); }
     // J14 (EDITED 2026-11-25, uncompiled/untested): the LEXEME HUB join — two nodes that reference the SAME Lexeme container (property `lexeme_container`, written by speech_links / eeg_trials) are linked even when their names differ (e.g. an EEG Trial's LexemeRef "pat" and an audio Word "Pat"). Exact container id, no fuzziness.
     if (n.properties?.lexeme_container != null) { const h = `lex:${n.properties.lexeme_container}`; (m.get(h) ?? m.set(h, []).get(h)).push(n); }
-    for (const h of hs) { if (h.length < 2 || GENERIC.has(h) || /^\d+$/.test(h)) { skipped++; continue; } (m.get(h) ?? m.set(h, []).get(h)).push(n); }
+    for (const h of hs) { if (h.length < 2 || /^\d+$/.test(h)) { skipped++; continue; } (m.get(h) ?? m.set(h, []).get(h)).push(n); }
   }
   return { m, skipped };
 }
