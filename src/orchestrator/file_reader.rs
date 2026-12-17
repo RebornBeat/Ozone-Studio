@@ -138,6 +138,16 @@ pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id:
     }
 }
 
+/// A text CreateGraph is told which file its text came from (the graph's FileReference node). Other pipelines' payloads are returned as they are.
+pub fn with_source_file(pipeline_id: u64, mut input: Value, path: &str) -> Value {
+    if pipeline_id == 100 {
+        if let Some(action) = input.get_mut("action").and_then(Value::as_object_mut) {
+            action.insert("source_file".to_string(), json!(path));
+        }
+    }
+    input
+}
+
 /// The persisted graph id the pipeline returned — never a minted stand-in; an absent id is a failure the caller records.
 // NOTE (2026-12-01): the graph-creation payloads of the host route carry `"judge": true` — the judgement sites of the graph builders (IMU near-tie
 // dominant axes …) run on the host route, which has model access; a crate whose CreateGraph has no `judge` field ignores it (no deny_unknown_fields).

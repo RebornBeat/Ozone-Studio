@@ -926,9 +926,11 @@ impl PromptOrchestrator {
                     }
                     return Err(format!("{}: pipeline {pipeline_id} Analyze failed: {err}", file_spec.file_path));
                 }
+                let graph_input = file_reader::create_graph_input(pipeline_id, &analysis, project_id);
+                let graph_input = if file_spec.is_inline { graph_input } else { file_reader::with_source_file(pipeline_id, graph_input, &file_spec.file_path) };
                 let graph_result = self
                     .executor
-                    .execute(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, project_id))
+                    .execute(pipeline_id, graph_input)
                     .await?;
                 file_reader::graph_id_of(pipeline_id, &graph_result)
                     .map(Some)

@@ -778,7 +778,7 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
             return Err(format!("analyze failed: {err}"));
         }
         tick(tasks, task_id, "analyze", "pipeline Analyze returned").await;
-        let created = match executor.execute(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, job.project_id)).await {
+        let created = match executor.execute(pipeline_id, file_reader::with_source_file(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, job.project_id), &job.path)).await {
             Ok(g) => g,
             Err(e) => {
                 put_row(job.container_id, ledger_row(job, &hash, &modality, pipeline_id, "failed_create_graph", json!({"task_id": task_id, "error": e.clone()})));
