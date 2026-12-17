@@ -1,28 +1,120 @@
 # MASTER PROMPT (2026-12-15): everything the operator has directed, in one place, to resend
 
+**NEW HERE? Go to section 0, "START HERE". It is self-contained: what this is, where everything lives, how to work, known defects, all open work and how to do it. The reading list in the next paragraph is older background.**
+
 You are working on Ozone-Studio with the operator. Read AGENTS.md, then docs/STATE_CAPTURE_2026-12-15.md, docs/EDITED_NOT_COMPILED_REGISTER_2026-12-15.md, docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md, docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md, docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md, docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md (rows 140-174), docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md, docs/FUNDAMENTALS_LEDGER_2026-12-15.md, docs/OPEN_ITEMS_RESOLUTION_2026-12-15.md, and section 10 below (the index of every file this depends on). Your memory index holds the doctrines named below. Work the WHOLE list in one run; do not come back after each edit; one report at the end; do not summarise at length. No omission: nothing dropped, nothing skipped, nothing refused, no shortcuts.
 
-## 0. READ FIRST: where the work is as of 2026-12-17 (full detail: docs/STATE_CAPTURE_2026-12-17.md)
-This section is current. Section 8 and 8b below are the history of how it got here; where they disagree with this section, this section and git win.
+## 0. START HERE (written 2026-12-17 for someone with NO prior knowledge; this section is current)
+Everything you need to begin is in this section. Sections 1 onward are the operator's directives in full and the history. Where anything older disagrees with this section, this section and git win.
 
-**Regime.** Edits only: NO builds, NO tests, NO parse checks (including `rustfmt --check`), NO forks, until the operator says otherwise. Then one guarded -j1 rebuild and test of everything, the operator launches the host from the repo root, then measurement. Everything since the no-build order is committed locally, nothing is pushed, and none of it has compiled or run.
+### 0.1 What this project is
+Ozone-Studio is a local-first system that turns anything (text, code, images, audio, EEG, CAD, sonar, DNA, 28 modalities in all) into **typed graphs** stored in one container store (ZSEI), connects those graphs, and uses them to plan and carry out tasks ("walks"). The operator's goal: **every modality fully real and graph-native, with intelligence coming from captured semantics and judged relationships**, not from hard-coded rules or invented values.
 
-**How to work** (operator, 2026-12-16 / 17): build everything needed as you find it, stop noting and deferring; never remove or shrink work because it might not compile, the tests are at the end; do not come back with summaries between steps, one report when the list is done; no shortcuts, no omission.
+### 0.2 Where things are
+| What | Where |
+|---|---|
+| Repo | `/home/rebornbeat/Projects/Ozone-Studio`, branch `main`, local commits only, nothing pushed |
+| Host (Rust) | `src/`; the walk is in `src/orchestrator/` (`mod.rs` state, `stages.rs` stages, `amt.rs` planning tree, `graphs.rs` modality graphs, `span_out.rs` context traversal, `graph_on_link.rs` file -> graph worker, `meta_loop.rs` background review) |
+| Cross-modal linking | `src/orchestrator/cross_modal_nominate.rs` + `graphs.rs::run_cross_modal_reference_pass` |
+| Modality pipelines | `assets/pipelines/modalities/<name>/main.rs`, one crate each, OUTSIDE the cargo workspace. Shared code is included by `#[path]` from `assets/pipelines/shared/` |
+| The judge | `assets/pipelines/shared/judge.rs` (pipelines), `confirm_yes_no_orch` in `src/orchestrator/mod.rs` (host), voting primitive `shared/contracts/k_validation.rs` |
+| Every judge call site | `docs/ZERO_SHOT_CALL_REGISTRY.md` (add a row when you add a site) |
+| Model call to a provider | pipeline 9, `assets/pipelines/general/prompt/` |
+| Affinity table (tools per modality, 29 rows) | `assets/modality_affinity/default.json` |
+| Real test data | `~/ozone-data/real` (outside the repo) |
+| Calibration scripts, known answers | `tools/calibration/` |
+| Guarded build | `tools/build_guarded.sh <crate dir> <cargo args>`; `tools/calibration/rebuild_modalities.sh` |
+| Agent coordination | `AGENTS.md`, MCP `ozone-shared-context` (claim files before editing), MCP `ozone-mcp` (prompt Ozone itself) |
+| Standing feedback from the operator | `~/.claude/projects/-home-rebornbeat-Projects-Ozone-Studio/memory/MEMORY.md` |
 
-**Priority.** Intelligence expansion and semantic capture first, cross-modal nominators first of all. Weekly usage is nearly out: keep the capture current before starting long work.
+Pipeline ids: text 100, code 101, image 102, audio 103, video 104, math 105, chemistry 106, dna 107, eeg 108, 3d 109, sound 110, biology 111, proteomics 112, haptic 113, thermal 114, depth 115, imu 116, geospatial 117, electromagnetic 118, bci 119, CAD 120, kinematics 121, control 122, network 123, radar 124, sonar 125, hyperspectral 126, uidocument 127.
 
-**Why text comes first and why its cost is accepted.** The text modality walks relationships and judges them, and what it captures is the evidence every other modality's links are judged on. More semantic capture on text means better edges between all the other graphs, and better edges mean span-out, fan-out and graph search can reach more of what is true. So text overhead is never a reason to capture less.
+### 0.3 Your first ten minutes
+1. Read `AGENTS.md`, then this section, then section 2 (doctrines).
+2. Call MCP `context_summary`. Stale claims from dead agents are normal; a LIVE claim by someone else is not yours to edit.
+3. `git log --oneline -40` and `git status`. If commits appear that nobody told you about, check for a second session before editing (it has happened).
+4. Read the operator's latest message for the regime. Unless they have lifted it, the regime in 0.4 applies.
+5. Start at the top of 0.7 (defects), then 0.8 (open work).
 
-**Cross-modal links: the rule** (correction of 2026-12-17). Every pair of graphs in a walk reaches the judge. Shared keywords, stated identifiers, a shared source and a shared text neighbour are nominators that ADD EVIDENCE to the judge's question; none of them is an entry ticket (a shared-keyword gate was built and was wrong: an image of a gearbox and a CAD `transmission_housing` would never be asked about, and search cannot traverse an edge that was never made). Text links are made first and shown to the judge of the other pairs. A NO is recorded with its evidence and asked again when the evidence grows.
+### 0.4 How the operator wants you to work
+- **Edits only** until they say "rebuild": no builds, no tests, no parse checks (not even `rustfmt --check`). **No forks or subagents** unless they tell you to.
+- **Complete the list in one run.** No summaries between steps. One report at the end.
+- **Build what is needed when you find it.** Do not note it and move on, do not defer, do not call it a "build item". If it truly needs a file, a spec or a running host, name exactly which.
+- **Never remove work or tests because they might not compile.** The rebuild at the end finds errors.
+- **Accuracy first, speed last.** Cost is never a reason to drop a vote, a check or a node type. Text capture in particular is worth its cost (0.5).
+- **Nothing invented, nothing silently dropped.** Unread input is kept; a gap is listed.
+- **Operator only:** launching / restarting the host, pushing, EU server sync, pairing, vault, sign-ins. No installs or unapproved downloads. Keep everything inside the repo. Never print key or config files. Mic stays off.
+- Commit your own files by explicit path. Docs and `CHECKLIST.md` are additive.
+- When the operator asks "did you complete all / was everything captured", **check the code and answer with what is true**, including what is not done.
 
-**Done** (edited, committed, unrun): every model proposal voted; Unknown types read / computed / judged; text grammar trees with all declared types offered and voted, constituents as nodes; all seven NEEDS-SITE rows; decision gate ethics voted; physics relations from written definitions; readers for XTF, SEG-Y, E57, LLDP / CDP / traceroute, antenna files, BCI from recording files; measured image composition and video shots / camera movement; graph containers name their modality. List with files: STATE_CAPTURE_2026-12-17 section 3.
+### 0.5 The ideas the design hangs on (get these wrong and the work goes backwards)
+1. **Rules nominate, judges decide.** A rule finds candidates and collects evidence; a strength-N yes/no vote that SEES the real evidence decides. No confidence numbers. A NO is recorded for review.
+2. **A nominator is never an entry ticket to a semantic question.** If the question is meaning, identity or relevance, the case reaches the judge even when no rule fired. (A shared-keyword gate on cross-modal links was built and was wrong: a gearbox photo and a CAD `transmission_housing` would never be asked about.) A rule may gate only where it IS the definition: time overlap, identical coordinates, a file format.
+3. **Facts are never judged.** A device model, a conservation status, a port's protocol: read it, compute it, look it up, or leave it absent and say so. A vote cannot create a fact.
+4. **For an Unknown the order is: read, compute, judge, and only then absent.** Writing "not stated" first only hides the symptom.
+5. **Text is the leverage.** The text modality walks relationships and captures semantics, and that capture is the evidence on which links between ALL other modalities are judged. This is why the operator does not mind text's cost. Text pairs are linked first so later judgments can see them.
+6. **Search can only traverse edges that exist.** Span-out, fan-out and graph search get smarter in exactly the measure that true edges are captured and stored on both ends. Most "intelligence expansion" work is: capture the semantic, judge the relation, store the edge, confirm traversal reaches it.
+7. **Legacy stays until its replacement is built, run and gated.**
 
-**Closed later on 2026-12-17** (edited, unrun): cross-modal nominators and storage of confirmed links on both graphs; a disposition for every call-site row, with judges built for plan reuse, AMT branch pruning, short methodology references and link length; source graphs registered for search; BrainVision ASCII; BCI CSP; KMALL soundings; CAD joint geometry.
-**Open** (editable): UI / walk animations / deployment guides; a media payload's graph digest for the tool-call reviewer (row 19 remainder).
-**Needs the operator:** JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record spec; the Crippen paper; a real BrainVision ASCII export to check that reader on.
-**Needs the rebuild or host:** tests, all calibration, node-type value review on real graphs, 20 open chemistry cases, passes 2 and 3.
+### 0.6 State as of 2026-12-17
+- A very large amount is EDITED AND COMMITTED AND HAS NEVER COMPILED OR RUN. Treat every "built" below as "written". There are certainly compile errors. Nothing has been measured.
+- Built across 2026-12-13 to 17: votes on model-proposed relations and labels; judged fills for Unknown types (14 crates); text grammar trees (158 types with definitions, constituents as nodes); readers (EDF/BDF/GDF/BrainVision incl. ASCII, XTF side-scan + attitude, KMALL soundings, SEG-Y, E57, LLDP/CDP/traceroute, antenna files, many more); measured image composition and video shots; physics relations; BCI epochs, decoding, CSP; CAD joint geometry; cross-modal nomination, judging and two-sided link storage in walks and for linked files; judges for plan reuse, AMT branch pruning, short methodology references, link length; a recorded disposition for each call-site worklist row.
+- Detail per item: `docs/STATE_CAPTURE_2026-12-17.md` section 3 and `git log 58cde04..HEAD` (each commit message says what it did).
+- Verified against real bytes in Python (not with our Rust): XTF packets on `Demowreck.xtf`, E57 point streams on the bunny files, KMALL `#MRZ` on all four held files.
+- Written from knowledge, NOT verified against a source: ERB formula, GDF event codes, MSI Planet layout, P.1546 clutter heights, EuRoC/TUM IMU models, BrainVision ASCII layout, the CSP implementation, the 158 grammar definitions. Uncalibrated constants: IMU step detector, video shift search, image Canny/Hough, IGES closure tolerance.
 
-**Rebuild notes.** `reflection` and `decision_gate` gained `chrono`; the host `Modality` enum gained 22 variants (older binaries cannot read newer containers); what was written from knowledge and not verified against its source document, and which constants need calibration, is listed in STATE_CAPTURE_2026-12-17 section 5.
+### 0.7 DEFECTS FOUND BY REVIEW ON 2026-12-17, NOT YET FIXED (do these first)
+Found by reading today's work at the end of the session, under a no-edit order. In order of importance:
+
+1. **Source-graph registration cannot succeed.** `graph_on_link.rs::register_source_graphs_once` builds a full-shape container whose `metadata` has no `modality`, but `Metadata.modality` is a required field (`src/types/container.rs:~209`) and `normalize_container_json` passes full-shape JSON through untouched. Every registration will fail to deserialize, so call-site row 139 (source graphs reachable by search) is NOT delivered. *Fix:* put `"modality": "Unknown"` (or the real variant) in that metadata; add a test that deserializes the JSON into `Container`.
+2. **New judge calls can hang their callers when no model is reachable.** `k_validation::confirm_consecutive_with_backoff` retries a failed vote forever (correct doctrine: a failure is never a NO). But 2026-12-17 put awaited votes into places that must keep moving: `graph_on_link::process_job` -> `cross_modal_nominate::link_project_graphs` (holds a global mutex AND the file's path claim, so other lanes and a walk wanting that file block), the meta loop (`wire_short_name_references_once`, blocks the whole pass), and kinematics `create_graph` (`judge_link_lengths`, runs with no `judge` flag). *Approach:* keep the retry, move the work off the critical path (a resumable queue after the graph is committed, lock released before voting), and put the kinematics one behind the same `run_judge` flag as other crates.
+3. **"Every pair in a walk" is only true of one graph per modality.** `OrchestrationState.modality_graphs` is `HashMap<String, u64>` (`mod.rs:~1355`, insert at `graphs.rs:~323`), so a walk with three images keeps one image graph and the other two are never paired. Same-modality pairs are not considered at all, in the walk or for linked files. *Approach:* pair from the full list of graphs the walk built (`file_graphs` / `classified_file_graphs` plus the prompt graph), and decide same-modality pairs through the same judge.
+4. **CSP features leak into `CalibrateDecoder`.** The CSP accuracy note is honest (filters refitted per fold), but `bci_read.rs` also stores all-trials `csp_features` on each epoch, and `CalibrateDecoder` plus `feature_vector` (`BCI/main.rs:~2604, ~2920, ~3296`) use stored `csp_features` in their own leave-one-out. Calibrating on those epochs reports an inflated accuracy. *Fix:* store descriptive CSP features under a separate field that decoders do not read, or refit inside the fold there too.
+5. **CAD lost data it used to keep.** Before `bc31016`, every gear / rack / screw mate was stored as a `joint_geometry` record with the full serialized constraint. `joints::of` returns None for suppressed mates and a reduced object otherwise. That breaks "nothing dropped". *Fix:* keep the full constraint inside the record, and keep suppressed mates marked as suppressed.
+6. **Judged cross-modal edges are stored as `discovered_via: "Manual"`** (`cross_modal_nominate::ensure_link`, copied from the older link handler). They were judged, not made by hand, so provenance is wrong and they cannot be told apart for calibration. *Fix:* `ZeroShot`, and keep the verdict / nominators with the edge.
+7. **The judge for a pair with no overlap sees very little.** It is shown names, keywords and topics only, and many container names are like "Biology graph (12 nodes, 9 edges)". So the headline case (same subject, different words) may still get a NO for lack of evidence. *Approach:* add each graph's digest (`graph_fanout::digest_graph`, entries and main node contents), windowed to the reading model. This is probably the single biggest intelligence gain available by editing.
+8. **Evidence text is unbounded.** All shared values and all neighbours go into one question. Doctrine is chunk to the model's window, never cut and never refuse.
+9. **Cost is unmeasured and can be large:** pairs grow with the square of a project's graphs, NO pairs are re-asked whenever a new link changes their evidence, and short methodology names are voted on per occurrence. Measure on the first run before optimizing; do not drop votes.
+
+### 0.8 All open work, with how to approach each
+**A. By editing, intelligence expansion first**
+1. The nine defects above (1 to 4 first).
+2. Declared node types nothing references (static scan 2026-12-17, about 38): 3D 25 (Vertex, Edge, Face, Loop, Spline, Surface, Metaball, Volume, GreasePencilLayer, Lattice, NLAStrip, GeometryNodes, Hair, DynamicPaint, Image, FreestyleLineStyle, CompositorNode, RenderLayer, RenderPass, MotionTrack, TrackingMarker, SolvedCamera, Library, CustomAttribute, BoundingBoxNode); network 5 (NetworkSegmentNode, ServiceDependencyNode, TopTalkerNode, ASPathNode, BGPPeerNode); text 6 (Chunk, TrueTextSpan, FileReference, ChunkReference, SupplementarySection, InferredConcept); biology HistologyFeatureNode; math `MathGraphNodeType::Scope`. For each: find where the data is born; build it, or record why it is stored another way (e.g. as a SuppliedRecord). Text's six first. The scan counts any reference, so a referenced type may still never be constructed; `tools/calibration/node_type_catalogue.py` and real graphs after the rebuild settle that.
+3. Cross-modal, what remains of the design (`docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md`): resolve the per-crate `CrossModalRef` placeholder nodes to the real target node after a YES (still self-loops or placeholders, e.g. CAD `ProvidesJointGeometry` is `cid -> cid`); node-to-node links, not only graph-to-graph; the declared cross-modal edge types never constructed; step E auto-run chains through `tools/affinity-runner` (autostart stays `none` unless the operator switches it on); then retire the free-list hook in `src/zsei/hooks.rs` only after the new path has run and been gated.
+4. Call sites: every row has a disposition, but **not every row was re-read in code**. Worklist section E marks each `read` or `row`. Re-read the `row` ones against the code. Row 13's substring sweep covered `src/orchestrator` only; `src/` outside it and the pipeline crates are unswept. Row 19 remainder: show the tool-call reviewer a media payload's graph digest. Rows 1/18: text and math keyword stoplists still exist.
+5. Review holes recorded earlier and not closed: see `docs/FULL_REMAINING_PLAN_2026-12-16.md` (grep `OPEN`), e.g. BCI Analyze for EEGLAB .set / XDF / NWB / OpenEphys, XTF reprojection, IMU benchmark sample rate read from timestamps, emitter mobility as a field, richer evidence for `audio:segment_type`.
+6. UI / walk animations / deployment guides: `docs/UI_ENGINES_FULLSPACE_AND_WALK_ANIMATIONS_2026-12-15.md`, `docs/UI_ANIMATION_DESIGN_2026-11-03.md`, `docs/GRAPH_NATIVE_UIUX_GUIDE.md`, `docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md`, `docs/DEPLOY_WITH_OZONE_GUIDE.md`.
+7. Older tracks that are paused, not finished (do not mistake silence for done): voice box and living baseline (`docs/VOICE_*`), graph-native training G1-G24 (`docs/GRAPH_NATIVE_FANOUT_SPANOUT_SEARCH_FOR_ALL_TRAINING_2026-11-25.md`), designed-not-built items (`docs/DESIGNED_NOT_BUILT_REGISTRY.md`), generation image <-> 3D <-> video (`docs/GENERATION_AND_CROSS_MODAL_PLAN_2026-12-14.md`), P2P and marketplace (`docs/P2P_AND_SHARED_MCP_COMMUNICATION_GUIDE.md`). `docs/MASTER_REMAINING_WORK_GUIDE.md` is the older wide index.
+
+**B. Needs material from the operator**
+JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record specification; the Crippen paper (doi 10.1021/ci990307l); a real BrainVision ASCII export. Also one decision: what counts as one BCI "session" for alignment (no source states it).
+
+**C. Needs the rebuild (when the operator says so), in this order**
+1. One crate at a time with `tools/build_guarded.sh` (7.6 GB laptop; a parallel build has OOM-killed the session). Host and all 28 modality crates. `reflection` and `decision_gate` gained `chrono`; the host `Modality` enum gained 22 variants, so an older binary cannot read new containers.
+2. Fix compile errors without deleting functionality. When one error class appears, grep for it everywhere.
+3. Run the tests, including the ones written and never run. Back up the graph data before the first launch.
+4. The operator launches the host from the repo root.
+
+**D. Needs the running host**
+Measure every judge site on known answers, weakest model included (`docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md`), new sites first: `cross_modal:pair`, `blueprint:reuse`, `amt:branch_prune`, `web_search:clock_only`, `kinematics:link_length`, `methodology:short_name_reference`. CSP against a public motor-imagery set. Read real graphs for node-type values. 11 quinoid and 9 organometallic chemistry cases. Then passes 2 and 3 over every modality (section 3b).
+
+### 0.9 Best practices that have paid off here
+- **Read the path to the return.** A fix on code that never runs, or JSON that never deserializes (defect 1), looks finished in a diff.
+- **Check real bytes before writing a binary decoder**, and again after. It caught an XTF offset off by two and confirmed KMALL in one pass.
+- **When you add a model call, ask what happens with no model, and what lock is held while it waits** (defect 2).
+- **When you report accuracy, trace every feature back to whether it saw the test item** (defect 4).
+- **When you replace a writer, diff what the old one stored** (defect 5).
+- **When you say "every", find the data structure and check it can hold every** (defect 3).
+- **After a feature is written, follow it to its consumer**: an edge nobody traverses and a graph nobody registers add no intelligence.
+- **A new struct field goes above its neighbour's doc comment and serde attributes**, not between them and their field.
+- **Review your own day's work once before reporting it done.** All nine defects above came from one such pass.
+- Work in small commits with messages that say what changed and that it is unbuilt.
+
+### 0.10 Direct answers to the questions the operator asks most
+- *Were all node types captured?* No. The large majority have code that references them; about 38 declared types have none (0.8 A2), and "has a construction site" is still not "appears in a real graph".
+- *Was everything captured to expand intelligence?* No. The main mechanisms are written; the largest remaining gains are defect 7 (give the cross-modal judge graph content), defect 3 (all graphs, not one per modality), defect 1 (source graphs into search) and 0.8 A3 (node-to-node links).
+- *Were all call-site rows reviewed?* All have a recorded decision. Not all were re-verified in code (0.8 A4).
+- *Does it work?* Unknown. It has not been compiled or run since the no-build order.
 
 ## 1. The goal, in the operator's words
 "make Ozone-Studio production-ready and fully real", the GOAL being to switch ALL of Ozone to graph native. "we are going to go through all modalities again, 1x1, do calibration again, cross modality, all on graph, and recalibrate, seeing the full potential of all; we update findings for presentation as well; we aren't limiting ourselves to files, we are to SURPASS all with graph and all capabilities; download anything missing for testing; we are going to be re-judging all labels, what we judged prior, expanding etc.; and we are doing this 2-3x for new findings and insights, taking all prior findings into account: how it all works (span out, fan out, graph search), all we reviewed to bring back, whether all edits were captured, edge links, judgments, semantic capture, expanding all capabilities, statics vs call sites, registrations. No omission."
@@ -270,3 +362,4 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 
 2026-12-17 (full capture): added section 0 (read first: current regime, priority, why text comes first, the cross-modal rule and its correction, open list in order), section 8d (eight new traps), docs/STATE_CAPTURE_2026-12-17.md and the new files in the index.
 2026-12-17 (end of session): section 0 open list updated after the cross-modal work, the call-site dispositions and the four readers were committed (through e4c587b).
+2026-12-17 (final capture, operator order: review only, no edits to code): section 0 rewritten as a self-contained cold start, with nine defects found by reviewing the day's work (0.7), all open work with approaches (0.8), a node-type scan, best practices and direct answers.
