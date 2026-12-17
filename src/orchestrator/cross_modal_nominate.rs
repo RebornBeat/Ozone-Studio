@@ -243,6 +243,28 @@ pub(crate) fn record_no(data_dir: &std::path::Path, a_mod: &str, a_id: u64, b_mo
     }
 }
 
+/// Cross-modal step C: a confirmed link is stored on BOTH containers, whatever the two modalities' own handlers did (some write one side,
+/// some modalities have no handler), so span-out and search reach either graph from the other. Idempotent. True when an edge was added.
+pub(crate) async fn ensure_link(store: &dyn super::StoreAccess, a: u64, b: u64) -> Result<bool, String> {
+    let mut added = false;
+    for (from, to) in [(a, b), (b, a)] {
+        let container = store.get_container(from).await?.ok_or_else(|| format!("container {from} not found"))?;
+        let mut context = container["local_state"]["context"].clone();
+        if !context.is_object() {
+            return Err(format!("container {from} has no local_state.context"));
+        }
+        if related_ids(&container).contains(&to) {
+            continue;
+        }
+        let mut relationships = context["relationships"].as_array().cloned().unwrap_or_default();
+        relationships.push(serde_json::json!({ "target_id": to, "relation_type": "RelatedTo", "discovered_via": "Manual" }));
+        context["relationships"] = Value::Array(relationships);
+        store.update_container(from, serde_json::json!({ "metadata": null, "context": context, "storage": null, "hints": null })).await?;
+        added = true;
+    }
+    Ok(added)
+}
+
 /// Evidence for one pair, read from the store and from the two graphs' stored content. None when either container cannot be read.
 pub(crate) async fn gather(store: &dyn super::StoreAccess, data_dir: &std::path::Path, a_mod: &str, a_id: u64, b_mod: &str, b_id: u64) -> Option<PairEvidence> {
     let (Ok(Some(a)), Ok(Some(b))) = (store.get_container(a_id).await, store.get_container(b_id).await) else { return None };
@@ -270,6 +292,9 @@ pub(crate) async fn gather(store: &dyn super::StoreAccess, data_dir: &std::path:
 /// Verdicts are kept with their evidence fingerprint in `cross_modal_judged.json`, so only new or changed pairs cost a vote.
 pub(crate) async fn link_project_graphs(store: &dyn super::StoreAccess, executor: &dyn super::PipelineExecutor, data_dir: &std::path::Path, project_id: u64) {
     use crate::shared_contracts::k_validation;
+    // one pass at a time: graph lanes run concurrently and share the verdict file
+    static PASS: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let _pass = PASS.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
     let mut graphs: BTreeMap<u64, (String, u64)> = BTreeMap::new();
     for row in super::graph_on_link::ledger_rows(Some(project_id)) {
         if row["status"].as_str() != Some("complete") {
@@ -335,13 +360,14 @@ pub(crate) async fn link_project_graphs(store: &dyn super::StoreAccess, executor
                 }
                 let Some(input) = super::graphs::link_action_for(src, *src_id, tgt, *tgt_id, "RelatesTo") else { continue };
                 match executor.execute(*pipeline, input).await {
-                    Ok(r) if r.get("link_result").is_some() => {
-                        linked = true;
-                        break;
-                    }
+                    Ok(r) if r.get("link_result").is_some() => break,
                     Ok(r) => tracing::warn!(src_id, tgt_id, reply = %r, "cross-modal link: the pipeline made no link"),
                     Err(e) => tracing::warn!(src_id, tgt_id, error = %e, "cross-modal link: the pipeline call failed"),
                 }
+            }
+            match ensure_link(store, *a_id, *b_id).await {
+                Ok(_) => linked = true,
+                Err(e) => tracing::warn!(a_id, b_id, error = %e, "cross-modal link confirmed but not stored; retried on the next pass"),
             }
         }
         memo.insert(key, serde_json::json!({ "fingerprint": fingerprint, "yes": yes, "linked": linked }));

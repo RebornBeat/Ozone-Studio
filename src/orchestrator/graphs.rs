@@ -476,6 +476,28 @@ impl PromptOrchestrator {
         yes
     }
 
+    /// Step C for a pair the judge confirmed: the modality handler's typed link when there is one, then the edge on both containers. True when a link was made.
+    /// The pair is marked done for this walk only once the edge is stored.
+    async fn store_confirmed_link(&self, state: &mut OrchestrationState, key: (u64, u64, u8), action: Option<(u64, serde_json::Value)>) -> bool {
+        let mut made = false;
+        if let Some((pipeline, input)) = action {
+            match self.executor.execute(pipeline, input).await {
+                Ok(result) => made = result.get("link_result").is_some(),
+                Err(e) => tracing::warn!(pipeline, error = %e, "cross-modal link: the pipeline call failed"),
+            }
+        }
+        match super::cross_modal_nominate::ensure_link(&*self.store, key.0, key.1).await {
+            Ok(added) => {
+                state.cross_modal_linked.insert(key);
+                made || added
+            }
+            Err(e) => {
+                tracing::warn!(a = key.0, b = key.1, error = %e, "cross-modal link confirmed but not stored; retried on the next pass");
+                made
+            }
+        }
+    }
+
     /// Single cross-modal reference pass. Returns count of new edges discovered.
     /// Pass 1-2: text ↔ others. Pass 3+: inter-modality.
     async fn run_cross_modal_reference_pass(
@@ -502,15 +524,12 @@ impl PromptOrchestrator {
                 if !self.cross_modal_pair_confirmed(state, "text", text_gid, target_modality, *target_gid).await {
                     continue;
                 }
-                state.cross_modal_linked.insert((text_gid, *target_gid, 0));
                 let text_pipeline = self.modality_name_to_pipeline_id("text");
-                let Some(link_input) = link_action_for("text", text_gid, target_modality, *target_gid, "ReferencesModality") else { continue };
-                if let Ok(result) = self.executor.execute(text_pipeline, link_input).await {
-                    if result.get("link_result").is_some() {
-                        new_edges += 1;
-                        if let Some(gs) = state.graph_states.get_mut(target_gid) {
-                            gs.cross_modal_edge_count += 1;
-                        }
+                let action = link_action_for("text", text_gid, target_modality, *target_gid, "ReferencesModality").map(|input| (text_pipeline, input));
+                if self.store_confirmed_link(state, (text_gid, *target_gid, 0), action).await {
+                    new_edges += 1;
+                    if let Some(gs) = state.graph_states.get_mut(target_gid) {
+                        gs.cross_modal_edge_count += 1;
                     }
                 }
             }
@@ -519,22 +538,20 @@ impl PromptOrchestrator {
         // Phase B: All → text back-references (pass 2+)
         if pass_number >= 2 {
             if let Some(text_gid) = text_graph_id {
-                for (source_modality, source_gid) in all_graphs.iter().filter(|(k, _)| {
-                    k != "text" && MODALITIES_WITH_LINK_HANDLER.contains(&k.as_str())
-                }) {
+                for (source_modality, source_gid) in all_graphs.iter().filter(|(k, _)| k != "text") {
                     if state.cross_modal_linked.contains(&(*source_gid, text_gid, 1)) {
                         continue;
                     }
                     if !self.cross_modal_pair_confirmed(state, source_modality, *source_gid, "text", text_gid).await {
                         continue;
                     }
-                    state.cross_modal_linked.insert((*source_gid, text_gid, 1));
-                    let source_pipeline = self.modality_name_to_pipeline_id(source_modality);
-                    let Some(link_input) = link_action_for(source_modality, *source_gid, "text", text_gid, "ReferencedBy") else { continue };
-                    if let Ok(result) = self.executor.execute(source_pipeline, link_input).await {
-                        if result.get("link_result").is_some() {
-                            new_edges += 1;
-                        }
+                    let action = if MODALITIES_WITH_LINK_HANDLER.contains(&source_modality.as_str()) {
+                        link_action_for(source_modality, *source_gid, "text", text_gid, "ReferencedBy").map(|input| (self.modality_name_to_pipeline_id(source_modality), input))
+                    } else {
+                        None
+                    };
+                    if self.store_confirmed_link(state, (*source_gid, text_gid, 1), action).await {
+                        new_edges += 1;
                     }
                 }
             }
@@ -552,23 +569,19 @@ impl PromptOrchestrator {
                     if state.cross_modal_linked.contains(&(*a_gid, *b_gid, 2)) {
                         continue;
                     }
-                    // either side can make the link: the executing pipeline needs a LinkToModality handler and an action for this pair
+                    // either side's LinkToModality handler may add its typed link; a pair with no handler still gets the stored edge
                     let action = [(a_mod, a_gid, b_mod, b_gid), (b_mod, b_gid, a_mod, a_gid)].into_iter().find_map(|(src, src_gid, tgt, tgt_gid)| {
                         if !MODALITIES_WITH_LINK_HANDLER.contains(&src.as_str()) {
                             return None;
                         }
                         link_action_for(src, *src_gid, tgt, *tgt_gid, "RelatesTo").map(|input| (src.clone(), input))
                     });
-                    let Some((executing, link_input)) = action else { continue };
                     if !self.cross_modal_pair_confirmed(state, a_mod, *a_gid, b_mod, *b_gid).await {
                         continue;
                     }
-                    state.cross_modal_linked.insert((*a_gid, *b_gid, 2));
-                    let pipeline = self.modality_name_to_pipeline_id(&executing);
-                    if let Ok(result) = self.executor.execute(pipeline, link_input).await {
-                        if result.get("link_result").is_some() {
-                            new_edges += 1;
-                        }
+                    let action = action.map(|(executing, input)| (self.modality_name_to_pipeline_id(&executing), input));
+                    if self.store_confirmed_link(state, (*a_gid, *b_gid, 2), action).await {
+                        new_edges += 1;
                     }
                 }
             }
