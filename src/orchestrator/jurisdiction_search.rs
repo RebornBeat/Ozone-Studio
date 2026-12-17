@@ -70,18 +70,43 @@ fn now_secs() -> u64 {
 
 /// Real, checkable signal — was the retrieved URL on a domain that looks
 /// official (government/international-body) — not a fabricated confidence
-/// score. Deliberately simple substring checks; a wrong classification here
+/// score. Decided on the URL's HOST by its labels (2026-12-17, call-site row 13: a substring of the whole URL called
+/// `evil.gov.attacker.com` official); a wrong classification here
 /// only affects the recorded `official_source` flag, never whether the
 /// content is trusted for enforcement (nothing this function produces ever
 /// gets an action stronger than `Log`).
 fn looks_official(url: &str) -> bool {
     let u = url.to_lowercase();
-    u.contains(".gov")
-        || u.contains(".gouv")
-        || u.contains(".europa.eu")
-        || u.contains("legislation.gov")
-        || u.contains(".un.org")
-        || u.contains("official-gazette")
+    let rest = u.split_once("://").map(|(_, r)| r).unwrap_or(&u);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").trim_end_matches('.');
+    let labels: Vec<&str> = host.split('.').collect();
+    let government = |label: &str| matches!(label, "gov" | "gouv" | "gob" | "mil");
+    let n = labels.len();
+    (n >= 2 && government(labels[n - 1]))
+        || (n >= 3 && labels[n - 1].len() == 2 && government(labels[n - 2]))
+        || host == "europa.eu" || host.ends_with(".europa.eu")
+        || host == "un.org" || host.ends_with(".un.org")
+        || host == "gc.ca" || host.ends_with(".gc.ca") || host.ends_with(".admin.ch")
+}
+
+#[cfg(test)]
+mod official_host_tests {
+    use super::looks_official;
+
+    #[test]
+    fn government_hosts_are_official() {
+        for u in ["https://www.congress.gov/bill", "http://legislation.gov.uk/x", "https://www.legifrance.gouv.fr", "https://eur-lex.europa.eu/a", "https://presidencia.gob.do:443/y"] {
+            assert!(looks_official(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn gov_elsewhere_in_the_url_is_not() {
+        for u in ["https://evil.gov.attacker.com/law", "https://example.com/.gov/act", "https://congress.gov@evil.example/x", "https://blog.example/official-gazette"] {
+            assert!(!looks_official(u), "{u}");
+        }
+    }
 }
 
 /// Attempt to populate real, search-backed national-scope jurisdiction

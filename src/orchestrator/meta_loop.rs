@@ -670,7 +670,8 @@ async fn audit_methodology_quality_once(store: &Arc<dyn StoreAccess>, stats: &mu
             continue;
         }
         let Some((name, kws, body)) = methodology_whole(store, id).await else { continue };
-        if name.starts_with("[retired]") || name.to_lowercase().contains("retired") {
+        // retirement is the marker this system writes, not the word (call-site row 13: "Handling retired hardware" was never audited)
+        if name.starts_with("[retired]") {
             continue;
         }
         let mut problems: Vec<&str> = Vec::new();
