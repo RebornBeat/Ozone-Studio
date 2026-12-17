@@ -2495,7 +2495,9 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 IMUDataSource::BinaryProtocol { file_path, format, sample_rate_hz, .. } =>
                     (format!("Binary {:?}: {}", format, file_path), format.clone().into(), *sample_rate_hz),
                 IMUDataSource::BenchmarkDataset { root_path, dataset_format, sequence_name } =>
-                    (format!("Benchmark {:?}: {}/{}", dataset_format, root_path, sequence_name), IMUSensorModel::Unknown, 200.0),
+                    (format!("Benchmark {:?}: {}/{}", dataset_format, root_path, sequence_name),
+                        // READ from the dataset's own publication, not judged: EuRoC MAV (Burri et al. 2016) states an Analog Devices ADIS16448; TUM VI (Schubert et al. 2018) states a Bosch BMI160. Any other dataset format states no model here: Unknown.
+                        match dataset_format { BenchmarkFormat::EuRoC => IMUSensorModel::Custom("ADIS16448".to_string()), BenchmarkFormat::TUM_VI => IMUSensorModel::BMI160, _ => IMUSensorModel::Unknown }, 200.0),
                 IMUDataSource::PhoneSensorLog { file_path, platform, sample_rate_hz } =>
                     (format!("Phone {:?}: {}", platform, file_path), IMUSensorModel::PhoneIMU_Generic, *sample_rate_hz),
                 IMUDataSource::LiveStream { endpoint, sensor_model, sample_rate_hz, .. } =>

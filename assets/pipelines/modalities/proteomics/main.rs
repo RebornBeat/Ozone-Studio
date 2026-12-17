@@ -528,6 +528,19 @@ pub struct ActiveSiteResidue {
     pub role: ActiveSiteRole,
 }
 
+/// 2026-12-16 (READ, not judged): the role UniProt's `ACT_SITE` feature STATES in its note ("Proton acceptor", "Nucleophile", "Proton donor"...). A note that names two roles ("Proton donor/acceptor"), another role, or nothing states no single declared role: Unknown.
+fn active_site_role_of_note(note: Option<&str>) -> ActiveSiteRole {
+    let n = match note { Some(n) => n.trim().to_lowercase(), None => return ActiveSiteRole::Unknown };
+    if n.contains('/') || n.contains(" and ") { return ActiveSiteRole::Unknown; }
+    if n.starts_with("proton acceptor") { ActiveSiteRole::ProtonAcceptor }
+    else if n.starts_with("proton donor") { ActiveSiteRole::ProtonDonor }
+    else if n.starts_with("nucleophile") { ActiveSiteRole::Nucleophile }
+    else if n.starts_with("electron donor") { ActiveSiteRole::ElectronDonor }
+    else if n.starts_with("electron acceptor") { ActiveSiteRole::ElectronAcceptor }
+    else if n.contains("transition state") { ActiveSiteRole::Transition_State }
+    else { ActiveSiteRole::Unknown }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum ActiveSiteRole {
     #[default] Unknown, Catalytic, Nucleophile, ElectronDonor, ElectronAcceptor,
@@ -1741,7 +1754,7 @@ fn uniprot_analysis(executor: &PipelineExecutor, path: &str) -> Result<Proteomic
             match f.key.as_str() {
                 "DOMAIN" => a.domains.push(ProteinDomain { domain_id: next, protein_id, domain_name: f.note.clone().unwrap_or_default(), start_residue: f.start, end_residue: f.end, ..Default::default() }),
                 "MOTIF" => a.structural_motifs.push(StructuralMotif { motif_id: next, protein_id, motif_type: f.note.clone().unwrap_or_default(), start_residue: f.start, end_residue: f.end, function: None }),
-                "ACT_SITE" => a.active_sites.push(ActiveSite { site_id: next, protein_id, residue_positions: (f.start..=f.end).map(|p| ActiveSiteResidue { position: p, amino_acid: residue(p), role: ActiveSiteRole::Unknown }).collect(), catalytic_mechanism: f.note.clone(), evidence, ..Default::default() }),
+                "ACT_SITE" => a.active_sites.push(ActiveSite { site_id: next, protein_id, residue_positions: (f.start..=f.end).map(|p| ActiveSiteResidue { position: p, amino_acid: residue(p), role: active_site_role_of_note(f.note.as_deref()) }).collect(), catalytic_mechanism: f.note.clone(), evidence, ..Default::default() }),
                 "BINDING" => a.binding_sites.push(BindingSite { site_id: next, protein_id, residue_positions: (f.start..=f.end).collect(), ligand_name: f.ligand.clone(), evidence, ..Default::default() }),
                 "DISULFID" => a.disulfide_bonds.push(DisulfideBond { bond_id: next, protein_id, cys_position_a: f.start, cys_position_b: f.end, is_intermolecular: f.note.as_deref().map_or(false, |n| n.starts_with("Interchain")), partner_protein_id: None }),
                 "SIGNAL" => a.signal_peptides.push(SignalPeptide { sp_id: next, protein_id, start: f.start, end: f.end, signal_type: SignalPeptideType::Classical, cleavage_site: f.end }),
@@ -3716,5 +3729,16 @@ mod carried_result_tests {
         assert_eq!(a.structures.len(), 1);
         assert!(results_as_analysis(ProteomicsModalityOutput { success: false, predicted_structure: Some(ProteinStructure::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(ProteomicsModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod active_site_role_tests {
+    use super::*;
+    #[test] fn a_stated_role_is_read_and_an_ambiguous_note_is_not() {
+        assert!(matches!(active_site_role_of_note(Some("Proton acceptor")), ActiveSiteRole::ProtonAcceptor));
+        assert!(matches!(active_site_role_of_note(Some("Nucleophile; by similarity")), ActiveSiteRole::Nucleophile));
+        assert!(matches!(active_site_role_of_note(Some("Proton donor/acceptor")), ActiveSiteRole::Unknown));
+        assert!(matches!(active_site_role_of_note(None), ActiveSiteRole::Unknown));
     }
 }

@@ -1449,6 +1449,7 @@ async fn create_graph(
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
     if run_judge {
+        if let Some(r) = analysis.propagation_model.as_mut() { let _ = judge::fill_unknown_field("sonar:bottom_type_fill", std::slice::from_mut(r), "bottom_type", &["Sand", "Mud", "Rock", "Gravel", "Coral", "Vegetation", "HardBottom", "SoftBottom"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await; }
         let _ = judge::fill_unknown_field("sonar:classification_fill", &mut analysis.targets, "classification", &["Vessel", "Submarine", "UUV", "Mine", "Wreck", "Rock", "Debris", "Fish", "MarineMammal", "FishSchool", "GasSeep", "BubbleColumn", "SedimentFeature", "PipelineOrCable"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
         let _ = judge::fill_unknown_field("sonar:feature_type_fill", &mut analysis.subsurface_features, "feature_type", &["GasSeep", "FluidExpulsion", "BSR", "BuriedChannel", "PaleoValley", "SaltDiapir", "FaultZone", "BuriedDebris"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
     }

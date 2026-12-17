@@ -54,7 +54,10 @@ def main():
     tbody = structs.get(T, '')
     lists = dict((re.sub(r'^.*Vec<(\w+)>.*$', r'\1', m.group(0)), m.group(1)) for m in re.finditer(r'pub (\w+):\s*Vec<\w+>', tbody))
     lists = {}
-    for m in re.finditer(r'pub (\w+):\s*Vec<(\w+)>', tbody): lists.setdefault(m.group(2), m.group(1))
+    for m in re.finditer(r'pub (\w+):\s*Vec<(\w+)>', tbody): lists.setdefault(m.group(2), (m.group(1), 'vec'))
+    for m in re.finditer(r'pub (\w+):\s*Option<(\w+)>', tbody): lists.setdefault(m.group(2), (m.group(1), 'opt'))
+    for m in re.finditer(r'pub (\w+):\s*([A-Z]\w+)\s*,', tbody):
+        if m.group(2) in structs: lists.setdefault(m.group(2), (m.group(1), 'one'))
     plan, unplaced = [], []
     for e, variants in enums.items():
         placed = False
@@ -70,16 +73,25 @@ def main():
     how = 'model_call' if via_model_call else ('executor' if via_executor else None)
     has_model_call = has_judge and how is not None
     print(f'{name}: analysis={T} flag={flag} judge={has_judge} ask-via={how}; {len(plan)} fills, {len(unplaced)} unplaced')
-    for l, f, e, v, s in plan: print(f'  fill  {T}.{l}[{s}].{f}: {e} ({len(v)} variants)')
+    for l, f, e, v, s in plan: print(f'  fill  {T}.{l[0]} ({l[1]})[{s}].{f}: {e} ({len(v)} variants)')
     for e in unplaced: print(f'  UNPLACED {e}')
     if not apply: return
     if not (has_model_call and flag): print('cannot apply: needs mod judge, a way to ask (mod model_call or an executor with llm_zero_shot) and a judge flag parameter'); return
-    if 'wire_unknown_fills' in t: print('already applied'); return
+    existing = 'tools/wire_unknown_fills.py' in t
     lines = []
     for l, f, e, v, s in plan:
         vs = ', '.join('"%s"' % x for x in v)
         ask = f'model_call::ask("{name}", "{f}", p, 20)' if via_model_call else 'executor.llm_zero_shot(&p, 20)'
-        lines.append(f'        let _ = judge::fill_unknown_field("{name}:{f}_fill", &mut analysis.{l}, "{f}", &[{vs}], |p: String| async move {{ {ask}.await }}).await;')
+        target = {'vec': f'&mut analysis.{l[0]}', 'opt': None, 'one': f'std::slice::from_mut(&mut analysis.{l[0]})'}[l[1]]
+        call = f'judge::fill_unknown_field("{name}:{f}_fill", {{T}}, "{f}", &[{vs}], |p: String| async move {{ {ask}.await }}).await'
+        if l[1] == 'opt': line = '        if let Some(r) = analysis.%s.as_mut() { let _ = %s; }' % (l[0], call.replace('{T}', 'std::slice::from_mut(r)'))
+        else: line = '        let _ = ' + call.replace('{T}', target) + ';'
+        if f'"{name}:{f}_fill"' in t and f'analysis.{l[0]}' in t: continue
+        lines.append(line)
+    if existing:
+        if not lines: print('nothing new to add'); return
+        i = t.index('tools/wire_unknown_fills.py'); j = t.index('    if %s {\n' % flag, i) + len('    if %s {\n' % flag)
+        t = t[:j] + '\n'.join(lines) + '\n' + t[j:]; open(path, 'w').write(t); print('added', len(lines)); return
     block = ('    // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record\'s stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).\n'
              '    let mut analysis = analysis;\n    if %s {\n%s\n    }\n' % (flag, '\n'.join(lines)))
     # insert after the signature's opening brace

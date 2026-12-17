@@ -1815,13 +1815,29 @@ fn extract_step_references(statement: &str, current_step_number: usize) -> Vec<u
 /// existed and worked — this was purely a missing-source-data gap, not a
 /// missing-consumer one. Same honest-evidence-only discipline as
 /// `extract_step_references`: no textual evidence, no node.
+/// 2026-12-16 (READ, not judged): the number set a variable is STATED to range over in the text: `x \in \mathbb{R}` / `x ∈ ℝ` / `x \in \mathbf{Z}`, or the prose `x is (a|an) real|integer|natural|rational|complex (number)`.
+/// A variable the text does not constrain is None (Unknown): its type is never inferred from its name.
+fn stated_variable_type(text: &str, name: &str) -> Option<VariableType> {
+    let n = regex::escape(name);
+    let lead = r"(?:^|[^A-Za-z0-9_\\])";
+    let by_letter = |c: &str| match c { "R" => Some(VariableType::Real), "Z" => Some(VariableType::Integer), "N" => Some(VariableType::Natural), "Q" => Some(VariableType::Rational), "C" => Some(VariableType::Complex), _ => None };
+    let set = Regex::new(&format!(r"{lead}{n}\s*(?:\\in|∈)\s*(?:\\math(?:bb|bf)\s*\{{\s*([RZNQC])\s*\}}|\\math(?:bb|bf)\s+([RZNQC])\b|([ℝℤℕℚℂ]))")).ok()?;
+    if let Some(c) = set.captures(text) {
+        if let Some(m) = c.get(1).or_else(|| c.get(2)) { return by_letter(m.as_str()); }
+        if let Some(m) = c.get(3) { return match m.as_str() { "ℝ" => Some(VariableType::Real), "ℤ" => Some(VariableType::Integer), "ℕ" => Some(VariableType::Natural), "ℚ" => Some(VariableType::Rational), "ℂ" => Some(VariableType::Complex), _ => None }; }
+    }
+    let prose = Regex::new(&format!(r"(?i){lead}{n}\s+(?:is|be|are)\s+(?:an?\s+)?(real|integer|natural|rational|complex)\b")).ok()?;
+    prose.captures(text).and_then(|c| match c.get(1)?.as_str().to_lowercase().as_str() { "real" => Some(VariableType::Real), "integer" => Some(VariableType::Integer), "natural" => Some(VariableType::Natural), "rational" => Some(VariableType::Rational), "complex" => Some(VariableType::Complex), _ => None })
+}
+
 fn extract_variable_introduction(statement: &str) -> Option<Variable> {
     let re = Regex::new(r"(?i)\blet\s+([A-Za-z][A-Za-z0-9_]*)\s+be\b").ok()?;
     let cap = re.captures(statement)?;
     let name = cap.get(1)?.as_str().to_string();
+    let var_type = stated_variable_type(statement, &name).unwrap_or(VariableType::Unknown);
     Some(Variable {
         name,
-        var_type: VariableType::Unknown,
+        var_type,
         constraints: vec![],
         scope: None,
         quantifier: None,
@@ -2555,7 +2571,7 @@ async fn parse_expression(
         }
         calls(&ex, &mut fn_names);
         let variables: Vec<Variable> = if extract_variables {
-            ids.into_iter().map(|name| Variable { name, var_type: VariableType::Unknown, constraints: vec![], scope: None, quantifier: None, initial_value: None }).collect()
+            ids.into_iter().map(|name| { let var_type = stated_variable_type(expression, &name).unwrap_or(VariableType::Unknown); Variable { name, var_type, constraints: vec![], scope: None, quantifier: None, initial_value: None } }).collect()
         } else { vec![] };
         let mut ops_found = Vec::new();
         mexpr::operators(&ex, &mut ops_found);
@@ -2609,7 +2625,7 @@ async fn parse_expression(
             (MathNodeType::Function, _) => ExpressionType::Function,
             _ => ExpressionType::Statement,
         };
-        let variables: Vec<Variable> = if extract_variables { vars.into_iter().map(|name| Variable { name, var_type: VariableType::Unknown, constraints: vec![], scope: None, quantifier: None, initial_value: None }).collect() } else { vec![] };
+        let variables: Vec<Variable> = if extract_variables { vars.into_iter().map(|name| { let var_type = stated_variable_type(expression, &name).unwrap_or(VariableType::Unknown); Variable { name, var_type, constraints: vec![], scope: None, quantifier: None, initial_value: None } }).collect() } else { vec![] };
         let operations: Vec<MathOperation> = ops.into_iter().map(|(kind, sym)| MathOperation { name: kind, symbol: sym, operand_types: vec![], result_type: String::new(), associativity: None, precedence: None }).collect();
         let normalized = if gaps.is_empty() { expression.to_string() } else { format!("{expression} [{} gap(s) kept for review: {}]", gaps.len(), gaps.join("; ")) };
         return Ok(ParseResult { ast, expression_type, variables, operations, content_keywords: extract_content_keywords(expression), constants: vec![], domain: None, range: None, properties: vec![], normalized: Some(normalized) });
@@ -4747,5 +4763,17 @@ mod carried_result_tests {
         let out = results_as_analysis(serde_json::json!({ "success": true, "action": "AnalyzeProof", "result": { "is_valid": true } }));
         assert_eq!(out["analysis"], serde_json::json!({ "analysis_type": "Proof", "parse_result": null, "proof_analysis": { "is_valid": true } }));
         assert!(results_as_analysis(serde_json::json!({ "success": true, "action": "Evaluate", "result": {} })).get("analysis").is_none());
+    }
+}
+
+#[cfg(test)]
+mod stated_variable_type_tests {
+    use super::*;
+    #[test] fn a_stated_number_set_is_read_and_an_unconstrained_variable_is_not_typed() {
+        assert!(matches!(stated_variable_type("x \\in \\mathbb{R}, y > 0", "x"), Some(VariableType::Real)));
+        assert!(matches!(stated_variable_type("for n ∈ ℕ", "n"), Some(VariableType::Natural)));
+        assert!(matches!(stated_variable_type("Let z be a complex number", "z"), Some(VariableType::Complex)));
+        assert!(stated_variable_type("x + y = 2", "x").is_none());
+        assert!(stated_variable_type("ax \\in \\mathbb{R}", "x").is_none());
     }
 }

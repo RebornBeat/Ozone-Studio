@@ -1553,6 +1553,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
     if run_judge {
+        if let Some(r) = analysis.scene_understanding.as_mut() { let _ = judge::fill_unknown_field("depth:scene_type_fill", std::slice::from_mut(r), "scene_type", &["Indoor_Room", "Indoor_Corridor", "Outdoor_Urban", "Outdoor_Rural", "Industrial", "Warehouse", "Construction", "Underground", "Aerial_Oblique"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await; }
         let _ = judge::fill_unknown_field("depth:plane_type_fill", &mut analysis.extracted_planes, "plane_type", &["Floor", "Ceiling", "Wall", "Ramp", "Roof", "Road", "WaterSurface"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
     }
 
