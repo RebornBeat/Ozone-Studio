@@ -2099,7 +2099,24 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
             // is listed in the notes (the reader never refuses: an unreadable file is kept with its gaps stated)
             if let DepthDataSource::E57File { file_path, .. } = &data {
                 return Ok(match e57::read(file_path) {
-                    Ok(sm) => { let (description, notes) = e57::describe(&sm); DepthModalityOutput { success: true, analysis: Some(DepthAnalysisResult { analysis_id: executor.generate_id(), source_description: description, point_count: sm.scans.iter().map(|c| c.record_count).sum(), scan_count: sm.scans.len() as u32, processing_notes: notes, ..Default::default() }), ..Default::default() } }
+                    Ok(sm) => {
+                        let (description, mut notes) = e57::describe(&sm);
+                        let mut res = DepthAnalysisResult { analysis_id: executor.generate_id(), source_description: description, point_count: sm.scans.iter().map(|c| c.record_count).sum(), scan_count: sm.scans.len() as u32, ..Default::default() };
+                        match e57::points(file_path) {
+                            Ok((points, more)) => {
+                                notes.extend(more);
+                                if let Some((lo, hi, spacing)) = pointcloud::geometry(&points) {
+                                    let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+                                    res.bounding_box = BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size };
+                                    res.mean_point_spacing_m = Some(spacing as f32);
+                                    if size[0] * size[1] > 0.0 { res.point_density_per_m2 = Some((points.len() as f64 / (size[0] * size[1])) as f32); }
+                                }
+                            }
+                            Err(e) => notes.push(format!("E57 points: {e}")),
+                        }
+                        res.processing_notes = notes;
+                        DepthModalityOutput { success: true, analysis: Some(res), ..Default::default() }
+                    }
                     Err(e) => DepthModalityOutput { success: false, error: Some(e), ..Default::default() },
                 });
             }
