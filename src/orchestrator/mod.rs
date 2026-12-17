@@ -35,6 +35,7 @@ use tokio::sync::RwLock;
 // Import task module
 use crate::task::{TaskManager, TaskPriority};
 
+mod cross_modal_nominate; // evidence for cross-modal link judgements (nominators add evidence, the judge decides)
 pub mod adapters;
 mod amt;
 mod response;
@@ -1331,6 +1332,8 @@ pub(crate) struct OrchestrationState {
     /// A pair is attempted once. `link_to_modality` returns a fresh `link_result` on EVERY call (even for an existing link), so the
     /// pass used to count every re-attempt as a "new edge" and never reached 5 quiet passes — it ran to the 31-pass ceiling.
     pub cross_modal_linked: std::collections::HashSet<(u64, u64, u8)>,
+    /// Cross-modal verdicts of this walk, by unordered graph pair: (fingerprint of the evidence the judge saw, its verdict). A pair is asked again only when its evidence has changed.
+    pub cross_modal_judged: HashMap<(u64, u64), (u64, bool)>,
     /// Capability gaps already JUDGED by the in-walk closure step this walk (lower-cased names) — each gap is judged once, which also
     /// guarantees the closure/re-plan loop terminates.
     pub closure_attempted: std::collections::HashSet<String>,
@@ -2095,6 +2098,7 @@ impl PromptOrchestrator {
             classified_file_graphs: Vec::new(),
             chunk_graph_ids: Vec::new(),
             cross_modal_linked: std::collections::HashSet::new(),
+            cross_modal_judged: HashMap::new(),
             closure_attempted: std::collections::HashSet::new(),
             provider_session: std::collections::HashMap::new(),
             walk_expansion: Vec::new(),
