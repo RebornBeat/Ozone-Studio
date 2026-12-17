@@ -140,6 +140,8 @@ pub enum IMUModalityAction {
     /// Fuse multiple IMUs on an articulated body
     FuseMultiIMU {
         imu_streams: Vec<IMUStream>,
+        /// inline, or the path of a JSON file that holds it
+        #[serde(deserialize_with = "crate::inline_or_file")]
         body_model: ArticulatedBodyModel,
         fusion_method: MultiIMUFusion,
     },
@@ -3755,6 +3757,24 @@ fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { retur
 /// READ from the dataset's own publication, not judged: EuRoC MAV (Burri et al. 2016) states an Analog Devices ADIS16448; TUM VI (Schubert et al. 2018) states a Bosch BMI160. Any other format states no model here.
 fn benchmark_sensor_model(format: &BenchmarkFormat) -> IMUSensorModel {
     match format { BenchmarkFormat::EuRoC => IMUSensorModel::Custom("ADIS16448".to_string()), BenchmarkFormat::TUM_VI => IMUSensorModel::BMI160, _ => IMUSensorModel::Unknown }
+}
+
+/// 2026-12-17: a value given inline, or as the path of a JSON file that holds it (the source that states it is often a file of its own).
+fn inline_or_file<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    use serde::de::Error;
+    let given = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    let value = match &given {
+        serde_json::Value::String(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| D::Error::custom(format!("{path}: {e}")))?;
+            serde_json::from_str::<serde_json::Value>(&text).map_err(|e| D::Error::custom(format!("{path}: {e}")))?
+        }
+        _ => given,
+    };
+    serde_json::from_value(value).map_err(D::Error::custom)
 }
 
 const STEP_BASIS: &str = "peaks of |acceleration| above the midpoint of the recording's median and 95th percentile, at least 0.6 of the recording's own autocorrelation period apart; no steps unless a period between 0.25 s and 2 s exceeds 4/sqrt(n) autocorrelation";

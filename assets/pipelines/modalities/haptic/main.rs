@@ -105,6 +105,7 @@ pub enum HapticModalityAction {
     /// Compute contact geometry from pressure map
     ComputeContactGeometry {
         pressure_map: PressureMap,
+        #[serde(deserialize_with = "crate::inline_or_file")]
         sensor_geometry: SensorGeometry,
         object_compliance: Option<f32>,    // Pa^-1
     },
@@ -3384,6 +3385,24 @@ mod carried_result_tests {
 #[allow(dead_code)]
 fn slip_proxies_superseded(shear_start_n: f32, shear_end_n: f32, normal_end_n: f32) -> (f32, f32) {
     ((shear_end_n - shear_start_n).abs() * 50.0, shear_end_n.atan2(normal_end_n).to_degrees())
+}
+
+/// 2026-12-17: a value given inline, or as the path of a JSON file that holds it (the source that states it is often a file of its own).
+fn inline_or_file<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    use serde::de::Error;
+    let given = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    let value = match &given {
+        serde_json::Value::String(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| D::Error::custom(format!("{path}: {e}")))?;
+            serde_json::from_str::<serde_json::Value>(&text).map_err(|e| D::Error::custom(format!("{path}: {e}")))?
+        }
+        _ => given,
+    };
+    serde_json::from_value(value).map_err(D::Error::custom)
 }
 
 /// (profile id, slip id, the measured facts) for every force profile whose stated sample times overlap a slip's [start, start + duration]. A profile with no timestamps, or with no overlap, nominates nothing.
