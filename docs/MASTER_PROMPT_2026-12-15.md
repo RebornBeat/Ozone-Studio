@@ -211,6 +211,7 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 - docs/IMPLIED_STRUCTURE_WORKLIST_2026-12-16.md: the implied-structure pass over every modality except chemistry, grep-measured, definitions and the evidence each needs (not built: no builds allowed)
 - docs/FORK_CAPTURE_2026-12-16.md + docs/FORK_CALL_SITES_2026-12-16.md: the fork's and follow-up edits (no build run), the relation classification of the 64, call sites 190-198 (crosslink spatiotemporal nominator, typed relation labels, sequence equality, span-out classifier fix)
 - tools/calibration/run_after.sh: queue a long step behind another (waits for a marker in a result file, runs with the guarded-build memory settings, writes ONE result file ending `QUEUE DONE`); the throwaway queue scripts of this stretch lived in /tmp and are not durable
+- docs/FULL_REMAINING_PLAN_2026-12-16.md: the ONE list of everything still to do (verification debt, edits owed, measurement, open findings, passes, operator-only, order), including the check that no labelled "duplicate" node type was dropped and the caveat that the EDGE-side labels were never re-read against the code
 - docs/STATE_CAPTURE_2026-12-16.md: the end-of-window state: done, found, verified, stopped forks, open list, resume order
 - docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md: what to calibrate and measure, accuracy first, speed only after, with the text grammar-type calibration against a treebank
 - assets/pipelines/shared/judge.rs (vote_relations, vote_labels, record_unresolved -> model_calls/confetti_catch.jsonl) and assets/pipelines/shared/not_stated.rs (shown / is_stated / is_unknown_label): the two shared helpers of the 2026-12-16 passes
@@ -224,3 +225,5 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-16 (end of window): added the EIGHTH BATCH paragraph to section 8 and docs/STATE_CAPTURE_2026-12-16.md (full state, findings, forks, open list, resume order).
 
 2026-12-16 (final): added doctrine 9 (accuracy first, speed last), section 8b (ninth batch: what the line counts mean, which way the work went, the text grammar node-type requirements), section 8c (collected traps to be wary of), the calibration plan and state capture in the index.
+
+2026-12-16 (plan): added docs/FULL_REMAINING_PLAN_2026-12-16.md to the index; node-type "false duplicate" check recorded (all 31 labelled types now have a constructor; the edge-side labels are NOT yet re-read).
