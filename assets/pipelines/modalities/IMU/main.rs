@@ -3752,8 +3752,6 @@ pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]
 fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
 
-/// Samples of a delimited text file by the DECLARED columns and units (converted to m/s², rad/s; magnetometer as written). A first line
-/// whose cells are not numbers is the header; any other unreadable row is an error naming its line, never skipped.
 /// READ from the dataset's own publication, not judged: EuRoC MAV (Burri et al. 2016) states an Analog Devices ADIS16448; TUM VI (Schubert et al. 2018) states a Bosch BMI160. Any other format states no model here.
 fn benchmark_sensor_model(format: &BenchmarkFormat) -> IMUSensorModel {
     match format { BenchmarkFormat::EuRoC => IMUSensorModel::Custom("ADIS16448".to_string()), BenchmarkFormat::TUM_VI => IMUSensorModel::BMI160, _ => IMUSensorModel::Unknown }
@@ -3801,6 +3799,8 @@ mod step_peak_tests {
     #[test] fn a_recording_too_short_is_not_measurable() { assert_eq!(step_peaks(&wave(20, 100.0, 2.0, 2.0), 100.0), None); assert_eq!(step_peaks(&wave(1000, 100.0, 2.0, 2.0), 0.0), None); }
 }
 
+/// Samples of a delimited text file by the DECLARED columns and units (converted to m/s², rad/s; magnetometer as written). A first line
+/// whose cells are not numbers is the header; any other unreadable row is an error naming its line, never skipped.
 fn read_csv_samples(path: &str, t_col: usize, a_cols: [usize; 3], g_cols: [usize; 3], m_cols: Option<[usize; 3]>, a_unit: &AccelUnit, g_unit: &GyroUnit) -> Result<Vec<IMUSample>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let a_scale: f64 = match a_unit { AccelUnit::MetersPerSecondSquared => 1.0, AccelUnit::G_Force => 9.80665, AccelUnit::MG => 9.80665e-3 };

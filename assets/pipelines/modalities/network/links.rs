@@ -89,6 +89,17 @@ pub fn classify(links: &[Link]) -> (Option<&'static str>, String) {
     (t, what)
 }
 
+/// `classify`, but only when the links are COMPLETE as evidence: every device that appears in a physical link must have contributed its own neighbour table. One device's table always looks like a star around that device,
+/// whatever the real network is, so a partial set of tables decides nothing. (Device names must match across tables; an LLDP chassis id that matches no named device leaves the type undecided.)
+pub fn classify_reported(links: &[Link]) -> (Option<&'static str>, String) {
+    let physical: Vec<&Link> = links.iter().filter(|l| l.physical && l.a != l.b).collect();
+    let reporters: BTreeSet<&str> = physical.iter().map(|l| l.a.as_str()).collect();
+    let devices: BTreeSet<&str> = physical.iter().flat_map(|l| [l.a.as_str(), l.b.as_str()]).collect();
+    let silent = devices.difference(&reporters).count();
+    if silent > 0 { return (None, format!("{} of {} devices contributed a neighbour table: links between the other {silent} cannot be seen, so no topology type is decided", reporters.len(), devices.len())); }
+    classify(links)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +116,10 @@ mod tests {
         assert_eq!(classify(&ls(&[("a", "b"), ("c", "d")])).0, None);
         assert_eq!(classify(&ls(&[("a", "b"), ("b", "c")])).0, None);
         assert_eq!(classify(&[]).0, None);
+    }
+    #[test] fn one_devices_table_is_not_a_star() {
+        assert_eq!(classify_reported(&ls(&[("h", "a"), ("h", "b"), ("h", "c")])).0, None);
+        assert_eq!(classify_reported(&ls(&[("h", "a"), ("h", "b"), ("h", "c"), ("a", "h"), ("b", "h"), ("c", "h")])).0, Some("Star"));
     }
     #[test] fn cdp_neighbours_with_their_ports() {
         let (l, _) = read("Device ID: sw2\nInterface: Gi0/1,  Port ID (outgoing port): Gi0/24\nDevice ID: sw3\nInterface: Gi0/2,  Port ID (outgoing port): Gi0/23\n", "cdp_detail", Some("sw1")).unwrap();

@@ -3098,7 +3098,7 @@ async fn read_links(executor: &PipelineExecutor, files: &[LinkFile], project_id:
     }
     if all.is_empty() { return fail(format!("no link was read from {} file(s): {}", files.len(), notes.join("; "))); }
     let only: Vec<links::Link> = all.iter().map(|(_, l)| l.clone()).collect();
-    let (kind, basis) = links::classify(&only);
+    let (kind, basis) = links::classify_reported(&only);
     let topology = kind.and_then(|k| serde_json::from_value::<TopologyType>(serde_json::json!(k)).ok()).unwrap_or(TopologyType::Unknown);
     let mut nodes: Vec<NetworkGraphNode> = vec![NetworkGraphNode { node_id: 1, node_type: NetworkNodeType::NetworkScene, content: format!("Link graph from {} file(s); topology: {} ({basis})", files.len(), kind.unwrap_or("not decided")), version: 1, ..Default::default() }];
     let mut edges: Vec<NetworkGraphEdge> = Vec::new();

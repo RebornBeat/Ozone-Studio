@@ -2464,20 +2464,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         } } }
     }
 
-    // ── SLIP→FORCE-PROFILE edges ──
-    // 2026-12-17: this linked EVERY force profile to EVERY slip (an unjudged all-pairs causal claim). A profile is now NOMINATED as a slip's cause only when its stated time span covers the slip's onset, and the edge exists only after
-    // the strength-N yes/no on the measured values (site haptic:causes_slip). Without judging no causal edge is written.
+    // ── SLIP→FORCE-PROFILE edges (2026-12-17) ── this used to link EVERY force profile to EVERY slip, unjudged. A force profile is now NOMINATED as a slip's cause only when its stated samples overlap the slip's span in time
+    // (`slip_cause_candidates`), and the edge is written only after the strength-N yes/no (site haptic:causes_slip; the measured overlap and forces are in the question). Without judging no causal edge is written.
     if run_judge {
         let mut proposals: Vec<(u64, u64, HapticEdgeType, String)> = Vec::new();
-        for sl in &analysis.slip_events {
-            let Some(&(_, slip_nid)) = slip_node_ids.iter().find(|(id, _)| *id == sl.slip_id) else { continue };
-            for fp in &analysis.force_profiles {
-                let (Some(t0), Some(t1)) = (fp.timestamps_sec.iter().copied().reduce(f32::min), fp.timestamps_sec.iter().copied().reduce(f32::max)) else { continue };
-                if sl.start_time_sec < t0 as f64 || sl.start_time_sec > t1 as f64 { continue; }
-                let suffix = format!("/FP/{}", fp.profile_id);
-                let Some(fp_nid) = nodes.iter().find(|n| matches!(n.node_type, HapticNodeType::ForceProfileNode) && n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
-                proposals.push((fp_nid, slip_nid, HapticEdgeType::CausesSlip, format!("measured: the {:?} force profile spans {t0:.3}-{t1:.3} s (peak {:.3} N, mean {:.3} N) and the slip begins at {:.3} s with normal force {:.3} N; stated pre-slip friction coefficient: {}", fp.axis, fp.peak_n, fp.mean_n, sl.start_time_sec, sl.normal_force_at_slip_n, sl.pre_slip_friction_coeff.map(|v| format!("{v:.3}")).unwrap_or_else(|| "not stated".to_string()))));
-            }
+        for (profile_id, slip_id, reason) in slip_cause_candidates(&analysis.force_profiles, &analysis.slip_events) {
+            let suffix = format!("/FP/{}", profile_id);
+            let Some(fp_nid) = nodes.iter().find(|n| matches!(n.node_type, HapticNodeType::ForceProfileNode) && n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
+            let Some(&(_, slip_nid)) = slip_node_ids.iter().find(|(id, _)| *id == slip_id) else { continue };
+            proposals.push((fp_nid, slip_nid, HapticEdgeType::CausesSlip, reason));
         }
         let ex = executor;
         let (kept, _refused) = {
@@ -2486,8 +2481,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         };
         for (f, tn, k, reason) in kept {
             let mut properties = HashMap::new();
-            properties.insert("basis".to_string(), serde_json::json!(reason));
-            properties.insert("judged".to_string(), serde_json::json!(true));
+            properties.insert("basis".to_string(), serde_json::json!(reason)); properties.insert("judged".to_string(), serde_json::json!(true));
             edges.push(HapticGraphEdge { edge_id, from_node: f, to_node: tn, edge_type: k, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
             edge_id += 1;
         }
@@ -3390,4 +3384,31 @@ mod carried_result_tests {
 #[allow(dead_code)]
 fn slip_proxies_superseded(shear_start_n: f32, shear_end_n: f32, normal_end_n: f32) -> (f32, f32) {
     ((shear_end_n - shear_start_n).abs() * 50.0, shear_end_n.atan2(normal_end_n).to_degrees())
+}
+
+/// (profile id, slip id, the measured facts) for every force profile whose stated sample times overlap a slip's [start, start + duration]. A profile with no timestamps, or with no overlap, nominates nothing.
+fn slip_cause_candidates(profiles: &[ForceProfile], slips: &[SlipEvent]) -> Vec<(u64, u64, String)> {
+    let mut out = Vec::new();
+    for fp in profiles {
+        let times: Vec<f64> = fp.timestamps_sec.iter().filter(|t| t.is_finite()).map(|t| *t as f64).collect();
+        if times.is_empty() { continue; }
+        let (p0, p1) = (times.iter().cloned().fold(f64::INFINITY, f64::min), times.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+        for s in slips {
+            let (s0, s1) = (s.start_time_sec, s.start_time_sec + s.duration_sec as f64);
+            if !(s0.is_finite() && s1.is_finite()) || p1 < s0 || p0 > s1 { continue; }
+            out.push((fp.profile_id, s.slip_id, format!("measured: the force profile ({:?} axis, peak {:.3} N, mean {:.3} N) is sampled from {p0:.4} s to {p1:.4} s; the slip runs from {s0:.4} s to {s1:.4} s with normal force {:.3} N at slip and stated friction coefficient {}", fp.axis, fp.peak_n, fp.mean_n, s.normal_force_at_slip_n, s.pre_slip_friction_coeff.map(|m| format!("{m:.3}")).unwrap_or_else(|| "not stated".to_string()))));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod slip_cause_tests {
+    use super::*;
+    #[test] fn only_a_profile_sampled_during_the_slip_is_nominated() {
+        let fp = |id: u64, t: &[f32]| ForceProfile { profile_id: id, timestamps_sec: t.to_vec(), ..Default::default() };
+        let slip = SlipEvent { slip_id: 9, start_time_sec: 2.0, duration_sec: 0.5, ..Default::default() };
+        let c = slip_cause_candidates(&[fp(1, &[1.9, 2.2]), fp(2, &[5.0, 6.0]), fp(3, &[])], &[slip]);
+        assert_eq!(c.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), vec![(1, 9)]);
+    }
 }
