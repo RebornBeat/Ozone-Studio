@@ -93,6 +93,12 @@ pub enum BCIModalityAction {
         /// 2026-12-17: the baseline window as offsets in seconds from each cue (for example -2.0 to -0.5), as the PROTOCOL states it. With it each epoch carries its ERSP in dB.
         #[serde(default)]
         baseline_window_s: Option<(f64, f64)>,
+        /// 2026-12-17: for a P300 recording, which cue labels are TARGET stimuli, as the protocol states it
+        #[serde(default)]
+        target_labels_stated: Vec<String>,
+        /// 2026-12-17: for an SSVEP recording, the stimulation frequencies, as the protocol states them
+        #[serde(default)]
+        stimulus_frequencies_hz: Vec<f32>,
     },
     /// Create graph from analysis result
     CreateGraph {
@@ -2396,13 +2402,47 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                 Err(e) => Ok(BCIModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
-        BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep, cue_labels, epoch_window_s, baseline_window_s } => {
+        BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep, cue_labels, epoch_window_s, baseline_window_s, target_labels_stated, stimulus_frequencies_hz } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             // 2026-12-16: EEG with markers in a MotorImagery paradigm is analysed for real (bci_read.rs); every other source and paradigm still fails, saying so.
             if let BCIDataSource::EEGWithMarkers { file_path, format, marker_channel, paradigm } = &data {
+                // 2026-12-17: P300 and SSVEP recordings are read the same way and handed to the existing actions, epoch by epoch
+                if matches!(paradigm, BCIParadigm::P300_Speller | BCIParadigm::SSVEP) {
+                    let fail = |e: String| Ok(BCIModalityOutput { success: false, error: Some(e), ..Default::default() });
+                    let is_p300 = matches!(paradigm, BCIParadigm::P300_Speller);
+                    if is_p300 && target_labels_stated.is_empty() { return fail("a P300 read needs target_labels_stated: which cues are targets is a protocol fact the file does not decide".to_string()); }
+                    if !is_p300 && stimulus_frequencies_hz.is_empty() { return fail("an SSVEP read needs stimulus_frequencies_hz: the stimulation frequencies are a protocol fact".to_string()); }
+                    let (spans, mut notes) = match bci_read::cue_spans(file_path, format, marker_channel, &cue_labels, epoch_window_s) { Ok(v) => v, Err(e) => return fail(e) };
+                    let mut analysis = BCIAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("native read of {file_path}: {} cue epoch(s), {paradigm:?}", spans.len()), paradigm: Some(paradigm.clone()), ..Default::default() };
+                    if let Some(first) = spans.first() {
+                        analysis.sample_rate_hz = first.fs.round() as u32;
+                        analysis.electrode_labels = first.labels.clone();
+                        analysis.electrode_count = first.labels.len() as u32;
+                    }
+                    if is_p300 {
+                        let epochs: Vec<ERPEpoch> = spans.iter().map(|s| ERPEpoch { epoch_id: executor.generate_id(), data: s.data.clone(), sample_rate_hz: s.fs.round() as u32, baseline_start_ms: (s.offsets_s.0 * 1000.0) as f32, stimulus_onset_ms: 0.0, epoch_end_ms: (s.offsets_s.1 * 1000.0) as f32, channel_labels: s.labels.clone(), is_target: s.label.as_ref().map_or(false, |l| target_labels_stated.iter().any(|t| t.eq_ignore_ascii_case(l))), stimulus_label: s.label.clone() }).collect();
+                        let targets: Vec<bool> = epochs.iter().map(|e| e.is_target).collect();
+                        if !epochs.is_empty() {
+                            let out = Box::pin(execute_action(BCIModalityAction::ExtractP300 { epochs, stimulus_onset_ms: 0.0, target_labels: targets })).await?;
+                            analysis.p300_responses = out.p300_responses.unwrap_or_default();
+                        }
+                    } else {
+                        for s in &spans {
+                            let Some(samples) = s.data.first().cloned() else { continue };
+                            let indices: Vec<usize> = (0..s.data.len()).collect();
+                            let out = Box::pin(execute_action(BCIModalityAction::ExtractSSVEP { epoch: samples, sample_rate_hz: s.fs.round() as u32, stimulus_frequencies_hz: stimulus_frequencies_hz.clone(), channel_indices: indices, channels: s.data.clone(), judge: false })).await?;
+                            match out.ssvep_detection {
+                                Some(r) => analysis.ssvep_responses.push(r),
+                                None => notes.push(format!("the cue at {:.3} s gave no SSVEP measurement{}", s.onset_s, out.error.map(|e| format!(": {e}")).unwrap_or_default())),
+                            }
+                        }
+                    }
+                    analysis.processing_notes = notes;
+                    return Ok(BCIModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
+                }
                 if matches!(paradigm, BCIParadigm::MotorImagery) {
                     let params = bci_read::AnalyzeParams { baseline_window_s, path: file_path, format, marker_channel, paradigm, decode: decode_motor_imagery, cue_labels: &cue_labels, epoch_window_s };
                     return Ok(match bci_read::analyze_motor_imagery(&params, || executor.generate_id()) {

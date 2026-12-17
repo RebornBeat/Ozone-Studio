@@ -145,3 +145,5 @@ KEPT ON PURPOSE: the unreachable fabricated bodies in eeg/main.rs stay until the
 ### Also closed later on 2026-12-17 (same conditions: committed, not parsed / built / tested)
 Text <-> modality links (phases A and B) take the same nominate-and-judge gate as phase C | unmeasured self-awareness efficiency and capability strengths are absent; self-model values count once | IMU body model and haptic sensor geometry readable from a JSON file | BCI ERSP against a stated baseline window. GeoTIFF elevation reading already existed (dem::parse_geotiff, uncompressed).
 STILL OPEN, editable, after these: call-site worklist section B rows without a recorded disposition | KMALL sounding decode | BrainVision Analyzer files | BCI CSP, and P300 / SSVEP run from a file (the actions exist on arrays) | CAD joint geometry from the kinematics link | per-pair cross-modal nominators beyond shared keywords | UI / walk animations / deployment guides.
+
+Also closed 2026-12-17: BCI Analyze runs P300 and SSVEP from a file (cue epochs from the file, targets and stimulation frequencies stated by the protocol), through the existing ExtractP300 / ExtractSSVEP actions.

@@ -152,6 +152,28 @@ pub fn ersp_db(epoch: Option<f64>, baseline: Option<f64>) -> f32 {
     match (epoch, baseline) { (Some(p), Some(b)) if p > 0.0 && b > 0.0 => (10.0 * (p / b).log10()) as f32, _ => f32::NAN }
 }
 
+/// One cue's samples for an evoked-response analysis: the class the marker states, the window in seconds relative to the cue, and every data channel except the marker channel.
+pub struct CueSpan { pub label: Option<String>, pub onset_s: f64, pub offsets_s: (f64, f64), pub data: Vec<Vec<f32>>, pub labels: Vec<String>, pub fs: f64 }
+
+/// The file's cue epochs as raw samples, for the P300 and SSVEP actions. Same markers, cue rule and window rule as the motor-imagery read; a cue that cannot be bounded is counted in the notes.
+pub fn cue_spans(path: &str, format: &BCIFileFormat, marker_channel: &str, cue_labels: &[String], epoch_window_s: Option<(f64, f64)>) -> Result<(Vec<CueSpan>, Vec<String>), String> {
+    let rec = open(path, format)?;
+    let (markers, mut notes) = rec.markers(marker_channel)?;
+    let chan: Vec<usize> = (0..rec.labels.len()).filter(|&i| !rec.labels[i].eq_ignore_ascii_case(marker_channel)).collect();
+    let Some(&first) = chan.first() else { return Err("the file holds no data channel besides the marker channel".to_string()) };
+    let mut out = Vec::new();
+    let mut skipped = 0usize;
+    for (i, m) in markers.iter().enumerate() {
+        let Some(label) = cue_of(m, cue_labels) else { continue };
+        let Some((t0, t1)) = window_of(&markers, i, epoch_window_s).filter(|(a, b)| *a >= 0.0 && *b <= rec.duration_s + 1e-9) else { skipped += 1; continue };
+        let x = rec.span(t0, t1)?;
+        out.push(CueSpan { label, onset_s: m.onset_s, offsets_s: (t0 - m.onset_s, t1 - m.onset_s), data: chan.iter().map(|&c| x[c].iter().map(|v| *v as f32).collect()).collect(), labels: chan.iter().map(|&c| rec.labels[c].clone()).collect(), fs: rec.fs[first] });
+    }
+    if skipped > 0 { notes.push(format!("{skipped} cue(s) skipped: no epoch window inside the recording")); }
+    if out.is_empty() { notes.push("no cue epoch was read: state cue_labels, or use a file whose markers state durations or GDF cue codes".to_string()); }
+    Ok((out, notes))
+}
+
 pub struct AnalyzeParams<'a> { pub baseline_window_s: Option<(f64, f64)>, pub path: &'a str, pub format: &'a BCIFileFormat, pub marker_channel: &'a str, pub paradigm: &'a BCIParadigm, pub decode: bool, pub cue_labels: &'a [String], pub epoch_window_s: Option<(f64, f64)> }
 
 pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64) -> Result<BCIAnalysisResult, String> {
