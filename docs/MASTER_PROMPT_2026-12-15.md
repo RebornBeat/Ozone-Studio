@@ -100,7 +100,7 @@ The five findings are in 0.11. Fix status is updated here as each is done.
 - [x] tool output on the step path was cut to window/6; it is now read in parts when it is larger. Unrun.
 - [ ] **Still cutting, found by the same sweep, not fixed.** Each goes through `render_within_window`, which trims. They are decisions made on a partial view, so the fix is to ask per part and combine the verdicts (as `cross_modal_nominate::questions` does), not to window a generation:
   - (done: the pre-execution gate judges every part of the methodology rules against every part of the plan.)
-  - `stages.rs` ~4662: methodology rules for a step's compliance check. A rule that was trimmed cannot be violated.
+  - (done: a step's compliance check judges every part of the output against every part of the rules.)
   - `stages.rs` ~554 `jurisdiction_summary`, ~1887 blueprint rules, ~2693 / ~2708 / ~2755 simulation inputs, ~809 `file_relationships`, ~2804 `related_names`: planning inputs, lower risk, same fix or span them like the blueprint's branch list.
 
 ### 0.8 All open work, with how to approach each

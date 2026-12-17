@@ -4689,13 +4689,8 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             let mut rules_text_parts = Vec::new();
             for &method_id in &step.methodology_ids {
                 if let Ok(Some(container)) = self.store.get_container(method_id).await {
+                    // whole: rules over the window share are judged in parts below. A rule that was trimmed could not be violated.
                     if let Some(rules) = Self::rules_text_for(state, method_id, &container) {
-                        let rules = super::amt::render_within_window(
-                            state,
-                            "compliance_methodology_rules",
-                            8,
-                            rules,
-                        );
                         rules_text_parts.push(rules);
                     }
                 }
@@ -4726,15 +4721,24 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                 } else {
                     vec![output_text]
                 };
-                let span_count = output_spans.len();
+                let rules_all = rules_text_parts.join(" / ");
+                let rule_budget = (window / 8).max(1);
+                let rule_spans: Vec<String> = if window > 0 && crate::context_budget::estimate_tokens(&rules_all) > rule_budget {
+                    super::cross_modal_nominate::parts(&rules_all.lines().map(String::from).collect::<Vec<_>>(), rule_budget.saturating_mul(3))
+                } else {
+                    vec![rules_all]
+                };
+                // every part of the output against every part of the rules
+                let judged_pairs: Vec<(String, String)> = output_spans.iter().flat_map(|o| rule_spans.iter().map(move |r| (o.clone(), r.clone()))).collect();
+                let span_count = judged_pairs.len();
                 let mut span_outcomes: Vec<Option<ComplianceCheckResult>> = Vec::with_capacity(span_count);
-                for (span_i, output_text) in output_spans.into_iter().enumerate() {
+                for (span_i, (output_text, rules_shown)) in judged_pairs.into_iter().enumerate() {
                 let output_text = if span_count > 1 { format!("(output part {} of {})\n{}", span_i + 1, span_count, output_text) } else { output_text };
                 let compliance_prompt = format!(
                     "Decision rules for this task:\n{}\n\nOutput produced:\n{}\n\n\
                      Does the output comply with these rules? Return ONLY valid JSON: \
                      {{\"compliant\": true|false, \"reason\": \"brief explanation\"}}",
-                    rules_text_parts.join(" / "),
+                    rules_shown,
                     output_text
                 );
                 let compliance_input = serde_json::json!({
