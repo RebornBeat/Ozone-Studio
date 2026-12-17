@@ -257,7 +257,18 @@ impl TraversalEngine {
             // Add explicit relation targets to queue — real graph edges,
             // not just tree structure (see doc comment above).
             if let Some(container) = storage.load_node(current_id).await? {
-                for rel in &container.local_state.context.relationships {
+                // NODE EDGES (orchestrator/cross_modal_nodes.rs): a modality graph is also connected to every graph that holds a node linked to one of its nodes.
+                // They join the same list as explicit relations, so depth, visited and the result budget apply to them unchanged.
+                let mut context_relations = container.local_state.context.relationships.clone();
+                let link_base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                for (target, _) in crate::orchestrator::node_edges_from(std::path::Path::new(&link_base), current_id_for_links(&container)) {
+                    if !context_relations.iter().any(|r| r.target_id == target) {
+                        if let Ok(relation) = serde_json::from_value::<crate::types::container::Relation>(serde_json::json!({ "target_id": target, "relation_type": "RelatedTo", "discovered_via": "ZeroShot" })) {
+                            context_relations.push(relation);
+                        }
+                    }
+                }
+                for rel in &context_relations {
                     if !visited.contains(&rel.target_id) {
                         let mut new_path = path.clone();
                         new_path.push(rel.target_id);
@@ -677,4 +688,9 @@ impl TraversalEngine {
             _ => None,
         }
     }
+}
+
+/// The id a stored container carries for itself (used to look up the node edges stored beside its graph).
+fn current_id_for_links(container: &crate::types::container::Container) -> u64 {
+    container.global_state.container_id
 }

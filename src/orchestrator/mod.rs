@@ -36,6 +36,10 @@ use tokio::sync::RwLock;
 use crate::task::{TaskManager, TaskPriority};
 
 mod cross_modal_nodes; // node-to-node links between two graphs a judge has linked
+/// The node-to-node edges leaving a modality graph, for the store's own traversal (zsei/traversal.rs).
+pub(crate) fn node_edges_from(base: &std::path::Path, graph_id: u64) -> Vec<(u64, String)> {
+    cross_modal_nodes::edges_from(base, graph_id)
+}
 mod cross_modal_nominate; // evidence for cross-modal link judgements (nominators add evidence, the judge decides)
 pub mod adapters;
 mod amt;
