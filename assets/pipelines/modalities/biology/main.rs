@@ -2789,6 +2789,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
     }
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    supplied_records::typed(&[("histology_features", "HistologyFeatureNode")]); // 2026-12-17: the list has a node type of its own
     let supplied = supplied_records::records(&analysis, &["histology_features", "metabolic_reactions", "pathway_interactions", "protein_interaction_network", "regulatory_elements", "spatial_domains", "processing_notes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();

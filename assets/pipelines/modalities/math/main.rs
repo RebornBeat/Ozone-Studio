@@ -3486,6 +3486,29 @@ async fn create_graph(
             }
         }
 
+        // 2026-12-17: every scope of the stated scope tree is a Scope node, inside its parent scope, holding the proof steps in its stated step range
+        if let Some(tree) = &proof.scope_tree {
+            let mut scopes: std::collections::BTreeMap<String, &Scope> = std::collections::BTreeMap::new();
+            scopes.insert(tree.root.scope_id.clone(), &tree.root);
+            for s in tree.scopes.values() { scopes.insert(s.scope_id.clone(), s); }
+            let mut ids: HashMap<String, u64> = HashMap::new();
+            for (key, s) in &scopes {
+                let id = node_id_counter; node_id_counter += 1;
+                nodes.push(MathGraphNode { node_id: id, node_type: MathGraphNodeType::Scope, label: format!("{:?} {}", s.scope_type, key), content: format!("{:?}, steps {} to {}", s.scope_type, s.step_range.0, s.step_range.1), step_number: None,
+                    properties: HashMap::from([("scope_id".to_string(), Value::from(key.clone())), ("active_assumptions".to_string(), serde_json::to_value(&s.active_assumptions).unwrap_or(Value::Null)), ("variables".to_string(), serde_json::to_value(&s.variables).unwrap_or(Value::Null))]), annotations: vec![] });
+                ids.insert(key.clone(), id);
+            }
+            for (key, s) in &scopes {
+                let Some(&id) = ids.get(key) else { continue };
+                let parent = s.parent.as_ref().and_then(|p| ids.get(p)).copied().filter(|p| *p != id).unwrap_or(root_node_id);
+                edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: parent, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+                let inside: Vec<u64> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep && n.step_number.map_or(false, |k| k >= s.step_range.0 && k <= s.step_range.1)).map(|n| n.node_id).collect();
+                for step_id in inside {
+                    edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: id, to_node: step_id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::from([("basis".to_string(), Value::String("the step number is in the scope's stated range".to_string()))]) });
+                }
+            }
+        }
+
         // Add edges for discharged assumptions
         for step in &proof.steps {
             if let Some(step_node) = nodes.iter().find(|n| n.step_number == Some(step.step_number)) {

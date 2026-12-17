@@ -2025,6 +2025,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
     }
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    // 2026-12-17: these two lists have node types of their own
+    supplied_records::typed(&[("as_paths", "ASPathNode"), ("network_segments", "NetworkSegmentNode")]);
     let supplied = supplied_records::records(&analysis, &["resilience_metrics", "processing_notes", "as_paths", "network_segments", "overlay_networks", "wireless_aps", "capture_timestamp", "capture_duration_sec", "total_bytes_captured"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -2208,6 +2210,23 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
             n.bytes = Some(t.total_bytes);
             n.content.push_str(&format!(" traffic: sent={} received={} packets={} flows={} to={}", t.bytes_out, t.bytes_in, t.total_packets, t.total_flows, t.top_destinations.join(",")));
         }
+        // the measured traffic of one address as a node of its own, under its host where there is one (2026-12-17)
+        let parent = nodes.iter().find(|n| matches!(n.node_type, NetworkNodeType::HostNode) && n.ip_address.as_deref() == Some(t.ip_address.as_str())).map(|n| n.node_id).unwrap_or(root_id);
+        let tnid = node_id;
+        node_id += 1;
+        nodes.push(NetworkGraphNode {
+            node_id: tnid, node_type: NetworkNodeType::TopTalkerNode,
+            content: format!("Traffic of {}: {} bytes ({} sent, {} received), {} packets, {} flows; to {}; protocols {}", t.ip_address, t.total_bytes, t.bytes_out, t.bytes_in, t.total_packets, t.total_flows, t.top_destinations.join(","), t.top_protocols.join(",")),
+            ip_address: Some(t.ip_address.clone()),
+            bytes: Some(t.total_bytes),
+            materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/TopTalker/{}", project_id, graph_id, t.ip_address)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+            keywords: vec!["traffic".into(), t.ip_address.clone()],
+            hotness_score: 0.0,
+            ..Default::default()
+        });
+        edges.push(NetworkGraphEdge { edge_id, from_node: parent, to_node: tnid, edge_type: NetworkEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+        edge_id += 1;
     }
     if !analysis.protocol_distribution.is_empty() {
         let shares = analysis.protocol_distribution.iter().map(|p| format!("{} bytes={} flows={}", p.protocol, p.byte_count, p.flow_count)).collect::<Vec<_>>().join("; ");
@@ -2331,6 +2350,22 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
                 ..Default::default()
             });
             edge_id += 1;
+            // the dependency itself as a node, so what is stated about it can be found and linked to (2026-12-17); the direct edge above is kept
+            let dnid = node_id;
+            node_id += 1;
+            nodes.push(NetworkGraphNode {
+                node_id: dnid, node_type: NetworkNodeType::ServiceDependencyNode,
+                content: format!("Service {} depends on service {}: {:?}, critical={}{}", dep.downstream_service_id, dep.upstream_service_id, dep.dependency_type, serde_json::json!(dep.is_critical), dep.avg_latency_ms.map(|l| format!(", average latency {l} ms")).unwrap_or_default()),
+                materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/ServiceDependency/{}-{}", project_id, graph_id, dep.downstream_service_id, dep.upstream_service_id)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                keywords: vec!["service".into(), "dependency".into()],
+                hotness_score: 0.0,
+                ..Default::default()
+            });
+            for (from, to) in [(down_nid, dnid), (dnid, up_nid)] {
+                edges.push(NetworkGraphEdge { edge_id, from_node: from, to_node: to, edge_type: NetworkEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                edge_id += 1;
+            }
         }
     }
 
@@ -2338,7 +2373,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
     for peer in &analysis.bgp_peers {
         let pnid = node_id;
         nodes.push(NetworkGraphNode {
-            node_id: pnid, node_type: NetworkNodeType::HostNode,    // reuse HostNode for BGP peer
+            node_id: pnid, node_type: NetworkNodeType::BGPPeerNode,
             content: format!("BGP Peer: {}/{} → {}/{} state={:?} rx_pfx={} tx_pfx={}",
                 peer.local_ip, peer.local_as, peer.peer_ip, peer.peer_as,
                 peer.state, peer.prefixes_received, peer.prefixes_sent),
