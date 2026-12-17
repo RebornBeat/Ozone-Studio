@@ -878,6 +878,29 @@ pub enum Modality {
     /// UiDocument (pipeline 127): interface-element trees — html/css/dom-live/
     /// svg flavors (2026-10-31, the modality-127 wiring).
     UiDocument = 10,
+    /// 2026-12-17: every modality pipeline names itself in its graph container (they wrote `Unknown` because no variant existed for them).
+    Math = 11,
+    Chemistry = 12,
+    Dna = 13,
+    Eeg = 14,
+    ThreeD = 15,
+    Sound = 16,
+    Biology = 17,
+    Proteomics = 18,
+    Haptic = 19,
+    Thermal = 20,
+    Depth = 21,
+    Imu = 22,
+    Geospatial = 23,
+    Electromagnetic = 24,
+    Bci = 25,
+    ParametricCad = 26,
+    Kinematics = 27,
+    ControlSystems = 28,
+    NetworkTopology = 29,
+    Radar = 30,
+    Sonar = 31,
+    Hyperspectral = 32,
     Multimodal = 255,
 }
 

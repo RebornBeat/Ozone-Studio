@@ -1473,7 +1473,7 @@ impl PipelineExecutor {
             "global_state": {"container_id": 0, "parent_id": project_id, "child_ids": [], "child_count": 0, "version": 1},
             "local_state": {
                 "metadata": {
-                    "container_type": "ModalityGraph", "modality": "Unknown",
+                    "container_type": "ModalityGraph", "modality": "ThreeD",
                     "created_at": 0, "updated_at": 0,
                     "provenance": "3d-pipeline", "permissions": 0, "owner_id": 0,
                     "name": format!("3D graph ({} nodes, {} objects, {} edges)", g.nodes.len(), obj_count, g.edges.len()),

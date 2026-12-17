@@ -1523,7 +1523,7 @@ async fn persist_thermal_graph(graph: &mut ThermalGraph) -> Result<(), String> {
     let container = serde_json::json!({
         "global_state": {"container_id": 0, "parent_id": graph.project_id, "child_ids": [], "child_count": 0, "version": 1},
         "local_state": {
-            "metadata": {"container_type": "ModalityGraph", "modality": "Unknown", "created_at": now,
+            "metadata": {"container_type": "ModalityGraph", "modality": "Thermal", "created_at": now,
                 "updated_at": now, "provenance": "thermal-pipeline", "permissions": 0, "owner_id": 0,
                 "name": name, "materialized_path": null},
             "context": {"categories": [], "methodologies": [], "keywords": keywords,

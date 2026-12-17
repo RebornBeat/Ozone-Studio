@@ -2865,7 +2865,7 @@ async fn persist_dna_graph(graph: &mut DNAGraph) -> Result<(), String> {
     let container = serde_json::json!({
         "global_state": {"container_id": 0, "parent_id": graph.project_id, "child_ids": [], "child_count": 0, "version": 1},
         "local_state": {
-            "metadata": {"container_type": "ModalityGraph", "modality": "Unknown", "created_at": now,
+            "metadata": {"container_type": "ModalityGraph", "modality": "Dna", "created_at": now,
                 "updated_at": now, "provenance": "dna-pipeline", "permissions": 0, "owner_id": 0,
                 "name": name, "materialized_path": null},
             "context": {"categories": [], "methodologies": [], "keywords": keywords,

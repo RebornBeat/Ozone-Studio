@@ -8,11 +8,11 @@
 //!
 //! What is NOT done, and is said in the notes: ERSP against a baseline (the baseline window is a protocol fact the file does not state), CSP (needs the
 //! trial set and a chosen filter count), and any trial window the file or the caller does not state (a cue that cannot be bounded is skipped, listed, never padded).
-use crate::{edf, gdf};
+use crate::{brainvision, edf, gdf};
 use crate::{BCIAnalysisResult, BCIFileFormat, BCIParadigm, MotorImageryEpoch, MotorImageryFeatures};
 use std::collections::HashMap;
 
-pub enum Source { Edf(edf::Edf), Gdf(gdf::Gdf) }
+pub enum Source { Edf(edf::Edf), Gdf(gdf::Gdf), Bv(brainvision::Bv) }
 
 pub struct Rec {
     pub src: Source,
@@ -28,6 +28,15 @@ pub struct Rec {
 pub struct Marker { pub onset_s: f64, pub duration_s: Option<f64>, pub text: String, pub code: Option<u16>, /** true only for a GDF event: its code is then a code of the GDF 2.x event table */ pub gdf_table: bool }
 
 pub fn open(path: &str, format: &BCIFileFormat) -> Result<Rec, String> {
+    // BrainVision names itself by its header file, whatever format the caller wrote
+    if path.to_lowercase().ends_with(".vhdr") {
+        let b = brainvision::open(path)?;
+        let data_idx: Vec<usize> = (0..b.channels.len()).collect();
+        let labels = b.channels.iter().map(|c| c.name.clone()).collect();
+        let fs = vec![b.fs; b.channels.len()];
+        let (duration_s, notes) = (b.duration_s(), b.notes.clone());
+        return Ok(Rec { src: Source::Bv(b), data_idx, labels, fs, duration_s, notes });
+    }
     match format {
         BCIFileFormat::EDF | BCIFileFormat::BDF => {
             let e = edf::open(path)?;
@@ -54,6 +63,7 @@ impl Rec {
     pub fn span(&self, t0: f64, t1: f64) -> Result<Vec<Vec<f64>>, String> {
         match &self.src {
             Source::Edf(e) => { let all = e.read_span(t0, t1)?; Ok(self.data_idx.iter().map(|&i| all[i].clone()).collect()) }
+            Source::Bv(b) => b.read_span((t0.max(0.0) * b.fs).floor() as u64, (t1.max(0.0) * b.fs).floor() as u64),
             Source::Gdf(g) => {
                 let all = g.read_span(t0, t1)?;
                 let base = (t0 / g.record_s).floor().max(0.0) * g.record_s;
@@ -67,6 +77,7 @@ impl Rec {
         let mut notes = Vec::new();
         let mut out: Vec<Marker> = match &self.src {
             Source::Edf(e) => e.annotations()?.into_iter().filter(|(_, _, t)| !t.trim().is_empty()).map(|(on, d, t)| Marker { onset_s: on, duration_s: d, text: t, code: None, gdf_table: false }).collect(),
+            Source::Bv(b) => b.markers.iter().filter(|m| !m.kind.eq_ignore_ascii_case("New Segment")).map(|m| Marker { onset_s: m.position.saturating_sub(1) as f64 / b.fs, duration_s: (m.size > 1).then(|| m.size as f64 / b.fs), text: if m.description.trim().is_empty() { m.kind.clone() } else { m.description.trim().to_string() }, code: None, gdf_table: false }).collect(),
             Source::Gdf(g) => g.events.iter().map(|(on, ty, _ch, d)| Marker { onset_s: *on, duration_s: *d, text: gdf_event_name(*ty), code: Some(*ty), gdf_table: true }).collect(),
         };
         if out.is_empty() {
@@ -197,7 +208,7 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
         else { notes.push(format!("no epoch was decoded: {}", why.unwrap_or_else(|| "no labelled epoch with finite features".to_string()))); }
     }
     let sr = { let mut f: Vec<i64> = chan.iter().map(|&i| rec.fs[i].round() as i64).collect(); f.sort(); f.dedup(); if f.len() > 1 { notes.push(format!("channels differ in sampling rate ({f:?} Hz): each is analysed at its own rate; sample_rate_hz is the first channel's")); } rec.fs[chan[0]].round() as u32 };
-    let session_date = match &rec.src { Source::Edf(e) => Some(e.start.clone()).filter(|s| !s.trim().is_empty()), Source::Gdf(_) => None };
+    let session_date = match &rec.src { Source::Edf(e) => Some(e.start.clone()).filter(|s| !s.trim().is_empty()), Source::Gdf(_) | Source::Bv(_) => None };
     Ok(BCIAnalysisResult {
         analysis_id: next_id(), source_description: format!("native read of {} ({} data channels, {:.1} s, {} marker(s))", p.path, chan.len(), rec.duration_s, markers.len()),
         session_duration_sec: rec.duration_s as f32, paradigm: Some(p.paradigm.clone()), electrode_count: chan.len() as u32, sample_rate_hz: sr,
