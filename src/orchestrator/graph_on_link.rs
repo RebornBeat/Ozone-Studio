@@ -325,19 +325,7 @@ pub(crate) async fn register_source_graphs_once(store: &dyn StoreAccess) -> usiz
         keywords.push(modality.to_lowercase());
         keywords.sort();
         keywords.dedup();
-        let now = now_secs();
-        let container = json!({
-            "global_state": {"container_id": 0, "parent_id": project_id, "child_ids": [], "child_count": 0, "version": 1},
-            "local_state": {
-                "metadata": {"container_type": "ModalityGraph", "created_at": now, "updated_at": now, "provenance": "source_graph", "permissions": 0, "owner_id": 0,
-                    "name": format!("Source of {file_path} ({modality} parts)"), "materialized_path": null},
-                "context": {"categories": [], "methodologies": [], "keywords": keywords, "topics": [modality], "relationships": [], "learned_associations": [], "embedding": null},
-                "storage": {"db_shard_id": null, "vector_index_ref": null, "object_store_path": format!("graphs/{name}"), "compression_type": "None"},
-                "hints": {"access_frequency": 0, "hotness_score": 0.0, "last_accessed": 0, "centroid": null, "ml_prediction_weight": 0.0},
-                "integrity": {"content_hash": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "semantic_fingerprint": [], "last_verified": 0, "integrity_score": 1.0, "version_history": []},
-                "file_context": null, "code_context": null, "text_context": null, "external_ref": null
-            }
-        });
+        let container = source_graph_container(project_id, file_path, modality, &name, keywords);
         let id = match store.create_container(project_id, container).await {
             Ok(id) => id,
             Err(e) => {
@@ -345,7 +333,7 @@ pub(crate) async fn register_source_graphs_once(store: &dyn StoreAccess) -> usiz
                 continue;
             }
         };
-        if let Err(e) = super::cross_modal_nominate::ensure_link(store, id, graph_id).await {
+        if let Err(e) = super::cross_modal_nominate::ensure_link(store, id, graph_id, "CodeAnalysis").await {
             tracing::warn!(container = id, graph_id, error = %e, "source graph registered but not linked to its file's graph");
         }
         memo.insert(name, json!(id));
@@ -356,6 +344,33 @@ pub(crate) async fn register_source_graphs_once(store: &dyn StoreAccess) -> usiz
         added += 1;
     }
     added
+}
+
+/// The container a source graph is registered as. Full shape: every field `Container` requires is here (`metadata.modality` included).
+fn source_graph_container(project_id: u64, file_path: &str, modality: &str, name: &str, keywords: Vec<String>) -> Value {
+    let now = now_secs();
+    json!({
+            "global_state": {"container_id": 0, "parent_id": project_id, "child_ids": [], "child_count": 0, "version": 1},
+            "local_state": {
+                "metadata": {"container_type": "ModalityGraph", "modality": "Unknown", "created_at": now, "updated_at": now, "provenance": "source_graph", "permissions": 0, "owner_id": 0,
+                    "name": format!("Source of {file_path} ({modality} parts)"), "materialized_path": null},
+                "context": {"categories": [], "methodologies": [], "keywords": keywords, "topics": [modality], "relationships": [], "learned_associations": [], "embedding": null},
+                "storage": {"db_shard_id": null, "vector_index_ref": null, "object_store_path": format!("graphs/{name}"), "compression_type": "None"},
+                "hints": {"access_frequency": 0, "hotness_score": 0.0, "last_accessed": 0, "centroid": null, "ml_prediction_weight": 0.0},
+                "integrity": {"content_hash": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "semantic_fingerprint": [], "last_verified": 0, "integrity_score": 1.0, "version_history": []},
+                "file_context": null, "code_context": null, "text_context": null, "external_ref": null
+            }
+    })
+}
+
+#[cfg(test)]
+mod source_graph_registration_tests {
+    #[test]
+    fn the_registered_container_deserializes_as_a_container() {
+        let v = super::source_graph_container(7, "/x/a.rs", "code", "source_code_1.json", vec!["main".to_string()]);
+        let c: Result<crate::types::container::Container, _> = serde_json::from_value(v);
+        assert!(c.is_ok(), "{:?}", c.err());
+    }
 }
 
 /// Read-only view for `GET /callgraph/files`: the ledger rows (optionally of one project), as stored, plus each row's task state.
@@ -425,6 +440,9 @@ struct Job {
 
 /// Boot spawn (lib.rs, beside the ripple actors): the event subscriber, the workspace-load sweep and the single worker.
 pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, tasks: Arc<RwLock<TaskManager>>, lanes: crate::config::PipelineConfig) {
+    // cross-modal judging and node-to-node linking have their own workers (they serve walks too, so they start whether or not link-time graph creation is on)
+    super::cross_modal_nominate::spawn_worker(store.clone(), executor.clone(), data_dir());
+    super::cross_modal_nodes::spawn_worker(store.clone(), executor.clone(), data_dir());
     if !enabled() {
         tracing::info!("graph-on-link: OFF (OZONE_GRAPH_ON_LINK) — file links will not create graphs on their own");
         return;
@@ -794,10 +812,8 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
                 ledger_row(job, &hash, &modality, pipeline_id, "complete", json!({"task_id": task_id, "graph_id": gid, "nodes": d.nodes, "edges": d.edges, "entries": d.entries})),
             );
             run_specialists(executor, job, Some((modality.clone(), gid))).await;
-            // 2026-12-17: a linked file's graph is offered to the cross-modal judge together with the project's other graphs (it used to get no cross-modal edges until a walk happened to include both files)
-            if job.project_id != 0 {
-                super::cross_modal_nominate::link_project_graphs(store, executor, &data_dir(), job.project_id).await;
-            }
+            // a linked file's graph is offered to the cross-modal judge with the project's other graphs. Only queued here: the votes run in their own worker, not under this file's claim or lane
+            super::cross_modal_nominate::request_project_pass(job.project_id);
         }
         None => {
             // the graph container exists but its graph file could not be read back yet: the task stays OPEN, honestly; the next trigger retries only this step

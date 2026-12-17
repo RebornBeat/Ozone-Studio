@@ -284,6 +284,18 @@ fn render(data_dir: &str, c: &serde_json::Value) -> Option<Rendered> {
         (Some(s), None) => Some(s),
         (None, f) => f,
     };
+    // node-to-node links of this graph (cross_modal_nodes.rs) are part of what the graph says
+    let node_links = if container_type == "ModalityGraph" {
+        let base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| data_dir.to_string());
+        super::cross_modal_nodes::rendered_links(std::path::Path::new(&base), id)
+    } else {
+        None
+    };
+    let content = match (content, node_links) {
+        (Some(c), Some(l)) => Some(format!("{c}\n{l}")),
+        (None, l) => l,
+        (c, None) => c,
+    };
     let header_and_keywords = format!(
         "## {container_type}: {name} (id {id})\nKeywords: {}\n",
         keywords.join(", ")
@@ -671,6 +683,8 @@ impl super::PromptOrchestrator {
         let scope = SpanScope { project_id: state.request.project_id, workspace_id: state.request.workspace_id };
         let budget = (state.model_context_limit / 4).max(256);
         let mut passes = 0u32;
+        let mut not_needed: Vec<u64> = Vec::new();
+        // Every left-out block is put to the judge. A NO sets that block aside and the reading goes on: what the step needs may rank behind what it does not.
         while !left.is_empty() {
             let n = left.len() as f32;
             let seeds = left.iter().enumerate().map(|(k, &id)| SpanSeed::new(id, 1.0 - 0.5 * (k as f32) / n, "left-out")).collect();
@@ -680,14 +694,25 @@ impl super::PromptOrchestrator {
             }
             let question = format!("STEP:\n{}\n\nFURTHER MATERIAL NOT YET IN THE STEP'S CONTEXT:\n{}\n\nQUESTION: Does this material hold information the step needs? Answer YES or NO.", step.description, r.text);
             let needed = self.confirm_yes_no_batch(state, vec![question], strength).await.first().copied().unwrap_or(false);
-            if !needed {
-                break;
+            let read_now: Vec<u64> = r.items.iter().map(|i| i.id).collect();
+            packed.extend(read_now.iter().copied());
+            if needed {
+                passes += 1;
+                context.push_str("\n[Further context — read from what the first pass left out]\n");
+                context.push_str(&r.text);
+                // what a needed block leads on to is worth reading as well
+                for id in r.left {
+                    if !left.contains(&id) {
+                        left.push(id);
+                    }
+                }
+            } else {
+                not_needed.extend(read_now);
             }
-            passes += 1;
-            context.push_str("\n[Further context — read from what the first pass left out]\n");
-            context.push_str(&r.text);
-            packed.extend(r.items.iter().map(|i| i.id));
-            left = r.left.into_iter().filter(|id| !packed.contains(id)).collect();
+            left.retain(|id| !packed.contains(id));
+        }
+        if !not_needed.is_empty() {
+            super::amt::record_intent_event(state, "context_left_not_needed", serde_json::json!({"step": step.step_index, "ids": not_needed}));
         }
         if passes > 0 || !left.is_empty() {
             super::amt::record_intent_event(state, "context_left_read", serde_json::json!({"step": step.step_index, "further_passes": passes, "unread_ids": left}));

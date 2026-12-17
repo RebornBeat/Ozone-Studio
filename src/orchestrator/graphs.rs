@@ -450,11 +450,10 @@ impl PromptOrchestrator {
         Ok(())
     }
 
-    /// Cross-modal steps A and B for two graphs of different modalities. EVERY pair reaches the judge: the nominators (cross_modal_nominate.rs: values both graphs state, shared keywords and topics, shared neighbours, what each is already
-    /// linked to) are the evidence in the question, never a condition for asking it. The verdict is kept with a fingerprint of that evidence: the same evidence is not asked twice, and a NO is asked again as soon as the evidence grows
-    /// (text links are made first, so later pairs see them). A NO is written to the review store with what the judge saw.
+    /// Cross-modal steps A and B for two graphs. EVERY pair reaches the judge, with the nominators' evidence and both graphs' own nodes (cross_modal_nominate.rs). The verdict is kept with a fingerprint of what the judge saw:
+    /// the same material is not asked twice, and a NO is asked again as soon as it grows (text links are made first, so later pairs see them). A NO is written to the review store.
     async fn cross_modal_pair_confirmed(&self, state: &mut OrchestrationState, a_mod: &str, a_gid: u64, b_mod: &str, b_gid: u64) -> bool {
-        use super::cross_modal_nominate::{gather, question, record_no};
+        use super::cross_modal_nominate::{gather, questions, record_no};
         let ((a_mod, a_gid), (b_mod, b_gid)) = if a_gid <= b_gid { ((a_mod, a_gid), (b_mod, b_gid)) } else { ((b_mod, b_gid), (a_mod, a_gid)) };
         let data_dir = std::path::PathBuf::from(&self.data_dir);
         let Some(found) = gather(&*self.store, &data_dir, a_mod, a_gid, b_mod, b_gid).await else {
@@ -466,8 +465,15 @@ impl PromptOrchestrator {
                 return verdict;
             }
         }
-        let prompt = question(&found);
-        let yes = self.confirm_yes_no_orch(state, prompt.clone(), crate::shared_contracts::k_validation::configured_strength()).await;
+        let asked_in = questions(&found, state.model_context_limit as usize);
+        let (mut yes, mut prompt) = (false, String::new());
+        for q in asked_in {
+            prompt = q.clone();
+            yes = self.confirm_yes_no_orch(state, q, crate::shared_contracts::k_validation::configured_strength()).await;
+            if yes {
+                break;
+            }
+        }
         state.cross_modal_judged.insert((a_gid, b_gid), (found.fingerprint, yes));
         tracing::info!(a_gid, b_gid, a_mod, b_mod, nominators = ?found.nominators, confirmed = yes, "cross-modal pair judged");
         if !yes {
@@ -476,19 +482,20 @@ impl PromptOrchestrator {
         yes
     }
 
-    /// Step C for a pair the judge confirmed: the modality handler's typed link when there is one, then the edge on both containers. True when a link was made.
+    /// Step C for a pair the judge confirmed: each side's typed link where its modality has a handler, then the edge on both containers, then the pair is queued for node-to-node linking. True when a link was made.
     /// The pair is marked done for this walk only once the edge is stored.
-    async fn store_confirmed_link(&self, state: &mut OrchestrationState, key: (u64, u64, u8), action: Option<(u64, serde_json::Value)>) -> bool {
+    async fn store_confirmed_link(&self, state: &mut OrchestrationState, key: (u64, u64, u8), actions: Vec<(u64, serde_json::Value)>) -> bool {
         let mut made = false;
-        if let Some((pipeline, input)) = action {
+        for (pipeline, input) in actions {
             match self.executor.execute(pipeline, input).await {
-                Ok(result) => made = result.get("link_result").is_some(),
+                Ok(result) => made |= result.get("link_result").is_some(),
                 Err(e) => tracing::warn!(pipeline, error = %e, "cross-modal link: the pipeline call failed"),
             }
         }
-        match super::cross_modal_nominate::ensure_link(&*self.store, key.0, key.1).await {
+        match super::cross_modal_nominate::ensure_link(&*self.store, key.0, key.1, "ZeroShot").await {
             Ok(added) => {
                 state.cross_modal_linked.insert(key);
+                super::cross_modal_nodes::request_pair(std::path::Path::new(&self.data_dir), key.0, key.1);
                 made || added
             }
             Err(e) => {
@@ -498,95 +505,73 @@ impl PromptOrchestrator {
         }
     }
 
-    /// Single cross-modal reference pass. Returns count of new edges discovered.
-    /// Pass 1-2: text ↔ others. Pass 3+: inter-modality.
+    /// Every graph this walk built, with its modality: the prompt's modality graphs AND one per attached file. `modality_graphs` alone holds one id per modality,
+    /// so a walk with three images would pair only one of them.
+    fn walk_graphs(&self, state: &OrchestrationState) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> = state.modality_graphs.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let rows = super::graph_on_link::ledger_rows(None);
+        for (path, id) in &state.file_graphs {
+            if out.iter().any(|(_, g)| g == id) {
+                continue;
+            }
+            let modality = state
+                .classified_file_graphs
+                .iter()
+                .find(|c| c.graph_id == *id)
+                .map(|c| c.modality.clone())
+                .or_else(|| rows.iter().find(|r| r["graph_id"].as_u64() == Some(*id)).and_then(|r| r["modality"].as_str().map(String::from)))
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| format!("file {path}"));
+            out.push((modality, *id));
+        }
+        out.sort_by(|a, b| (a.0 != "text", a.1).cmp(&(b.0 != "text", b.1)));
+        out
+    }
+
+    /// Single cross-modal reference pass over every pair of the walk's graphs, same modality included. Pairs with a text graph come first, so what text
+    /// establishes is in front of the judge for the rest. Returns count of new edges.
     async fn run_cross_modal_reference_pass(
         &self,
         state: &mut OrchestrationState,
-        pass_number: u32,
+        _pass_number: u32,
     ) -> usize {
         let mut new_edges = 0usize;
-
-        let text_graph_id = state.modality_graphs.get("text").copied();
-        let all_graphs: Vec<(String, u64)> = state
-            .modality_graphs
-            .iter()
-            .map(|(k, v)| (k.clone(), *v))
-            .collect();
-
-        // Phase A: Text → all other modalities
-        if let Some(text_gid) = text_graph_id {
-            for (target_modality, target_gid) in all_graphs.iter().filter(|(k, _)| k != "text") {
-                // attempt each pair once per walk (see OrchestrationState::cross_modal_linked)
-                if state.cross_modal_linked.contains(&(text_gid, *target_gid, 0)) {
+        let all_graphs = self.walk_graphs(state);
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for i in 0..all_graphs.len() {
+            for j in (i + 1)..all_graphs.len() {
+                pairs.push((i, j));
+            }
+        }
+        pairs.sort_by_key(|&(i, j)| all_graphs[i].0 != "text" && all_graphs[j].0 != "text");
+        for (i, j) in pairs {
+            let ((a_mod, a_gid), (b_mod, b_gid)) = (all_graphs[i].clone(), all_graphs[j].clone());
+            let key = (a_gid.min(b_gid), a_gid.max(b_gid), 0u8);
+            if state.cross_modal_linked.contains(&key) {
+                continue;
+            }
+            if !self.cross_modal_pair_confirmed(state, &a_mod, a_gid, &b_mod, b_gid).await {
+                continue;
+            }
+            let mut actions = Vec::new();
+            for (src, src_gid, tgt, tgt_gid) in [(&a_mod, a_gid, &b_mod, b_gid), (&b_mod, b_gid, &a_mod, a_gid)] {
+                if src != "text" && !MODALITIES_WITH_LINK_HANDLER.contains(&src.as_str()) {
                     continue;
                 }
-                if !self.cross_modal_pair_confirmed(state, "text", text_gid, target_modality, *target_gid).await {
-                    continue;
+                let generic = if src == "text" { "ReferencesModality" } else if tgt == "text" { "ReferencedBy" } else { "RelatesTo" };
+                if let Some(input) = link_action_for(src, src_gid, tgt, tgt_gid, generic) {
+                    actions.push((self.modality_name_to_pipeline_id(src), input));
                 }
-                let text_pipeline = self.modality_name_to_pipeline_id("text");
-                let action = link_action_for("text", text_gid, target_modality, *target_gid, "ReferencesModality").map(|input| (text_pipeline, input));
-                if self.store_confirmed_link(state, (text_gid, *target_gid, 0), action).await {
-                    new_edges += 1;
-                    if let Some(gs) = state.graph_states.get_mut(target_gid) {
+            }
+            if self.store_confirmed_link(state, key, actions).await {
+                new_edges += 1;
+                for id in [a_gid, b_gid] {
+                    if let Some(gs) = state.graph_states.get_mut(&id) {
                         gs.cross_modal_edge_count += 1;
                     }
                 }
             }
         }
-
-        // Phase B: All → text back-references (pass 2+)
-        if pass_number >= 2 {
-            if let Some(text_gid) = text_graph_id {
-                for (source_modality, source_gid) in all_graphs.iter().filter(|(k, _)| k != "text") {
-                    if state.cross_modal_linked.contains(&(*source_gid, text_gid, 1)) {
-                        continue;
-                    }
-                    if !self.cross_modal_pair_confirmed(state, source_modality, *source_gid, "text", text_gid).await {
-                        continue;
-                    }
-                    let action = if MODALITIES_WITH_LINK_HANDLER.contains(&source_modality.as_str()) {
-                        link_action_for(source_modality, *source_gid, "text", text_gid, "ReferencedBy").map(|input| (self.modality_name_to_pipeline_id(source_modality), input))
-                    } else {
-                        None
-                    };
-                    if self.store_confirmed_link(state, (*source_gid, text_gid, 1), action).await {
-                        new_edges += 1;
-                    }
-                }
-            }
-        }
-
-        // Phase C: Inter-modality (pass 3+)
-        if pass_number >= 3 {
-            for i in 0..all_graphs.len() {
-                for j in (i + 1)..all_graphs.len() {
-                    let (a_mod, a_gid) = &all_graphs[i];
-                    let (b_mod, b_gid) = &all_graphs[j];
-                    if a_mod == "text" || b_mod == "text" {
-                        continue;
-                    }
-                    if state.cross_modal_linked.contains(&(*a_gid, *b_gid, 2)) {
-                        continue;
-                    }
-                    // either side's LinkToModality handler may add its typed link; a pair with no handler still gets the stored edge
-                    let action = [(a_mod, a_gid, b_mod, b_gid), (b_mod, b_gid, a_mod, a_gid)].into_iter().find_map(|(src, src_gid, tgt, tgt_gid)| {
-                        if !MODALITIES_WITH_LINK_HANDLER.contains(&src.as_str()) {
-                            return None;
-                        }
-                        link_action_for(src, *src_gid, tgt, *tgt_gid, "RelatesTo").map(|input| (src.clone(), input))
-                    });
-                    if !self.cross_modal_pair_confirmed(state, a_mod, *a_gid, b_mod, *b_gid).await {
-                        continue;
-                    }
-                    let action = action.map(|(executing, input)| (self.modality_name_to_pipeline_id(&executing), input));
-                    if self.store_confirmed_link(state, (*a_gid, *b_gid, 2), action).await {
-                        new_edges += 1;
-                    }
-                }
-            }
-        }
-
         new_edges
     }
 
