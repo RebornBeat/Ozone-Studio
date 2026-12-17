@@ -93,13 +93,17 @@ The five findings are in 0.11. Fix status is updated here as each is done.
 - [x] 0.11.2 an over-size step is read in parts with the work carried forward (`stages.rs::read_material_in_windows`). Unrun. The work so far is capped at window/4: check on real tasks that nothing needed is lost between parts.
 - [x] 0.11.3 what did not fit of a packed container is kept (`SpanOutResult.remainders`) and judged part by part; a container popped as the budget filled goes back into `left`. Unrun.
 - [x] 0.11.4 the rest of the task's own text goes with the step, and the step is windowed if that is too much. Unrun.
-- [ ] node links traversed by search (0.8 A3)
-- [ ] remaining unbuilt node types (0.8 A2)
+- [x] node links are traversed: span-out follows them to the other graph and keyword search returns the graph at the far end of a matching node's link (`25e492f`). Unrun. The `zsei` Traverse query itself does not read them yet.
+- [x] unbuilt node types: network 5, biology 1, math 1 and 3D 14 are written. 11 declared 3D types are left ON PURPOSE OR PENDING, see 0.8 A2.
 
 ### 0.8 All open work, with how to approach each
 **A. By editing, intelligence expansion first**
 1. Read `0.7` so you do not redo it. The next best intelligence work is item 3 below, then item 4.
-2. Declared node types nothing references (static scan 2026-12-17; text's six are since built, about 32 left): 3D 25 (Vertex, Edge, Face, Loop, Spline, Surface, Metaball, Volume, GreasePencilLayer, Lattice, NLAStrip, GeometryNodes, Hair, DynamicPaint, Image, FreestyleLineStyle, CompositorNode, RenderLayer, RenderPass, MotionTrack, TrackingMarker, SolvedCamera, Library, CustomAttribute, BoundingBoxNode); network 5 (NetworkSegmentNode, ServiceDependencyNode, TopTalkerNode, ASPathNode, BGPPeerNode); biology HistologyFeatureNode; math `MathGraphNodeType::Scope`. For each: find where the data is born; build it, or record why it is stored another way (e.g. as a SuppliedRecord). The scan counts any reference, so a referenced type may still never be constructed; `tools/calibration/node_type_catalogue.py` and real graphs after the rebuild settle that.
+2. Declared node types with no builder: eleven, all in 3D. They are not one kind of gap, so do not "fix" them with one move:
+   - `Vertex`, `Edge`, `Face`, `Loop`: per-element geometry. A mesh has millions. They belong inside the mesh's geometry data, with a node only for an element something refers to (a selected face, a constraint target). Decide on-demand addressing before building anything; do not emit a node per vertex.
+   - `Spline`, `NLAStrip`, `CompositorNode`, `RenderPass`: children nested inside a list that is already drawn (curves, NLA tracks, compositor trees, render layers). Buildable by drawing the children under their parent node.
+   - `Image`: the image a texture uses. Buildable where the file states the image; it is also the natural anchor for a cross-modal link to an image graph.
+   - `Lattice`, `FreestyleLineStyle`: no reader produces them. They need the data read from a .blend first.
 3. Cross-modal, what remains of the design (`docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md`): resolve the per-crate `CrossModalRef` placeholder nodes to the real target node after a YES (still self-loops or placeholders, e.g. CAD `ProvidesJointGeometry` is `cid -> cid`; the node links in `graph_links/` are the natural source for this); let search and fan-out traverse node links directly (today span-out shows them as text with the graph); the declared cross-modal edge types never constructed; step E auto-run chains through `tools/affinity-runner` (autostart stays `none` unless the operator switches it on); then retire the free-list hook in `src/zsei/hooks.rs` only after the new path has run and been gated.
 4. Call sites: every row has a disposition, but **not every row was re-read in code**. Worklist section E marks each `read` or `row`. Re-read the `row` ones against the code. Since re-verified as present in code: 122 (`math/main.rs:~2964`), 123 (`code/main.rs:~4248`), 124 (`text/main.rs:~6175`), 150 (`stages.rs:~4680`), 151 (`span_out.rs:~659`, see defect 10). Row 13's substring sweep covered `src/orchestrator` only; `src/` outside it and the pipeline crates are unswept. Row 19 remainder: show the tool-call reviewer a media payload's graph digest. Rows 1/18: text and math keyword stoplists still exist.
 5. Review holes recorded earlier and not closed: see `docs/FULL_REMAINING_PLAN_2026-12-16.md` (grep `OPEN`), e.g. BCI Analyze for EEGLAB .set / XDF / NWB / OpenEphys, XTF reprojection, IMU benchmark sample rate read from timestamps, emitter mobility as a field, richer evidence for `audio:segment_type`.
@@ -131,10 +135,11 @@ Measure every judge site on known answers, weakest model included (`docs/CALIBRA
 - Work in small commits with messages that say what changed and that it is unbuilt.
 
 ### 0.10 Direct answers to the questions the operator asks most
-- *Were all node types captured?* No. Text's are now all written; about 32 declared types elsewhere have no code referencing them, mostly 3D (0.8 A2). "Has a construction site" is still not "appears in a real graph".
+- *Were all node types captured?* All but eleven 3D types have code that builds them (0.8 A2 says what each of the eleven needs). "Has a construction site" is still not "appears in a real graph"; only real graphs after the rebuild show that.
 - *Was everything captured to expand intelligence?* The largest known gaps by editing are now written (graph content for the judge, all graphs paired, node-to-node links, no first-NO stop, no AMT deletion). What remains is in 0.8 A.
 - *Were all call-site rows reviewed?* All have a recorded decision. Not all were re-verified in code (0.8 A4).
 - *Why is there AMT pruning?* There is not, any more. See 0.5 point 8 and 0.7.
+- *Is context overflow handled?* It is now written to be: see 0.11. Before 2026-12-17 evening it was not (summarize, then truncate), and AMT re-expansion never fired.
 - *Does it work?* Unknown. It has not been compiled or run since the no-build order.
 
 ### 0.11 Context overflow, span-out, fan-out, search and AMT re-expansion: the correct approach

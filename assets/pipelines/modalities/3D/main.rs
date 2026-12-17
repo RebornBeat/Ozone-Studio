@@ -1938,7 +1938,10 @@ async fn create_graph(
     run_judge: bool,
 ) -> ThreeDModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("curves", "Curve"), ("spatial_relationships", "SpatialRelationshipNode"), ("compositor_trees", "CompositorNodeTree"), ("id_properties", "IDProperty")]);
+    // 2026-12-17: fourteen more lists that were drawn as untyped records have a declared node type of their own
+    supplied_records::typed(&[("curves", "Curve"), ("spatial_relationships", "SpatialRelationshipNode"), ("compositor_trees", "CompositorNodeTree"), ("id_properties", "IDProperty"),
+        ("surfaces", "Surface"), ("volumes", "Volume"), ("metaballs", "Metaball"), ("grease_pencil_layers", "GreasePencilLayer"), ("geometry_node_trees", "GeometryNodes"), ("hair_systems", "Hair"), ("dynamic_paint_surfaces", "DynamicPaint"),
+        ("render_layers", "RenderLayer"), ("motion_tracks", "MotionTrack"), ("tracking_markers", "TrackingMarker"), ("solved_cameras", "SolvedCamera"), ("libraries", "Library"), ("custom_attributes", "CustomAttribute"), ("bounding_boxes", "BoundingBoxNode")]);
     let supplied = supplied_records::records(&analysis, &["processing_notes", "compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "surfaces", "tracking_markers", "volumes", "unit_system", "bvh_motion", "bounding_boxes", "fps"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
