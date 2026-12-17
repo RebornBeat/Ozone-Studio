@@ -2714,6 +2714,44 @@ async fn create_graph(
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
     }
+    // 2026-12-17: what is nested inside a list item and has a declared node type is drawn under that item's node: NLA strips under their track, a compositor tree's named nodes under
+    // the tree, a layer's passes under the layer, a texture's image under the texture. The parent is the i-th node of the parent's type; if the counts differ, the root.
+    {
+        supplied_records::typed(&[("nla_strip", "NLAStrip"), ("compositor_node", "CompositorNode"), ("render_pass", "RenderPass"), ("texture_image", "Image")]);
+        let root = final_graph.root_node_id;
+        let parents = |nodes: &[ThreeDGraphNode], kind: fn(&ThreeDNodeType) -> bool, items: usize| -> Vec<u64> {
+            let ids: Vec<u64> = nodes.iter().filter(|n| kind(&n.node_type)).map(|n| n.node_id).collect();
+            if ids.len() == items { ids } else { vec![root; items] }
+        };
+        let mut children: Vec<(u64, Vec<(String, serde_json::Value)>)> = Vec::new();
+        let tracks = parents(&final_graph.nodes, |k| matches!(k, ThreeDNodeType::NLATrack), analysis.nla_tracks.len());
+        for (track, parent) in analysis.nla_tracks.iter().zip(tracks) {
+            children.push((parent, track.strips.iter().filter_map(|s| Some(("nla_strip".to_string(), serde_json::to_value(s).ok()?))).collect()));
+        }
+        let trees = parents(&final_graph.nodes, |k| matches!(k, ThreeDNodeType::CompositorNodeTree), analysis.compositor_trees.len());
+        for (tree, parent) in analysis.compositor_trees.iter().zip(trees) {
+            let mut items: Vec<(String, serde_json::Value)> = Vec::new();
+            for (role, names) in [("input", &tree.input_nodes), ("output", &tree.output_nodes), ("file_output", &tree.file_outputs)] {
+                items.extend(names.iter().map(|n| ("compositor_node".to_string(), serde_json::json!({ "name": n, "role": role }))));
+            }
+            children.push((parent, items));
+        }
+        let layers = parents(&final_graph.nodes, |k| matches!(k, ThreeDNodeType::RenderLayer), analysis.render_layers.len());
+        for (layer, parent) in analysis.render_layers.iter().zip(layers) {
+            children.push((parent, layer.passes.iter().map(|p| ("render_pass".to_string(), serde_json::json!({ "pass": p, "layer": layer.name }))).collect()));
+        }
+        let textures = parents(&final_graph.nodes, |k| matches!(k, ThreeDNodeType::Texture), analysis.textures.len());
+        for (texture, parent) in analysis.textures.iter().zip(textures) {
+            if let Some(path) = texture.image_path.as_ref().filter(|p| !p.trim().is_empty()) {
+                children.push((parent, vec![("texture_image".to_string(), serde_json::json!({ "path": path, "width": texture.width, "height": texture.height, "color_space": texture.color_space }))]));
+            }
+        }
+        for (parent, items) in children {
+            if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(parent), &items) {
+                eprintln!("3d create_graph: nested nodes under {parent} not drawn: {e}");
+            }
+        }
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("3D save_graph failed: file=assets/pipelines/modalities/3D/main.rs container={graph_id} stage=enriched error={e}");
         save_errors.push(format!("enriched: {e}"));

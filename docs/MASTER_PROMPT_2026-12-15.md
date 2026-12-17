@@ -93,18 +93,18 @@ The five findings are in 0.11. Fix status is updated here as each is done.
 - [x] 0.11.2 an over-size step is read in parts with the work carried forward (`stages.rs::read_material_in_windows`). Unrun. The work so far is capped at window/4: check on real tasks that nothing needed is lost between parts.
 - [x] 0.11.3 what did not fit of a packed container is kept (`SpanOutResult.remainders`) and judged part by part; a container popped as the budget filled goes back into `left`. Unrun.
 - [x] 0.11.4 the rest of the task's own text goes with the step, and the step is windowed if that is too much. Unrun.
+- [x] same class, found while fixing: earlier steps' outputs past a window share were replaced by a pointer the step could not read. They now go whole (`53b02ab`). Unrun.
 - [x] node links are traversed: span-out follows them to the other graph and keyword search returns the graph at the far end of a matching node's link (`25e492f`). Unrun. The `zsei` Traverse query itself does not read them yet.
-- [x] unbuilt node types: network 5, biology 1, math 1 and 3D 14 are written. 11 declared 3D types are left ON PURPOSE OR PENDING, see 0.8 A2.
+- [x] unbuilt node types: network 5, biology 1, math 1 and 3D 14 are written. 7 declared 3D types are left ON PURPOSE OR PENDING, see 0.8 A2.
 
 ### 0.8 All open work, with how to approach each
 **A. By editing, intelligence expansion first**
-1. Read `0.7` so you do not redo it. The next best intelligence work is item 3 below, then item 4.
-2. Declared node types with no builder: eleven, all in 3D. They are not one kind of gap, so do not "fix" them with one move:
+1. Read `0.7`, `0.7b` and `0.11` so you do not redo them. The next best intelligence work by editing: resolve the `CrossModalRef` placeholders from the node links (item 3), then re-read the call-site rows marked `row` (item 4), then sweep the walk for other places where something that does not fit is cut or replaced by a pointer (0.11 best practices; grep `render_within_window`, `take(`, `not shown`).
+2. Declared node types with no builder: seven, all in 3D. (`NLAStrip`, `CompositorNode`, `RenderPass`, `Image` are written as of 2026-12-17 evening.)
    - `Vertex`, `Edge`, `Face`, `Loop`: per-element geometry. A mesh has millions. They belong inside the mesh's geometry data, with a node only for an element something refers to (a selected face, a constraint target). Decide on-demand addressing before building anything; do not emit a node per vertex.
-   - `Spline`, `NLAStrip`, `CompositorNode`, `RenderPass`: children nested inside a list that is already drawn (curves, NLA tracks, compositor trees, render layers). Buildable by drawing the children under their parent node.
-   - `Image`: the image a texture uses. Buildable where the file states the image; it is also the natural anchor for a cross-modal link to an image graph.
+   - `Spline`: a curve's splines are read only as a count and a type. Needs the reader to read each spline first.
    - `Lattice`, `FreestyleLineStyle`: no reader produces them. They need the data read from a .blend first.
-3. Cross-modal, what remains of the design (`docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md`): resolve the per-crate `CrossModalRef` placeholder nodes to the real target node after a YES (still self-loops or placeholders, e.g. CAD `ProvidesJointGeometry` is `cid -> cid`; the node links in `graph_links/` are the natural source for this); let search and fan-out traverse node links directly (today span-out shows them as text with the graph); the declared cross-modal edge types never constructed; step E auto-run chains through `tools/affinity-runner` (autostart stays `none` unless the operator switches it on); then retire the free-list hook in `src/zsei/hooks.rs` only after the new path has run and been gated.
+3. Cross-modal, what remains of the design (`docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md`): resolve the per-crate `CrossModalRef` placeholder nodes to the real target node after a YES (still self-loops or placeholders, e.g. CAD `ProvidesJointGeometry` is `cid -> cid`; the node links in `graph_links/` are the natural source for this); span-out and keyword search traverse node links (2026-12-17); the `zsei` Traverse query does not read them yet; the declared cross-modal edge types never constructed; step E auto-run chains through `tools/affinity-runner` (autostart stays `none` unless the operator switches it on); then retire the free-list hook in `src/zsei/hooks.rs` only after the new path has run and been gated.
 4. Call sites: every row has a disposition, but **not every row was re-read in code**. Worklist section E marks each `read` or `row`. Re-read the `row` ones against the code. Since re-verified as present in code: 122 (`math/main.rs:~2964`), 123 (`code/main.rs:~4248`), 124 (`text/main.rs:~6175`), 150 (`stages.rs:~4680`), 151 (`span_out.rs:~659`, see defect 10). Row 13's substring sweep covered `src/orchestrator` only; `src/` outside it and the pipeline crates are unswept. Row 19 remainder: show the tool-call reviewer a media payload's graph digest. Rows 1/18: text and math keyword stoplists still exist.
 5. Review holes recorded earlier and not closed: see `docs/FULL_REMAINING_PLAN_2026-12-16.md` (grep `OPEN`), e.g. BCI Analyze for EEGLAB .set / XDF / NWB / OpenEphys, XTF reprojection, IMU benchmark sample rate read from timestamps, emitter mobility as a field, richer evidence for `audio:segment_type`.
 6. UI / walk animations / deployment guides: `docs/UI_ENGINES_FULLSPACE_AND_WALK_ANIMATIONS_2026-12-15.md`, `docs/UI_ANIMATION_DESIGN_2026-11-03.md`, `docs/GRAPH_NATIVE_UIUX_GUIDE.md`, `docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md`, `docs/DEPLOY_WITH_OZONE_GUIDE.md`.
@@ -120,7 +120,7 @@ JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record specificatio
 4. The operator launches the host from the repo root.
 
 **D. Needs the running host**
-Measure every judge site on known answers, weakest model included (`docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md`), new sites first: `cross_modal:pair`, `cross_modal:node_pair`, `text:inferred_concept_propose`, `text:supplementary_section`, `blueprint:reuse`, `amt:branch_prune`, `web_search:clock_only`, `kinematics:link_length`, `methodology:short_name_reference`. CSP against a public motor-imagery set. Read real graphs for node-type values. 11 quinoid and 9 organometallic chemistry cases. Then passes 2 and 3 over every modality (section 3b).
+Measure every judge site on known answers, weakest model included (`docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md`), new sites first: `amt:reexpansion_branch` (watch for too many or too few appended steps), `cross_modal:pair`, `cross_modal:node_pair`, `text:inferred_concept_propose`, `text:supplementary_section`, `blueprint:reuse`, `amt:branch_prune`, `web_search:clock_only`, `kinematics:link_length`, `methodology:short_name_reference`. CSP against a public motor-imagery set. Read real graphs for node-type values. 11 quinoid and 9 organometallic chemistry cases. Then passes 2 and 3 over every modality (section 3b).
 
 ### 0.9 Best practices that have paid off here
 - **Read the path to the return.** A fix on code that never runs, or JSON that never deserializes (defect 1), looks finished in a diff.
@@ -135,7 +135,7 @@ Measure every judge site on known answers, weakest model included (`docs/CALIBRA
 - Work in small commits with messages that say what changed and that it is unbuilt.
 
 ### 0.10 Direct answers to the questions the operator asks most
-- *Were all node types captured?* All but eleven 3D types have code that builds them (0.8 A2 says what each of the eleven needs). "Has a construction site" is still not "appears in a real graph"; only real graphs after the rebuild show that.
+- *Were all node types captured?* All but seven 3D types have code that builds them (0.8 A2 says what each of the seven needs). "Has a construction site" is still not "appears in a real graph"; only real graphs after the rebuild show that.
 - *Was everything captured to expand intelligence?* The largest known gaps by editing are now written (graph content for the judge, all graphs paired, node-to-node links, no first-NO stop, no AMT deletion). What remains is in 0.8 A.
 - *Were all call-site rows reviewed?* All have a recorded decision. Not all were re-verified in code (0.8 A4).
 - *Why is there AMT pruning?* There is not, any more. See 0.5 point 8 and 0.7.
