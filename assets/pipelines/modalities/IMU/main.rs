@@ -1264,29 +1264,11 @@ impl PipelineExecutor {
         }
     }
 
-    /// Simple step counter using accelerometer magnitude peaks
-    fn count_steps(&self, samples: &[IMUSample], sample_rate_hz: f32) -> (u32, Option<f32>) {
-        if samples.is_empty() { return (0, None); }
-        let mag: Vec<f32> = samples.iter().map(|s| {
-            (s.accel[0].powi(2) + s.accel[1].powi(2) + s.accel[2].powi(2)).sqrt()
-        }).collect();
-
-        // Running mean for threshold
-        let window = (sample_rate_hz * 0.25) as usize;
-        let mut steps = 0u32;
-        let mut last_peak = 0usize;
-        let threshold = 10.5f32; // m/s²
-
-        for i in window..(mag.len() - window) {
-            let local_max = mag[i-window..=i+window].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-            if mag[i] == local_max && mag[i] > threshold && i - last_peak > (sample_rate_hz * 0.3) as usize {
-                steps += 1;
-                last_peak = i;
-            }
-        }
-
+    /// Steps from the accelerometer magnitude, calibrated on the recording itself (`step_peaks`). Count is None when the recording is too short or has no rate to measure with; Some(0) when it shows no periodic motion.
+    fn count_steps(&self, samples: &[IMUSample], sample_rate_hz: f32) -> (Option<u32>, Option<f32>) {
+        let mag: Vec<f32> = samples.iter().map(|s| (s.accel[0].powi(2) + s.accel[1].powi(2) + s.accel[2].powi(2)).sqrt()).collect();
         let stride_length: Option<f32> = None; // not measurable from one IMU without a stated calibration
-        (steps, stride_length)
+        (step_peaks(&mag, sample_rate_hz).map(|p| p.len() as u32), stride_length)
     }
 
     /// Detect shock events (SRS computation — simplified)
@@ -1913,6 +1895,18 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
         (ev.event_id, enid)
     }).collect();
 
+    // ── EXPERIENCES FORCE (2026-12-17) ── F = m a. An event carries `impact_force_estimate_n` only when the caller STATED a body mass (DetectEvents `body_mass_kg`); the body of this graph (root) then experiences that force at that event.
+    // No stated mass = no force = no edge: a mass is never assumed.
+    for ev in &analysis.imu_events {
+        let Some(force_n) = ev.impact_force_estimate_n.filter(|f| f.is_finite()) else { continue };
+        let Some(&(_, enid)) = event_node_ids.iter().find(|(id, _)| *id == ev.event_id) else { continue };
+        let mut properties = HashMap::new();
+        properties.insert("force_n".to_string(), serde_json::json!(force_n));
+        properties.insert("basis".to_string(), serde_json::json!("measured acceleration magnitude times the body mass the caller stated (F = m a)"));
+        edges.push(IMUGraphEdge { edge_id, from_node: root_id, to_node: enid, edge_type: IMUEdgeType::ExperiencesForce, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+        edge_id += 1;
+    }
+
     // ── SHOCK EVENTS ──
     for shock in &analysis.shock_events {
         let snid = node_id;
@@ -2463,7 +2457,9 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 }
                 IMUDataSource::BenchmarkDataset { root_path, dataset_format, sequence_name } => {
                     let samples = read_benchmark(root_path, sequence_name, dataset_format)?;
-                    return Ok(IMUModalityOutput { success: true, analysis: Some(read(&format!("{dataset_format:?} {sequence_name}"), &samples)?), ..Default::default() });
+                    let mut analysis = read(&format!("{dataset_format:?} {sequence_name}"), &samples)?;
+                    analysis.sensor_model = benchmark_sensor_model(dataset_format);
+                    return Ok(IMUModalityOutput { success: true, analysis: Some(analysis), ..Default::default() });
                 }
                 IMUDataSource::MultiIMUFiles { streams } => {
                     if streams.is_empty() { return Err("MultiIMUFiles names no stream".to_string()); }
@@ -2495,9 +2491,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                 IMUDataSource::BinaryProtocol { file_path, format, sample_rate_hz, .. } =>
                     (format!("Binary {:?}: {}", format, file_path), format.clone().into(), *sample_rate_hz),
                 IMUDataSource::BenchmarkDataset { root_path, dataset_format, sequence_name } =>
-                    (format!("Benchmark {:?}: {}/{}", dataset_format, root_path, sequence_name),
-                        // READ from the dataset's own publication, not judged: EuRoC MAV (Burri et al. 2016) states an Analog Devices ADIS16448; TUM VI (Schubert et al. 2018) states a Bosch BMI160. Any other dataset format states no model here: Unknown.
-                        match dataset_format { BenchmarkFormat::EuRoC => IMUSensorModel::Custom("ADIS16448".to_string()), BenchmarkFormat::TUM_VI => IMUSensorModel::BMI160, _ => IMUSensorModel::Unknown }, 200.0),
+                    (format!("Benchmark {:?}: {}/{}", dataset_format, root_path, sequence_name), benchmark_sensor_model(dataset_format), f32::NAN),
                 IMUDataSource::PhoneSensorLog { file_path, platform, sample_rate_hz } =>
                     (format!("Phone {:?}: {}", platform, file_path), IMUSensorModel::PhoneIMU_Generic, *sample_rate_hz),
                 IMUDataSource::LiveStream { endpoint, sensor_model, sample_rate_hz, .. } =>
@@ -2734,11 +2728,8 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
 
             // Step count from threshold-based peak detection
             let (step_count, stride_length) = executor.count_steps(&samples, sample_rate_hz);
-            let cadence_hz = if step_count > 0 {
-                let duration = samples.last().map(|s| s.timestamp_sec).unwrap_or(1.0)
-                    - samples.first().map(|s| s.timestamp_sec).unwrap_or(0.0);
-                Some(step_count as f32 / duration.max(1.0) as f32)
-            } else { None };
+            let duration = match (samples.first(), samples.last()) { (Some(a), Some(b)) => b.timestamp_sec - a.timestamp_sec, _ => 0.0 };
+            let cadence_hz = step_count.filter(|c| *c > 0 && duration > 0.0).map(|c| (c as f64 / duration) as f32);
 
             Ok(IMUModalityOutput {
                 success: true,
@@ -2749,7 +2740,7 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
                     dominant_motion,
                     activity_summary,
                     cadence_hz,
-                    step_count: if step_count > 0 { Some(step_count) } else { None },
+                    step_count,
                     stride_length_m: stride_length,
                 }),
                 ..Default::default()
@@ -2764,25 +2755,18 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
             for event_type in &event_types {
                 match event_type {
                     EventType::Step => {
-                        let (count, _) = executor.count_steps(&samples, sample_rate_hz);
-                        // Synthesize step events from peak detection
+                        // the same detector as the step count, so the events and the count agree
                         let mags: Vec<f32> = samples.iter().map(|s| (s.accel[0].powi(2)+s.accel[1].powi(2)+s.accel[2].powi(2)).sqrt()).collect();
-                        let peak_thresh = gravity + 1.5;
-                        let min_interval = (sample_rate_hz * 0.3) as usize;
-                        let mut last_peak = 0usize;
-                        for i in 1..(mags.len().saturating_sub(1)) {
-                            if mags[i] > peak_thresh && mags[i] > mags[i-1] && mags[i] >= mags[i+1] && i - last_peak > min_interval {
-                                events.push(IMUEvent {
-                                    detection_basis: String::new(),
-                                    event_id: executor.generate_id(),
-                                    event_type: EventType::Step,
-                                    timestamp_sec: samples[i].timestamp_sec,
-                                    duration_sec: None,
-                                    magnitude: mags[i] / gravity,
-                                    axis: None, impact_force_estimate_n: None, height_estimate_m: None,
-                                });
-                                last_peak = i;
-                            }
+                        for i in step_peaks(&mags, sample_rate_hz).unwrap_or_default() {
+                            events.push(IMUEvent {
+                                detection_basis: STEP_BASIS.to_string(),
+                                event_id: executor.generate_id(),
+                                event_type: EventType::Step,
+                                timestamp_sec: samples[i].timestamp_sec,
+                                duration_sec: None,
+                                magnitude: mags[i] / gravity,
+                                axis: None, impact_force_estimate_n: None, height_estimate_m: None,
+                            });
                         }
                     }
                     EventType::Fall => {
@@ -3770,6 +3754,53 @@ fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { retur
 
 /// Samples of a delimited text file by the DECLARED columns and units (converted to m/s², rad/s; magnetometer as written). A first line
 /// whose cells are not numbers is the header; any other unreadable row is an error naming its line, never skipped.
+/// READ from the dataset's own publication, not judged: EuRoC MAV (Burri et al. 2016) states an Analog Devices ADIS16448; TUM VI (Schubert et al. 2018) states a Bosch BMI160. Any other format states no model here.
+fn benchmark_sensor_model(format: &BenchmarkFormat) -> IMUSensorModel {
+    match format { BenchmarkFormat::EuRoC => IMUSensorModel::Custom("ADIS16448".to_string()), BenchmarkFormat::TUM_VI => IMUSensorModel::BMI160, _ => IMUSensorModel::Unknown }
+}
+
+const STEP_BASIS: &str = "peaks of |acceleration| above the midpoint of the recording's median and 95th percentile, at least 0.6 of the recording's own autocorrelation period apart; no steps unless a period between 0.25 s and 2 s exceeds 4/sqrt(n) autocorrelation";
+
+/// 2026-12-17 (call-site row 156): step peaks calibrated on the recording (was a constant 10.5 m/s^2 threshold and a constant 0.3 s gap, and the loop bound underflowed on a short recording).
+/// None = not measurable (no rate, or fewer than two periods of the shortest step). Some(empty) = measured, no periodic motion. See `STEP_BASIS` for the rule.
+fn step_peaks(mag: &[f32], rate: f32) -> Option<Vec<usize>> {
+    let n = mag.len();
+    if !(rate > 0.0) || !rate.is_finite() || mag.iter().any(|v| !v.is_finite()) { return None; }
+    let lag_min = ((0.25 * rate).round() as usize).max(2);
+    let lag_max = ((2.0 * rate).round() as usize).min(n / 2);
+    if lag_max <= lag_min + 1 { return None; }
+    let mean = mag.iter().map(|v| *v as f64).sum::<f64>() / n as f64;
+    let x: Vec<f64> = mag.iter().map(|v| *v as f64 - mean).collect();
+    let energy: f64 = x.iter().map(|v| v * v).sum();
+    if energy <= 1e-9 * n as f64 { return Some(Vec::new()); }
+    let r: Vec<f64> = (0..=lag_max + 1).map(|l| if l + 1 < lag_min || l >= n { 0.0 } else { x[..n - l].iter().zip(&x[l..]).map(|(a, b)| a * b).sum::<f64>() / energy * n as f64 / (n - l) as f64 }).collect();
+    let floor = 4.0 / (n as f64).sqrt();
+    let maxima: Vec<usize> = (lag_min..=lag_max).filter(|&l| r[l] >= r[l - 1] && r[l] >= r[l + 1] && r[l] > floor).collect();
+    let best = maxima.iter().map(|&l| r[l]).fold(f64::NEG_INFINITY, f64::max);
+    let Some(period) = maxima.into_iter().find(|&l| r[l] >= 0.5 * best) else { return Some(Vec::new()) };
+    let mut sorted = mag.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let gate = 0.5 * (sorted[n / 2] + sorted[(n - 1) * 95 / 100]);
+    let apart = (period * 6 / 10).max(1);
+    let mut cands: Vec<usize> = (1..n - 1).filter(|&i| mag[i] > gate && mag[i] >= mag[i - 1] && mag[i] > mag[i + 1]).collect();
+    cands.sort_by(|a, b| mag[*b].total_cmp(&mag[*a]));
+    let mut taken = std::collections::BTreeSet::new();
+    for i in cands {
+        if taken.range(i.saturating_sub(apart - 1)..i + apart).next().is_none() { taken.insert(i); }
+    }
+    Some(taken.into_iter().collect())
+}
+
+#[cfg(test)]
+mod step_peak_tests {
+    use super::step_peaks;
+    fn wave(n: usize, rate: f32, hz: f32, amp: f32) -> Vec<f32> { (0..n).map(|i| 9.81 + amp * (2.0 * std::f32::consts::PI * hz * i as f32 / rate).sin()).collect() }
+    #[test] fn a_two_hertz_walk_of_ten_seconds_has_twenty_steps() { let p = step_peaks(&wave(1000, 100.0, 2.0, 2.0), 100.0).unwrap(); assert!((19..=21).contains(&p.len()), "{}", p.len()); }
+    #[test] fn a_gentle_walk_below_the_old_constant_threshold_is_still_counted() { let p = step_peaks(&wave(1000, 100.0, 2.0, 0.4), 100.0).unwrap(); assert!((19..=21).contains(&p.len()), "{}", p.len()); }
+    #[test] fn a_still_sensor_has_no_steps() { assert_eq!(step_peaks(&vec![9.81; 1000], 100.0), Some(vec![])); }
+    #[test] fn a_recording_too_short_is_not_measurable() { assert_eq!(step_peaks(&wave(20, 100.0, 2.0, 2.0), 100.0), None); assert_eq!(step_peaks(&wave(1000, 100.0, 2.0, 2.0), 0.0), None); }
+}
+
 fn read_csv_samples(path: &str, t_col: usize, a_cols: [usize; 3], g_cols: [usize; 3], m_cols: Option<[usize; 3]>, a_unit: &AccelUnit, g_unit: &GyroUnit) -> Result<Vec<IMUSample>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let a_scale: f64 = match a_unit { AccelUnit::MetersPerSecondSquared => 1.0, AccelUnit::G_Force => 9.80665, AccelUnit::MG => 9.80665e-3 };
@@ -3886,7 +3917,7 @@ fn analyze_samples(executor: &PipelineExecutor, source: &str, samples: &[IMUSamp
     if fusion { r.ahrs_output = attitude; }
     if events {
         let (count, stride) = executor.count_steps(samples, rate);
-        r.step_count = Some(count);
+        r.step_count = count;
         r.stride_length_m = stride;
         r.shock_events = executor.detect_shock_events(samples, rate, 2.0);
     }

@@ -2465,10 +2465,30 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
     }
 
     // ── SLIP→FORCE-PROFILE edges ──
-    // Slip events are caused by force profiles exceeding friction limit
-    for &(_, slip_nid) in &slip_node_ids {
-        for fpid_node in nodes.iter().filter(|n| matches!(n.node_type, HapticNodeType::ForceProfileNode)).map(|n| n.node_id).collect::<Vec<_>>() {
-            edges.push(HapticGraphEdge { edge_id, from_node: fpid_node, to_node: slip_nid, edge_type: HapticEdgeType::CausesSlip, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+    // 2026-12-17: this linked EVERY force profile to EVERY slip (an unjudged all-pairs causal claim). A profile is now NOMINATED as a slip's cause only when its stated time span covers the slip's onset, and the edge exists only after
+    // the strength-N yes/no on the measured values (site haptic:causes_slip). Without judging no causal edge is written.
+    if run_judge {
+        let mut proposals: Vec<(u64, u64, HapticEdgeType, String)> = Vec::new();
+        for sl in &analysis.slip_events {
+            let Some(&(_, slip_nid)) = slip_node_ids.iter().find(|(id, _)| *id == sl.slip_id) else { continue };
+            for fp in &analysis.force_profiles {
+                let (Some(t0), Some(t1)) = (fp.timestamps_sec.iter().copied().reduce(f32::min), fp.timestamps_sec.iter().copied().reduce(f32::max)) else { continue };
+                if sl.start_time_sec < t0 as f64 || sl.start_time_sec > t1 as f64 { continue; }
+                let suffix = format!("/FP/{}", fp.profile_id);
+                let Some(fp_nid) = nodes.iter().find(|n| matches!(n.node_type, HapticNodeType::ForceProfileNode) && n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
+                proposals.push((fp_nid, slip_nid, HapticEdgeType::CausesSlip, format!("measured: the {:?} force profile spans {t0:.3}-{t1:.3} s (peak {:.3} N, mean {:.3} N) and the slip begins at {:.3} s with normal force {:.3} N; stated pre-slip friction coefficient: {}", fp.axis, fp.peak_n, fp.mean_n, sl.start_time_sec, sl.normal_force_at_slip_n, sl.pre_slip_friction_coeff.map(|v| format!("{v:.3}")).unwrap_or_else(|| "not stated".to_string()))));
+            }
+        }
+        let ex = executor;
+        let (kept, _refused) = {
+            let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| n.content.clone());
+            judge::vote_relations("haptic:causes_slip", proposals, describe, |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await
+        };
+        for (f, tn, k, reason) in kept {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!(reason));
+            properties.insert("judged".to_string(), serde_json::json!(true));
+            edges.push(HapticGraphEdge { edge_id, from_node: f, to_node: tn, edge_type: k, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
             edge_id += 1;
         }
     }
