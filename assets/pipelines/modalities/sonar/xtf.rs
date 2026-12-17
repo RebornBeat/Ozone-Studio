@@ -140,6 +140,33 @@ pub fn stripes(path: &str, s: &Summary) -> (Vec<serde_json::Value>, Vec<String>)
     (out, gaps)
 }
 
+/// The ATTITUDE packets (header type 3, 64 bytes each): pitch f32 @30, roll @34, heave @38, yaw @42, a time tag u32 @46, heading f32 @50. Checked on a held file: -1.16..-0.92 pitch, -0.27..0.35 roll and 344..359 heading (the
+/// ping headers state 347 and the same pitch), 2,637 packets whose time tags rise at 40 ms (25 Hz) over 105 s, matching the 103 s of 1,033 pings. The time tag is milliseconds from an origin the file does not state (RELATIVE:
+/// it is not a clock time and is never presented as one); the packet's own year / date fields are zero or not a date in that file and are not read. Units are those the XTF writer uses (degrees, metres); nothing is converted.
+pub fn attitude(path: &str) -> (Vec<serde_json::Value>, Vec<String>) {
+    let mut out = Vec::new();
+    let Ok(mut f) = std::fs::File::open(path) else { return (out, vec![format!("XTF attitude: {path} could not be reopened")]) };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut h = [0u8; 170];
+    let chans = if f.read_exact(&mut h).is_ok() { u16::from_le_bytes([h[166], h[167]]) as u64 + u16::from_le_bytes([h[168], h[169]]) as u64 } else { return (out, vec!["XTF attitude: the file header could not be read".to_string()]) };
+    let mut pos = 1024u64 + if chans > 6 { ((chans - 1) / 6) * 1024 } else { 0 };
+    while pos + 14 <= len {
+        let mut hd = [0u8; 14];
+        if f.seek(SeekFrom::Start(pos)).is_err() || f.read_exact(&mut hd).is_err() { break; }
+        let n = u32_at(&hd, 10) as u64;
+        if u16_at(&hd, 0) != 0xFACE || n < 14 || pos + n > len { break; }
+        if hd[2] == 3 && n >= 54 {
+            let mut b = vec![0u8; n as usize];
+            if f.seek(SeekFrom::Start(pos)).is_err() || f.read_exact(&mut b).is_err() { break; }
+            out.push(serde_json::json!({ "pitch": f32_at(&b, 30), "roll": f32_at(&b, 34), "heave": f32_at(&b, 38), "yaw": f32_at(&b, 42), "heading": f32_at(&b, 50),
+                "time_tag_ms_relative": u32_at(&b, 46), "time_tag_basis": "milliseconds from an origin the file does not state (relative, not a clock time)", "source_file": path, "packet_byte_offset": pos }));
+        }
+        pos += n;
+    }
+    let note = format!("XTF attitude: {} attitude sample(s) (pitch, roll, heave, yaw, heading as the packets state them; the time tag is relative milliseconds)", out.len());
+    (out, vec![note])
+}
+
 pub fn describe(s: &Summary) -> (String, Vec<String>) {
     let types: Vec<String> = s.by_type.iter().map(|(t, (c, b))| format!("{} x{c} ({b} bytes)", type_name(*t))).collect();
     let d = format!("XTF: {} bytes, program {:?} {:?}, sonar {:?} (type {}), {} sonar and {} bathymetry channel(s), {} packet(s) [{}]; side-scan channels of sonar pings are decoded into stripes (samples stay in the file); every other payload is counted, not decoded", s.file_bytes, s.recording_program, s.recording_version, s.sonar_name, s.sonar_type, s.sonar_channels, s.bathymetry_channels, s.packets, types.join(", "));
@@ -169,6 +196,14 @@ mod tests {
         assert_eq!(st.len(), 2 * s.by_type[&0].0 as usize, "{notes:?}");
         assert_eq!(st[0]["num_samples"], 1024); assert_eq!(st[0]["side"], "port"); assert_eq!(st[1]["side"], "starboard");
         assert_eq!(st[0]["time"].as_str().unwrap_or("")[..19].to_string(), "1998-07-30T15:15:48");
+    }
+    #[test] fn the_held_file_yields_its_attitude_samples_with_rising_relative_time_tags() {
+        if !std::path::Path::new(F).exists() { return; }
+        let s = read(F).unwrap(); let (a, _) = attitude(F);
+        assert_eq!(a.len() as u64, s.by_type[&3].0);
+        let tags: Vec<u64> = a.iter().filter_map(|v| v["time_tag_ms_relative"].as_u64()).collect();
+        assert!(tags.windows(2).all(|w| w[1] > w[0]), "time tags must rise");
+        assert!(a.iter().all(|v| v["heading"].as_f64().map_or(false, |h| (0.0..=360.0).contains(&h))));
     }
     #[test] fn only_certain_packet_types_are_named() { assert_eq!((type_name(0).as_str(), type_name(2).as_str(), type_name(42).as_str()), ("sonar ping", "bathymetry", "type 42")); }
 }

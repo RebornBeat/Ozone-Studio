@@ -374,6 +374,9 @@ pub struct SonarAnalysisResult {
     /// 2026-12-16: side-scan stripes as the source states them (the XTF reader counts its packets and does not decode them yet)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub side_scan_stripes: Vec<serde_json::Value>,
+    /// 2026-12-16: the platform's attitude samples as the file states them (XTF attitude packets): pitch, roll, heave, yaw, heading and a RELATIVE time tag
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attitude_samples: Vec<serde_json::Value>,
 
     // SUB-BOTTOM
     pub sub_bottom_layers: Vec<SubBottomLayer>,
@@ -1455,10 +1458,11 @@ async fn create_graph(
     }
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("sas_patches", "SASImagePatch"), ("side_scan_stripes", "SideScanStripe"), ("platform_position", "GeographicLocation"), ("subsurface_features", "SubsurfaceFeatureNode")]);
+    supplied_records::typed(&[("sas_patches", "SASImagePatch"), ("side_scan_stripes", "SideScanStripe"), ("platform_position", "GeographicLocation"), ("attitude_samples", "PlatformNode"), ("subsurface_features", "SubsurfaceFeatureNode")]);
     let mut supplied = supplied_records::records(&analysis, &["adcp", "sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     supplied.extend(analysis.side_scan_stripes.iter().map(|v| ("side_scan_stripes".to_string(), v.clone())));
+    supplied.extend(analysis.attitude_samples.iter().map(|v| ("attitude_samples".to_string(), v.clone())));
     for img in &analysis.sas_images { if let Ok(v) = serde_json::to_value(img) { supplied.push(("sas_patches".to_string(), v)); } }
     if let Some(p) = analysis.platform_data.as_ref().filter(|p| p.position != (0.0, 0.0, 0.0)) { supplied.push(("platform_position".to_string(), serde_json::json!({ "position_as_stated": p.position, "platform_type": p.platform_type }))); }
     let graph_id = executor.generate_id();
@@ -2117,9 +2121,10 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                     let ext = std::path::Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
                     let mut adcp_value: Option<serde_json::Value> = None;
                     let mut stripes_value: Vec<serde_json::Value> = Vec::new();
+                    let mut attitude_value: Vec<serde_json::Value> = Vec::new();
                     let read_out: Option<Result<(String, Vec<String>), String>> = match ext.as_str() {
                         "kmall" => Some(kmall::read(&path).map(|r| kmall::describe(&r))),
-                        "xtf" => Some(xtf::read(&path).map(|r| { let (d, mut n) = xtf::describe(&r); let (st, more) = xtf::stripes(&path, &r); n.extend(more); stripes_value = st; (d, n) })),
+                        "xtf" => Some(xtf::read(&path).map(|r| { let (d, mut n) = xtf::describe(&r); let (st, more) = xtf::stripes(&path, &r); n.extend(more); stripes_value = st; let (att, anote) = xtf::attitude(&path); n.extend(anote); attitude_value = att; (d, n) })),
                         "sgy" | "segy" => Some(segy::read(&path).map(|r| segy::describe(&r))),
                         // 2026-12-16: PD0 (.000 / .001 ... / .pd0): decoded, the whole read value carried on the analysis (`adcp`) so it reaches the graph as a record
                         "pd0" | "000" | "001" | "002" | "003" => Some(std::fs::read(&path).map_err(|e| format!("{path}: {e}")).and_then(|b| pd0::read(&b)).map(|v| { let (d, n) = pd0::describe(&v); adcp_value = Some(v); (d, n) })),
@@ -2127,7 +2132,7 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                     };
                     if let Some(res) = read_out {
                         return Ok(match res {
-                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, side_scan_stripes: stripes_value, ..Default::default() }), ..Default::default() },
+                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, side_scan_stripes: stripes_value, attitude_samples: attitude_value, ..Default::default() }), ..Default::default() },
                             Err(e) => SonarModalityOutput { success: false, error: Some(e), ..Default::default() },
                         });
                     }
