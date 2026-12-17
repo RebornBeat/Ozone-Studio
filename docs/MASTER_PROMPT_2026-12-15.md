@@ -34,7 +34,7 @@ Pipeline ids: text 100, code 101, image 102, audio 103, video 104, math 105, che
 2. Call MCP `context_summary`. Stale claims from dead agents are normal; a LIVE claim by someone else is not yours to edit.
 3. `git log --oneline -40` and `git status`. If commits appear that nobody told you about, check for a second session before editing (it has happened).
 4. Read the operator's latest message for the regime. Unless they have lifted it, the regime in 0.4 applies.
-5. Read 0.11 (context overflow and AMT re-expansion). Then 0.7 and 0.7b (what is fixed, what is not), then 0.8 (open work).
+5. Read 0.12 (final handoff: what to do first) and 0.11 (context overflow and AMT re-expansion). Then 0.7 and 0.7b (what is fixed, what is not), then 0.8 (open work).
 
 ### 0.4 How the operator wants you to work
 - **Edits only** until they say "rebuild": no builds, no tests, no parse checks (not even `rustfmt --check`). **No forks or subagents** unless they tell you to.
@@ -98,10 +98,8 @@ The five findings are in 0.11. Fix status is updated here as each is done.
 - [x] unbuilt node types: network 5, biology 1, math 1 and 3D 14 are written. 7 declared 3D types are left ON PURPOSE OR PENDING, see 0.8 A2.
 
 - [x] tool output on the step path was cut to window/6; it is now read in parts when it is larger. Unrun.
-- [ ] **Still cutting, found by the same sweep, not fixed.** Each goes through `render_within_window`, which trims. They are decisions made on a partial view, so the fix is to ask per part and combine the verdicts (as `cross_modal_nominate::questions` does), not to window a generation:
-  - (done: the pre-execution gate judges every part of the methodology rules against every part of the plan.)
-  - (done: a step's compliance check judges every part of the output against every part of the rules.)
-  - `stages.rs` ~554 `jurisdiction_summary`, ~1887 blueprint rules, ~2693 / ~2708 / ~2755 simulation inputs, ~809 `file_relationships`, ~2804 `related_names`: planning inputs, lower risk, same fix or span them like the blueprint's branch list.
+- [x] the same sweep's other trims on the walk: the pre-execution gate judges every part of the methodology rules; a step's compliance is judged against every part of the rules; jurisdiction outcomes go to planning whole; blueprint rules, simulation inputs, related names and file relationships go whole or, over their share, lose a part only when a judge unanimously finds no bearing on the request (`stages.rs::relevant_within_window`). Unrun.
+- [ ] Not yet swept: `render_within_window` / `render_within_budget` callers in `amt.rs` (AMT building prompts), `take(` and character-count slices elsewhere in `src/`, and `context_aggregation` (pipeline 21) which packs to a token budget and reports `omitted` ids.
 
 ### 0.8 All open work, with how to approach each
 **A. By editing, intelligence expansion first**
@@ -201,6 +199,39 @@ Status of each is in 0.7b.
 - A gate that decides whether a mechanism runs (`if field.is_empty() { return }`) needs its producer checked: grep for who WRITES the field. A mechanism with no producer looks finished and does nothing.
 - Give a judge the thing it is judging. A review of a step's work must see the step's output.
 - Anything that can create more work needs a novelty test, not a round cap.
+
+### 0.12 Final handoff, end of 2026-12-17: everything known that is not yet right
+The last session ended here. This is the complete list of what its author knew or suspected at the end, beyond what is already in 0.7, 0.7b and 0.8. **Nothing below has been observed running; these come from reading code.**
+
+**Do first, in this order**
+1. Rebuild when the operator says so: host first, then the modality crates one at a time. The shared link handler sends a new store query (`AddRelationship`) that an older host rejects. Back up the graph data before the first launch.
+2. Expect compile errors. Days of edits, no compiler, no parser. Fix them without deleting functionality.
+3. Run one small real task end to end before anything else, and watch: does the AMT re-expand sensibly, does a large step window correctly, how many model calls does it take.
+
+**Suspected problems in the newest work, not fixed**
+- **Re-expansion has never run in any version.** It now reviews every step's output and can append steps, and appended steps are reviewed too. The only brake is the need-and-novelty vote. Watch for too many appended steps. Do not add a round cap; improve the vote's evidence.
+- **The carried work in a windowed step is capped at window/4** (`read_material_in_windows`). On a step with many parts, detail from early parts can thin out. Test with a task whose answer needs a fact from part 1. If it fails, keep verbatim extracts per part beside the running work.
+- **Attached files are prepended whole to every step**, and earlier outputs now also go whole. With large files every step will window, multiplying calls, and cost grows with the number of steps. The right fix is selection per step (judge which files a step needs), not a cut.
+- **A node-link pair marked done is never revisited.** If either graph grows later, new nodes are not compared, and a pair whose graph file was unreadable once is marked done permanently (`cross_modal_nodes.rs::link_pair`). Key completion by a content fingerprint.
+- **Node ids fall back to the array index** when a node states none, so a graph edit can point an existing link at the wrong node.
+- **Node links are located through `OZONE_ZSEI_DATA_DIR`** (default `zsei_data`) in `adapters.rs`, `traversal.rs` and `span_out.rs`. If the configured data dir differs and the variable is unset, search and traversal silently find no links.
+- **Text graph creation now runs judged node types on every host-routed text graph** (pipeline 100 was added to the judged `CreateGraph` list), including the prompt's own graph in stage 4b. That is model calls, with retry-until-answered, on the walk's critical path.
+- **Set-aside branches live in the AMT root's metadata and in walk memory.** They are not in the run checkpoint as their own field, so after a pause and resume the automatic restore-on-rediscovery may not apply. Verify.
+- **Nested 3D nodes pick their parent by position** (i-th node of the parent type, else the root). Check against a real .blend with several NLA tracks.
+- `AddRelationship` closes the race only for writers that use it. Anything that still rebuilds a whole `context` can drop an edge.
+
+**Not started, by editing**
+- Sweep the remaining cuts: `render_within_window` / `render_within_budget` callers in `amt.rs`, `take(` and character slices elsewhere in `src/`, `context_aggregation` (pipeline 21) and its `omitted` ids.
+- Resolve `CrossModalRef` placeholder nodes to their real targets (the node links are the source).
+- Cross-modal step E: auto-run chains.
+- Re-read the call-site worklist rows marked `row`; sweep substring-based decisions outside `src/orchestrator`.
+- The seven remaining 3D types (0.8 A2). UI, walk animations, deployment guides. The paused tracks in 0.8 A7.
+
+**Insights worth keeping**
+- The worst bugs found were not wrong code. They were finished code that could not run: a trigger reading a field nothing writes, a container that could not deserialize, a container marked read after only its header fit. After writing a feature, find its producer and its consumer.
+- Nearly every intelligence loss had one shape: something did not fit, or did not match a rule, and was silently left out. The fix always had one shape too: keep it, split it, and let a judge who can see it decide.
+- Ask of any overflow: is there more to READ (window) or more to DO (re-expand)?
+- A report that says "done" is a claim. One review pass over the day's own diff found twelve defects, several in work already reported as finished.
 
 ## 1. The goal, in the operator's words
 "make Ozone-Studio production-ready and fully real", the GOAL being to switch ALL of Ozone to graph native. "we are going to go through all modalities again, 1x1, do calibration again, cross modality, all on graph, and recalibrate, seeing the full potential of all; we update findings for presentation as well; we aren't limiting ourselves to files, we are to SURPASS all with graph and all capabilities; download anything missing for testing; we are going to be re-judging all labels, what we judged prior, expanding etc.; and we are doing this 2-3x for new findings and insights, taking all prior findings into account: how it all works (span out, fan out, graph search), all we reviewed to bring back, whether all edits were captured, edge links, judgments, semantic capture, expanding all capabilities, statics vs call sites, registrations. No omission."
@@ -451,3 +482,4 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-17 (final capture, operator order: review only, no edits to code): section 0 rewritten as a self-contained cold start, with nine defects found by reviewing the day's work (0.7), all open work with approaches (0.8), a node-type scan, best practices and direct answers.
 2026-12-17 (after the fixes): section 0 updated: doctrine 0.5.8 (archive, never delete), 0.7 rewritten as defect -> what was done, open work and answers updated.
 2026-12-17 (evening): added 0.11 (context overflow, span-out, fan-out, search and AMT re-expansion: the model, how the parts connect, termination, five findings from tracing the code) and 0.7b (their fix status). Written before the fixes, by operator order.
+2026-12-17 (final): added 0.12, the closing handoff: first steps, suspected problems in the newest work, what is not started, insights.
