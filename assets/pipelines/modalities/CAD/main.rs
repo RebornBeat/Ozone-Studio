@@ -46,6 +46,7 @@ mod nan_null;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod face_axes; // 2026-12-16: parallel / perpendicular / concentric faces from normals and axes
+mod joints; // 2026-12-17: joint geometry the assembly mates state, for kinematics
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
 mod freeform; // 2026-12-13: spline / swept surfaces and curves for the volume
 mod solid; // 2026-12-13: native STEP solid volume (planes, cylinders, cones, spheres, tori)
@@ -1595,7 +1596,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
     supplied_records::typed(&[("joint_geometry", "JointGeometryNode"), ("sketch_constraints", "SketchConstraintNode"), ("drawing_annotations", "DrawingAnnotationNode")]);
     let mut supplied = supplied_records::records(&analysis, &["processing_notes", "author", "cad_system", "creation_date", "drawing_annotations", "sketch_constraints", "is_assembly"]);
     // 2026-12-16: declared node types whose data this analysis already carries
-    for c in &analysis.assembly_constraints { if matches!(c.constraint_type, AssemblyConstraintType::GearMate { .. } | AssemblyConstraintType::RackPinion { .. } | AssemblyConstraintType::ScrewMate { .. }) { if let Ok(v) = serde_json::to_value(c) { supplied.push(("joint_geometry".to_string(), v)); } } }
+    for c in &analysis.assembly_constraints { if let Some(v) = joints::of(c) { supplied.push(("joint_geometry".to_string(), v)); } }
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<CADGraphNode> = Vec::new();
@@ -1891,13 +1892,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             }
         }
 
-        // MatesWidth cross-modal note for gear/screw mates → kinematics
-        if matches!(constr.constraint_type, AssemblyConstraintType::GearMate { .. } | AssemblyConstraintType::RackPinion { .. } | AssemblyConstraintType::ScrewMate { .. }) {
+        // Joint geometry → kinematics: every mate that defines a kinematic pair, with the axis and point it states (joints.rs)
+        if let Some(joint) = joints::of(constr) {
             edges.push(CADGraphEdge {
                 edge_id, from_node: cid, to_node: cid,
                 edge_type: CADEdgeType::ProvidesJointGeometry, weight: 1.0,
                 provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                properties: { let mut p = HashMap::new(); p.insert("target_modality".into(), serde_json::json!("kinematics")); p.insert("constraint_type".into(), serde_json::json!(format!("{:?}", constr.constraint_type))); p },
+                properties: { let mut p = HashMap::new(); p.insert("target_modality".into(), serde_json::json!("kinematics")); p.insert("constraint_type".into(), serde_json::json!(format!("{:?}", constr.constraint_type))); p.insert("joint".into(), joint); p },
                 ..Default::default()
             });
             edge_id += 1;
@@ -3387,6 +3388,7 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             let graph = executor.load_graph(graph_id)?;
             let joint_data: Vec<serde_json::Value> = graph.edges.iter()
                 .filter(|e| matches!(e.edge_type, CADEdgeType::ProvidesJointGeometry))   // 2026-11-26: every joint edge (the .take(50) cap removed)
+                .filter(|e| joint_ids.is_empty() || joint_ids.contains(&e.from_node))
                 .map(|e| serde_json::json!({ "from": e.from_node, "to": e.to_node, "props": e.properties }))
                 .collect();
             Ok(CADModalityOutput { success: true, query_result: Some(serde_json::json!({ "joint_data": joint_data })), ..Default::default() })
