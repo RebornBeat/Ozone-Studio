@@ -147,7 +147,12 @@ pub fn band_power(x: &[f64], fs: f64, lo: f64, hi: f64) -> Option<f64> {
     Some(total)
 }
 
-pub struct AnalyzeParams<'a> { pub path: &'a str, pub format: &'a BCIFileFormat, pub marker_channel: &'a str, pub paradigm: &'a BCIParadigm, pub decode: bool, pub cue_labels: &'a [String], pub epoch_window_s: Option<(f64, f64)> }
+/// Event-related spectral perturbation of one band: 10 log10(epoch power / baseline power), dB. NaN where either power is missing or not positive.
+pub fn ersp_db(epoch: Option<f64>, baseline: Option<f64>) -> f32 {
+    match (epoch, baseline) { (Some(p), Some(b)) if p > 0.0 && b > 0.0 => (10.0 * (p / b).log10()) as f32, _ => f32::NAN }
+}
+
+pub struct AnalyzeParams<'a> { pub baseline_window_s: Option<(f64, f64)>, pub path: &'a str, pub format: &'a BCIFileFormat, pub marker_channel: &'a str, pub paradigm: &'a BCIParadigm, pub decode: bool, pub cue_labels: &'a [String], pub epoch_window_s: Option<(f64, f64)> }
 
 pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64) -> Result<BCIAnalysisResult, String> {
     let rec = open(p.path, p.format)?;
@@ -174,20 +179,34 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
             beta.push(band_power(v, fs, 13.0, 30.0).map(|v| v as f32).unwrap_or(f32::NAN));
             if hg_ok { hg.push(band_power(v, fs, 70.0, 110.0).map(|v| v as f32).unwrap_or(f32::NAN)); }
         }
+        // ERSP only against a baseline window the PROTOCOL states (offsets from the cue); a cue whose baseline lies outside the recording gets none
+        let mut ersp: Vec<Vec<f32>> = Vec::new();
+        if let Some((b0, b1)) = p.baseline_window_s.filter(|(a, b)| b > a) {
+            let (s0, s1) = (m.onset_s + b0, m.onset_s + b1);
+            if s0 >= 0.0 && s1 <= rec.duration_s {
+                let base = rec.span(s0, s1)?;
+                for &ci in &chan {
+                    let (e, b, fs) = (&x[ci], &base[ci], rec.fs[ci]);
+                    let mut bands = vec![ersp_db(band_power(e, fs, 8.0, 12.0), band_power(b, fs, 8.0, 12.0)), ersp_db(band_power(e, fs, 13.0, 30.0), band_power(b, fs, 13.0, 30.0))];
+                    if hg_ok { bands.push(ersp_db(band_power(e, fs, 70.0, 110.0), band_power(b, fs, 70.0, 110.0))); }
+                    ersp.push(bands);
+                }
+            }
+        }
         let epoch_id = next_id();
         let mut power_bands: HashMap<String, Vec<f32>> = HashMap::new();
         power_bands.insert("alpha_mu_8_12".to_string(), alpha.clone()); power_bands.insert("beta_13_30".to_string(), beta.clone());
         if hg_ok { power_bands.insert("high_gamma_70_110".to_string(), hg.clone()); }
         epochs.push(MotorImageryEpoch {
             epoch_id, trial_index: epochs.len() as u32 + 1, cue_label: label.clone().unwrap_or_default(), cue_onset_sec: m.onset_s as f32, epoch_start_sec: t0 as f32, epoch_end_sec: t1 as f32,
-            features: MotorImageryFeatures { epoch_id, channel_labels: labels.clone(), ersp_db: vec![], csp_features: vec![], power_bands, high_gamma_power: hg, alpha_band_power: alpha, beta_band_power: beta, epoch_start_sec: t0 as f32, epoch_duration_sec: (t1 - t0) as f32, trial_label: label },
+            features: MotorImageryFeatures { epoch_id, channel_labels: labels.clone(), ersp_db: ersp, csp_features: vec![], power_bands, high_gamma_power: hg, alpha_band_power: alpha, beta_band_power: beta, epoch_start_sec: t0 as f32, epoch_duration_sec: (t1 - t0) as f32, trial_label: label },
             decoded_label: None, correct: None, reaction_time_ms: None,
         });
     }
     if skipped_unbounded > 0 { notes.push(format!("{skipped_unbounded} cue(s) skipped: no epoch window (the caller stated none, the marker states no duration and no marker follows)")); }
     if skipped_short > 0 { notes.push(format!("{skipped_short} cue(s) skipped: their window runs past the end of the recording")); }
     if rejected > 0 { notes.push(format!("{rejected} trial(s) the file marks REJECTED (event 1023) are not epoched")); }
-    notes.push("band power = mean PSD integrated over the band (Hann periodogram, mean removed), in the recording's unit squared; ERSP (needs a stated baseline window) and CSP (needs the trial set) are not computed".to_string());
+    notes.push("band power = mean PSD integrated over the band (Hann periodogram, mean removed), in the recording's unit squared; ERSP is computed only against a stated baseline_window_s; CSP (needs the trial set) is not computed".to_string());
     if !hg_ok { notes.push("high-gamma (70-110 Hz) not computed: the sampling rate does not reach it".to_string()); }
     if epochs.is_empty() { notes.push("no trial epochs: the file states no cue this reader recognises (GDF 769-772 / 783, or EDF+ annotations with a duration or in the stated cue list)".to_string()); }
     let mut accuracy = None;
@@ -227,6 +246,7 @@ mod tests {
         assert!(band_power(&x, fs, 13.0, 30.0).unwrap() < 0.05 * p);
     }
     #[test] fn a_band_above_nyquist_or_an_epoch_too_short_is_none() { assert!(band_power(&[1.0; 100], 100.0, 70.0, 110.0).is_none()); assert!(band_power(&[1.0; 4], 250.0, 8.0, 12.0).is_none()); }
+    #[test] fn ersp_is_the_power_ratio_in_decibels() { assert!((ersp_db(Some(20.0), Some(2.0)) - 10.0).abs() < 1e-5); assert!(ersp_db(Some(1.0), None).is_nan()); assert!(ersp_db(Some(1.0), Some(0.0)).is_nan()); }
     #[test] fn gdf_cue_codes_state_their_class() {
         assert_eq!(cue_of(&m(1.0, None, &gdf_event_name(769), Some(769)), &[]), Some(Some("left".to_string())));
         assert_eq!(cue_of(&m(1.0, None, &gdf_event_name(772), Some(772)), &[]), Some(Some("tongue".to_string())));

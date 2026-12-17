@@ -90,6 +90,9 @@ pub enum BCIModalityAction {
         /// 2026-12-16: the epoch window as offsets in seconds from each cue, as the PROTOCOL states it (it is not in the file). Absent: the marker's own duration, else the gap to the next marker.
         #[serde(default)]
         epoch_window_s: Option<(f64, f64)>,
+        /// 2026-12-17: the baseline window as offsets in seconds from each cue (for example -2.0 to -0.5), as the PROTOCOL states it. With it each epoch carries its ERSP in dB.
+        #[serde(default)]
+        baseline_window_s: Option<(f64, f64)>,
     },
     /// Create graph from analysis result
     CreateGraph {
@@ -2393,7 +2396,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                 Err(e) => Ok(BCIModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
-        BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep, cue_labels, epoch_window_s } => {
+        BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep, cue_labels, epoch_window_s, baseline_window_s } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
@@ -2401,7 +2404,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             // 2026-12-16: EEG with markers in a MotorImagery paradigm is analysed for real (bci_read.rs); every other source and paradigm still fails, saying so.
             if let BCIDataSource::EEGWithMarkers { file_path, format, marker_channel, paradigm } = &data {
                 if matches!(paradigm, BCIParadigm::MotorImagery) {
-                    let params = bci_read::AnalyzeParams { path: file_path, format, marker_channel, paradigm, decode: decode_motor_imagery, cue_labels: &cue_labels, epoch_window_s };
+                    let params = bci_read::AnalyzeParams { baseline_window_s, path: file_path, format, marker_channel, paradigm, decode: decode_motor_imagery, cue_labels: &cue_labels, epoch_window_s };
                     return Ok(match bci_read::analyze_motor_imagery(&params, || executor.generate_id()) {
                         Ok(analysis) => BCIModalityOutput { success: true, analysis: Some(analysis), notes: if sort_spikes || estimate_cognitive_state || extract_p300 || extract_ssvep { vec![format!("asked but NOT run for an EEG motor-imagery file read: sort_spikes={sort_spikes}, estimate_cognitive_state={estimate_cognitive_state}, extract_p300={extract_p300}, extract_ssvep={extract_ssvep} (their own actions read raw data; none was applied silently)")] } else { vec![] }, ..Default::default() },
                         Err(e) => BCIModalityOutput { success: false, error: Some(e), ..Default::default() },
