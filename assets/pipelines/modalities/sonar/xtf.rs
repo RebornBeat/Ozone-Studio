@@ -8,7 +8,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 /// One entry of the file header's channel table (128 bytes each from byte 256): type 0 sub-bottom, 1 port, 2 starboard, 3 bathymetry; verified on a held file (names "PORT SB1" / "STBD SB1", 1 byte per sample, 455 kHz).
 #[derive(Debug, Clone, Default)]
-pub struct ChanInfo { pub kind: u8, pub sub: u8, pub bytes_per_sample: u16, pub name: String, pub frequency_khz: f32 }
+pub struct ChanInfo { pub kind: u8, pub sub: u8, /** 0 = the samples are signed, otherwise unsigned */ pub unipolar: u16, pub bytes_per_sample: u16, pub name: String, pub frequency_khz: f32 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Summary {
@@ -56,7 +56,7 @@ pub fn read(path: &str) -> Result<Summary, String> {
         for i in 0..chans as usize {
             let o = 256 + i * 128;
             if o + 36 > full.len() { s.gaps.push(format!("channel {i}: its table entry lies past the header bytes read")); break; }
-            s.channels.push(ChanInfo { kind: full[o], sub: full[o + 1], bytes_per_sample: u16::from_le_bytes([full[o + 4], full[o + 5]]), name: text(&full[o + 12..o + 28]), frequency_khz: f32::from_le_bytes([full[o + 32], full[o + 33], full[o + 34], full[o + 35]]) });
+            s.channels.push(ChanInfo { kind: full[o], sub: full[o + 1], unipolar: u16::from_le_bytes([full[o + 4], full[o + 5]]), bytes_per_sample: u16::from_le_bytes([full[o + 6], full[o + 7]]), name: text(&full[o + 12..o + 28]), frequency_khz: f32::from_le_bytes([full[o + 32], full[o + 33], full[o + 34], full[o + 35]]) });
         }
     }
     // channel information is 128 bytes each; the first six fit in the 1,024-byte header, every further group of six adds 1,024 bytes
@@ -85,7 +85,7 @@ fn f64_at(b: &[u8], o: usize) -> f64 { f64::from_le_bytes([b[o], b[o + 1], b[o +
 /// stay in the file, nothing is cut or copied). Layout (Triton XTF; checked on a held file: ping size = 256 + sum of (64 + samples x bytes) per channel, and the walk ends exactly on the packet size):
 /// ping header 256 bytes: year u16 @14, month @16, day @17, hour @18, minute @19, second @20, hundredths @21, ping number u32 @28, sound velocity f32 @32, sensor Y f64 @160, sensor X f64 @168, sensor pitch f32 @204, roll @208, heading @212;
 /// then per channel a 64-byte header (channel number u16 @0, slant range f32 @4, time duration f32 @16, seconds per ping f32 @20, frequency u16 @26, number of samples u32 @42) and the samples. Sound velocity is reported AS STATED
-/// (XTF writers commonly store half the water value: no doubling is applied here). Sample statistics only for one-byte samples. Sub-bottom and bathymetry channels are counted, not made stripes.
+/// (XTF writers commonly store half the water value: no doubling is applied here). Sample statistics for one- and two-byte samples. Sub-bottom and bathymetry channels are counted, not made stripes.
 pub fn stripes(path: &str, s: &Summary) -> (Vec<serde_json::Value>, Vec<String>) {
     let mut out = Vec::new(); let mut gaps = Vec::new();
     let Ok(mut f) = std::fs::File::open(path) else { return (out, vec![format!("XTF stripes: {path} could not be reopened")]) };
@@ -116,7 +116,13 @@ pub fn stripes(path: &str, s: &Summary) -> (Vec<serde_json::Value>, Vec<String>)
                 let kind = info.map(|i| i.kind);
                 if matches!(kind, Some(1) | Some(2)) {
                     let data = &b[at + 64..at + 64 + nbytes];
-                    let stats = if bps == 1 && !data.is_empty() { let (mn, mx) = (*data.iter().min().unwrap_or(&0), *data.iter().max().unwrap_or(&0)); Some((mn, mx, data.iter().map(|v| *v as f64).sum::<f64>() / data.len() as f64)) } else { None };
+                    let values: Vec<f64> = match bps {
+                        // one-byte samples are read unsigned (checked on a held file whose UniPolar flag is 0 and whose samples are plain 0..156 backscatter); two-byte samples take their sign from the flag
+                        1 => data.iter().map(|v| *v as f64).collect(),
+                        2 => { let signed = info.map_or(false, |i| i.unipolar == 0); data.chunks_exact(2).map(|c| if signed { i16::from_le_bytes([c[0], c[1]]) as f64 } else { u16::from_le_bytes([c[0], c[1]]) as f64 }).collect() }
+                        _ => Vec::new(),
+                    };
+                    let stats = (!values.is_empty()).then(|| (values.iter().cloned().fold(f64::INFINITY, f64::min), values.iter().cloned().fold(f64::NEG_INFINITY, f64::max), values.iter().sum::<f64>() / values.len() as f64));
                     let freq_hdr = u16_at(&b, at + 26);
                     out.push(serde_json::json!({
                         "ping_number": ping_number, "channel_number": ch, "channel_name": info.map(|i| i.name.clone()),
