@@ -1263,7 +1263,7 @@ Return ONLY valid JSON array of material candidates (most likely first):
                     .enumerate()
                     .filter_map(|(_i, v)| {
                         // 2026-12-16: a proposal that names no material is not a candidate (it used to become one called "Unknown")
-                        let name = v["material_name"].as_str().filter(|n| !not_stated::is_unknown_label(n))?.to_string();
+                        let name = match v["material_name"].as_str().filter(|n| !not_stated::is_unknown_label(n)) { Some(n) => n.to_string(), None => { judge::record_unresolved("haptic:material_candidate_no_name", &v.to_string(), "the model named no material name, so there is nothing to vote on; the proposal is kept here for review, not dropped"); return None; } };
                         Some(MaterialCandidate {
                         candidate_id: self.generate_id(),
                         material_name: name,
@@ -1405,7 +1405,7 @@ Return ONLY valid JSON:
                 let json_str = Self::extract_json_object(&raw);
                 serde_json::from_str::<serde_json::Value>(&json_str).ok().and_then(|v| {
                     // 2026-12-16: a reply that names no material is no classification (it used to be one called "Unknown")
-                    let material = v["material_name"].as_str().filter(|n| !not_stated::is_unknown_label(n))?.to_string();
+                    let material = match v["material_name"].as_str().filter(|n| !not_stated::is_unknown_label(n)) { Some(n) => n.to_string(), None => { judge::record_unresolved("haptic:texture_no_material", &v.to_string(), "the model named no material name, so there is nothing to vote on; the proposal is kept here for review, not dropped"); return None; } };
                     Some(TextureClassification {
                         judgements: Vec::new(),
                         classification_id: self.generate_id(),

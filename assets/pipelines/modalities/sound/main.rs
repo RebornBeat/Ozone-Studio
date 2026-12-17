@@ -2554,7 +2554,7 @@ Return ONLY valid JSON:
                 Ok(raw) => {
                     let json_str = PipelineExecutor::extract_json_object(&raw);
                     serde_json::from_str::<serde_json::Value>(&json_str).ok().and_then(|v| {
-                        let name = v["common_name"].as_str().filter(|n| !not_stated::is_unknown_label(n))?.to_string();
+                        let name = match v["common_name"].as_str().filter(|n| !not_stated::is_unknown_label(n)) { Some(n) => n.to_string(), None => { judge::record_unresolved("sound:identify_species_no_name", &v.to_string(), "the model named no common name, so there is nothing to vote on; the proposal is kept here for review, not dropped"); return None; } };
                         Some((name, v["scientific_name"].as_str().filter(|n| !not_stated::is_unknown_label(n)).unwrap_or("").to_string(), v["taxonomic_group"].as_str().unwrap_or("").to_string()))
                     })
                 }
