@@ -59,22 +59,21 @@ Image composition from pixels incl. straight leading lines. Video subject scale 
 - Source-edit judging (row 138) runs only when a caller sends `judge: true`; no caller does yet. Text and code include `source_graph` and are not wired to it.
 - Decision gate `QuickCheck` still decides by complexity thresholds.
 
-## 6. Open, in order
-**Editable now**
-1. Cross-modal nominators (FIRST): remove the keyword entry gate; every pair reaches the judge; parallel nominators as evidence; text first and shown to the judge; NO recorded and re-asked when evidence grows. Then the per-pair stated-evidence nominators of docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md step A, then check step D (traversal crosses these edges).
-2. Any other intelligence / semantic-capture expansion found on the way.
-3. Call-site worklist section B rows with no recorded disposition (docs/CALL_SITE_DISPOSITION_WORKLIST_2026-12-15.md).
-4. BrainVision Analyzer files (ASCII data format is refused by `eeg/brainvision.rs`).
-5. BCI CSP.
-6. CAD joint geometry from the kinematics link.
-7. KMALL sounding decode (four held .kmall files; datagrams are counted today).
-8. UI / walk animations / deployment guides.
+## 6. Open, in order (updated at the end of 2026-12-17, commit e4c587b)
+**Closed after this capture was first written** (edited and committed, not compiled or run):
+- Cross-modal: every pair reaches the judge; nominators are evidence (`src/orchestrator/cross_modal_nominate.rs`: shared source / identifier / value, mention inside running text, overlapping coordinates and time, same duration / volume / extent, shared port, ORF translating to a stored protein, keywords, topics, neighbours); a NO is re-asked when the evidence changes; linked files' graphs get the same pass when they complete; a confirmed link is stored on both containers by the host.
+- Call sites: 4 AMT branch prune judged, 5 plan reuse judged, 6 tool failures no longer dropped on a word, 7 model output type read from the catalog, 10 short methodology names judged, 13 orchestrator substring sweep (3 fixes), 19 reviewer sees base64 text decoded, 132 tolerance stated, 139 source graphs registered in the store, 161 link length judged, 164 multi-part feature node, 179 stoplist no longer filters. Every section B row has a disposition (worklist section E).
+- Readers and measurements: BrainVision ASCII, BCI CSP (refitted per fold), KMALL `#MRZ` soundings (offsets verified on the four held files), CAD joint geometry from assembly mates.
+
+**Editable, still open**
+1. UI / walk animations / deployment guides.
+2. Row 19 remainder: show the reviewer a media payload's modality-graph digest.
 
 **Needs a file or a specification from the operator**
-JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record specification (packets hold data, layout unverified); the Crippen paper (doi 10.1021/ci990307l).
+JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record specification; the Crippen paper (doi 10.1021/ci990307l); a real BrainVision ASCII export (the reader is written from the format description only).
 
 **Needs the rebuild or the running host**
-The guarded -j1 rebuild + tests; all of docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md; node-type value review on real graphs; 11 quinoid and 9 organometallic chemistry cases; passes 2 and 3.
+The guarded -j1 rebuild + tests; all of docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md (now including the new cross-modal, plan-reuse and branch-prune sites, and CSP against a known dataset); node-type value review on real graphs; 11 quinoid and 9 organometallic chemistry cases; passes 2 and 3. Cost to watch on the first run: cross-modal asks about every pair of different-modality graphs in a project.
 
 **Kept on purpose**
 Unreachable fabricated bodies in eeg/main.rs stay until their replacement has been built, run and gated (legacy-until-transferred).

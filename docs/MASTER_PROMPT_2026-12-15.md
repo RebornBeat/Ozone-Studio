@@ -17,8 +17,9 @@ This section is current. Section 8 and 8b below are the history of how it got he
 
 **Done** (edited, committed, unrun): every model proposal voted; Unknown types read / computed / judged; text grammar trees with all declared types offered and voted, constituents as nodes; all seven NEEDS-SITE rows; decision gate ethics voted; physics relations from written definitions; readers for XTF, SEG-Y, E57, LLDP / CDP / traceroute, antenna files, BCI from recording files; measured image composition and video shots / camera movement; graph containers name their modality. List with files: STATE_CAPTURE_2026-12-17 section 3.
 
-**Open, in order** (editable): 1 cross-modal nominators as above, then the per-pair stated-evidence nominators, then traversal over those edges; 2 any other intelligence expansion found; 3 call-site worklist rows with no recorded disposition; 4 BrainVision Analyzer (ASCII) files; 5 BCI CSP; 6 CAD joint geometry from the kinematics link; 7 KMALL soundings; 8 UI / walk animations / deployment guides.
-**Needs the operator:** JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record spec; the Crippen paper.
+**Closed later on 2026-12-17** (edited, unrun): cross-modal nominators and storage of confirmed links on both graphs; a disposition for every call-site row, with judges built for plan reuse, AMT branch pruning, short methodology references and link length; source graphs registered for search; BrainVision ASCII; BCI CSP; KMALL soundings; CAD joint geometry.
+**Open** (editable): UI / walk animations / deployment guides; a media payload's graph digest for the tool-call reviewer (row 19 remainder).
+**Needs the operator:** JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record spec; the Crippen paper; a real BrainVision ASCII export to check that reader on.
 **Needs the rebuild or host:** tests, all calibration, node-type value review on real graphs, 20 open chemistry cases, passes 2 and 3.
 
 **Rebuild notes.** `reflection` and `decision_gate` gained `chrono`; the host `Modality` enum gained 22 variants (older binaries cannot read newer containers); what was written from knowledge and not verified against its source document, and which constants need calibration, is listed in STATE_CAPTURE_2026-12-17 section 5.
@@ -268,3 +269,4 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-16 (forks done): the unknowns review at the writers is committed for all crates the forks covered, code Block covers JS-TS / JVM / Go / Kotlin and reaches the graph, sound WAV bext / GUANO reader written; the open remainder is in docs/FULL_REMAINING_PLAN_2026-12-16.md (UPDATE later 2026-12-16). Still NOTHING compiled.
 
 2026-12-17 (full capture): added section 0 (read first: current regime, priority, why text comes first, the cross-modal rule and its correction, open list in order), section 8d (eight new traps), docs/STATE_CAPTURE_2026-12-17.md and the new files in the index.
+2026-12-17 (end of session): section 0 open list updated after the cross-modal work, the call-site dispositions and the four readers were committed (through e4c587b).
