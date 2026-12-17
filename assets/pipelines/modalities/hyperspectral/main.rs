@@ -2858,7 +2858,8 @@ impl PipelineExecutor {
                         None if judge && !material_name.starts_with("unidentified") => {
                             let evidence = format!("material named from its spectrum: {material_name}; {} absorption feature(s) measured", features.len());
                             let variants = ["SilicateMinereal", "OxideMinereal", "CarbonateMinereal", "SulfateMinereal", "PhosphateMinereal", "ClayMineral", "Organic", "Vegetation", "Water", "Ice", "Snow", "Urban", "Soil", "Polymer", "Textile", "Metal", "Pharmaceutical", "Food"];
-                            match crate::judge::pick_declared("hyperspectral:material_class", &evidence, &variants, |p: String| async move { executor.llm_zero_shot(&p, 20).await.map_err(|e| e.to_string()) }).await {
+                            let ex = &executor;
+                            match crate::judge::pick_declared("hyperspectral:material_class", &evidence, &variants, |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await {
                                 Some(n) => serde_json::from_value::<MaterialClass>(serde_json::json!(n)).unwrap_or(MaterialClass::Unknown),
                                 None => MaterialClass::Unknown,
                             }

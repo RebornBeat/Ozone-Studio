@@ -151,6 +151,9 @@ pub enum NetworkModalityAction {
     SegmentNetwork {
         graph_id: u64,
         method: SegmentationMethod,
+        /// 2026-12-16: judge each segment's TYPE (strength-N yes/no on a declared pick; the host sets it). Without it the type stays Unknown.
+        #[serde(default)]
+        judge: bool,
     },
     QueryGraph { graph_id: u64, query: NetworkGraphQuery },
     /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): read a generic graph file (GML / JSON / text edge list) natively — nodes with degree and
@@ -3472,19 +3475,20 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
             Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), anomalies: Some(anomalies), ..Default::default() })
         }
 
-        NetworkModalityAction::SegmentNetwork { graph_id, method } => {
+        NetworkModalityAction::SegmentNetwork { graph_id, method, judge } => {
             let graph = executor.load_graph(graph_id)?;
             // one segment per stated VLAN / zone / subnet node; its members are what the graph links to it
-            let segments_of = |wanted: fn(&NetworkNodeType) -> bool| -> Vec<NetworkSegment> {
+            // each segment comes with its member device ids: the evidence its type is judged on
+            let segments_of = |wanted: fn(&NetworkNodeType) -> bool| -> Vec<(NetworkSegment, Vec<u64>)> {
                 graph.nodes.iter().filter(|n| wanted(&n.node_type)).map(|n| {
                     let mut s = segment_from_edges(&graph.nodes, &graph.edges, n.node_id);
                     s.segment_id = executor.generate_id();
                     s.name = n.cidr.clone().unwrap_or_else(|| n.content.clone());
-                    s
+                    (s, segment_member_ids(&graph.nodes, &graph.edges, n.node_id))
                 }).collect()
             };
 
-            let segments: Vec<NetworkSegment> = match method {
+            let segment_pairs: Vec<(NetworkSegment, Vec<u64>)> = match method {
                 SegmentationMethod::VLAN => segments_of(|t| matches!(t, NetworkNodeType::VLANNode)),
                 SegmentationMethod::SecurityZone => segments_of(|t| matches!(t, NetworkNodeType::SecurityZoneNode)),
                 SegmentationMethod::Subnet => segments_of(|t| matches!(t, NetworkNodeType::SubnetNode)),
@@ -3498,7 +3502,7 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                     }
                     let mut visited: std::collections::HashSet<u64> = std::collections::HashSet::new();
                     let mut community_idx = 0u32;
-                    let mut segments: Vec<NetworkSegment> = Vec::new();
+                    let mut segments: Vec<(NetworkSegment, Vec<u64>)> = Vec::new();
                     for &nid in &valid_ids {
                         if visited.contains(&nid) { continue; }
                         let mut component: Vec<u64> = Vec::new();
@@ -3515,7 +3519,7 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                         }
                         if component.len() > 1 {
                             community_idx += 1;
-                            segments.push(NetworkSegment {
+                            segments.push((NetworkSegment {
                                 segment_id: executor.generate_id(),
                                 name: format!("Community-{}", community_idx),
                                 segment_type: SegmentType::Unknown,
@@ -3523,7 +3527,7 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                                 service_count: 0,
                                 boundary_devices: vec![],
                                 is_isolated: false,
-                            });
+                            }, component.clone()));
                         }
                     }
                     segments
@@ -3531,6 +3535,27 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
                 _ => return Ok(NetworkModalityOutput { success: false, error: Some(format!("segmentation by {method:?} is not computed: no segments are made up for it")), ..Default::default() }),
             };
 
+            // 2026-12-16: the segment TYPE is a judgement (rule nominates, judge decides): a declared type is picked on the member composition and voted (site network:segment_type).
+            // No judging, no pick, or a NO leaves it Unknown (a row goes to the review store). The evidence is the stated host types counted (every member counted, none cut) and the device kinds.
+            let mut segments: Vec<NetworkSegment> = Vec::new();
+            for (mut seg, members) in segment_pairs {
+                if judge && !members.is_empty() {
+                    let mut by_type: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+                    for m in &members {
+                        if let Some(n) = graph.nodes.iter().find(|n| n.node_id == *m) {
+                            let label = n.host_type.clone().filter(|h| !not_stated::is_unknown_label(h)).unwrap_or_else(|| format!("{:?} (host type not stated)", n.node_type));
+                            *by_type.entry(label).or_insert(0) += 1;
+                        }
+                    }
+                    let evidence = format!("network segment named {:?}; {} member device(s); member composition (stated host type: count): {:?}; services reached: {}; boundary devices: {}; isolated: {}", seg.name, members.len(), by_type, seg.service_count, seg.boundary_devices.len(), seg.is_isolated);
+                    let variants = ["Corporate", "Guest", "IoT", "OT", "DMZ", "Management", "Cloud"];
+                    let ex = &executor;
+                    if let Some(name) = crate::judge::pick_declared("network:segment_type", &evidence, &variants, |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await {
+                        if let Ok(st) = serde_json::from_value::<SegmentType>(serde_json::json!(name)) { seg.segment_type = st; }
+                    }
+                }
+                segments.push(seg);
+            }
             Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), segments: Some(segments), ..Default::default() })
         }
 
@@ -3908,6 +3933,14 @@ impl PartialEq for NetworkNodeType {
 
 /// Hosts linked to a segment node (either direction), the services linked to those hosts, the routers / firewalls among the members that
 /// also connect to something outside, and whether anything leaves at all. The type is not stated by a VLAN, zone or subnet node: Unknown.
+/// The device ids linked to a segment node (the same members `segment_from_edges` counts).
+fn segment_member_ids(nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge], segment: u64) -> Vec<u64> {
+    let kind = |id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| &n.node_type);
+    let linked = |id: u64| edges.iter().filter_map(move |e| if e.from_node == id { Some(e.to_node) } else if e.to_node == id { Some(e.from_node) } else { None });
+    let device = |id: u64| matches!(kind(id), Some(NetworkNodeType::HostNode | NetworkNodeType::RouterNode | NetworkNodeType::SwitchNode | NetworkNodeType::FirewallNode | NetworkNodeType::LoadBalancerNode | NetworkNodeType::WirelessAPNode));
+    linked(segment).filter(|&id| device(id)).collect::<std::collections::BTreeSet<u64>>().into_iter().collect()
+}
+
 fn segment_from_edges(nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge], segment: u64) -> NetworkSegment {
     let kind = |id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| &n.node_type);
     let linked = |id: u64| edges.iter().filter_map(move |e| if e.from_node == id { Some(e.to_node) } else if e.to_node == id { Some(e.from_node) } else { None });

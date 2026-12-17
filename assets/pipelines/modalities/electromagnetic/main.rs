@@ -2981,9 +2981,15 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                         // Pull emitter nodes and re-run LLM emitter classification
                         let emitter_nodes: Vec<SignalEmitter> = graph.nodes.iter()
                             .filter(|n| matches!(n.node_type, EMNodeType::SignalEmitterNode))
+                            // 2026-12-16: the judge must SEE the evidence. This record was only an id and a location; it now carries what the node stores (position, power, times)
+                            // and the signals its TransmitsTo edges reach. Mobility is stored only inside the node's text, not as a field, so it stays Unknown here (not read back out of prose).
                             .map(|n| SignalEmitter {
                                 emitter_id: n.node_id,
                                 location: n.location,
+                                transmit_power_dbm: n.power_dbm,
+                                first_seen_utc: n.timestamp_utc.unwrap_or(0.0),
+                                last_seen_utc: n.timestamp_utc.unwrap_or(0.0),
+                                signal_ids: graph.edges.iter().filter(|e| e.from_node == n.node_id && matches!(e.edge_type, EMEdgeType::TransmitsTo)).map(|e| e.to_node).collect(),
                                 mobility: EmitterMobility::Unknown,
                                 ..Default::default()
                             })

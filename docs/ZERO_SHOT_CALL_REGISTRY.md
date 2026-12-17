@@ -1194,3 +1194,5 @@ Text was never in this hole: it votes through `confirm_times_yes` at about 30 pl
 
 | `chemistry:reaction_type` | chemistry `AnalyzeReaction { judge }` | the reaction class (one of 14 declared) picked on the reaction SMILES and its computed centres | `judge::pick_declared`: pick checked against the list, then strength-N yes/no | class stays Unknown, a row to the review store; never guessed from a name |
 | `hyperspectral:material_class` | hyperspectral `IdentifyMaterial { judge }` | the class of a model-named material (library match states its own class: READ, not voted) | `judge::pick_declared` | class stays Unknown, a row to the review store |
+
+| `network:segment_type` | network `SegmentNetwork { judge }` | a segment's type (one of 7 declared) picked on its member composition (stated host types counted) | `judge::pick_declared` | type stays Unknown, a row to the review store |
