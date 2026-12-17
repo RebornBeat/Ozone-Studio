@@ -2116,9 +2116,10 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                 if let Some(path) = path_of {
                     let ext = std::path::Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
                     let mut adcp_value: Option<serde_json::Value> = None;
+                    let mut stripes_value: Vec<serde_json::Value> = Vec::new();
                     let read_out: Option<Result<(String, Vec<String>), String>> = match ext.as_str() {
                         "kmall" => Some(kmall::read(&path).map(|r| kmall::describe(&r))),
-                        "xtf" => Some(xtf::read(&path).map(|r| xtf::describe(&r))),
+                        "xtf" => Some(xtf::read(&path).map(|r| { let (d, mut n) = xtf::describe(&r); let (st, more) = xtf::stripes(&path, &r); n.extend(more); stripes_value = st; (d, n) })),
                         "sgy" | "segy" => Some(segy::read(&path).map(|r| segy::describe(&r))),
                         // 2026-12-16: PD0 (.000 / .001 ... / .pd0): decoded, the whole read value carried on the analysis (`adcp`) so it reaches the graph as a record
                         "pd0" | "000" | "001" | "002" | "003" => Some(std::fs::read(&path).map_err(|e| format!("{path}: {e}")).and_then(|b| pd0::read(&b)).map(|v| { let (d, n) = pd0::describe(&v); adcp_value = Some(v); (d, n) })),
@@ -2126,7 +2127,7 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                     };
                     if let Some(res) = read_out {
                         return Ok(match res {
-                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, ..Default::default() }), ..Default::default() },
+                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, side_scan_stripes: stripes_value, ..Default::default() }), ..Default::default() },
                             Err(e) => SonarModalityOutput { success: false, error: Some(e), ..Default::default() },
                         });
                     }
