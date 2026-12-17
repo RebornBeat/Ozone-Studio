@@ -380,6 +380,9 @@ pub struct SonarAnalysisResult {
     /// 2026-12-16: synthetic-aperture image products (from the SAS action or supplied)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sas_images: Vec<SASImageResult>,
+    /// Multibeam pings as read from the file (kmall.rs `swaths`): time, position, heading and the soundings.
+    #[serde(default)]
+    pub bathymetry_swaths: Vec<serde_json::Value>,
     /// 2026-12-16: side-scan stripes as the source states them (the XTF reader counts its packets and does not decode them yet)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub side_scan_stripes: Vec<serde_json::Value>,
@@ -754,6 +757,7 @@ pub enum SonarNodeType {
     SonarTrack,                        // multi-ping target trajectory
     AcousticSignature,                 // frequency signature of a target/species
     SideScanStripe,                    // single sonar stripe (port or starboard)
+    BathymetricSwath,                  // one multibeam ping: time, position, soundings
     SASImagePatch,                     // synthetic aperture sonar image patch
     BathymetricNode,                   // depth measurement or feature
     SubsurfaceLayer,                   // sub-bottom reflector
@@ -1524,10 +1528,11 @@ async fn create_graph(
     }
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    supplied_records::typed(&[("sas_patches", "SASImagePatch"), ("side_scan_stripes", "SideScanStripe"), ("platform_position", "GeographicLocation"), ("attitude_samples", "PlatformNode"), ("subsurface_features", "SubsurfaceFeatureNode")]);
+    supplied_records::typed(&[("sas_patches", "SASImagePatch"), ("side_scan_stripes", "SideScanStripe"), ("platform_position", "GeographicLocation"), ("attitude_samples", "PlatformNode"), ("bathymetry_swaths", "BathymetricSwath"), ("subsurface_features", "SubsurfaceFeatureNode")]);
     let mut supplied = supplied_records::records(&analysis, &["adcp", "sonar_type", "subsurface_features", "mean_sound_speed_ms", "bottom_type", "sea_state", "processing_notes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     supplied.extend(analysis.side_scan_stripes.iter().map(|v| ("side_scan_stripes".to_string(), v.clone())));
+    supplied.extend(analysis.bathymetry_swaths.iter().map(|v| ("bathymetry_swaths".to_string(), v.clone())));
     supplied.extend(analysis.attitude_samples.iter().map(|v| ("attitude_samples".to_string(), v.clone())));
     supplied.extend(analysis.seismic_traces.iter().map(|v| ("seismic_traces".to_string(), v.clone())));
     for img in &analysis.sas_images { if let Ok(v) = serde_json::to_value(img) { supplied.push(("sas_patches".to_string(), v)); } }
@@ -2220,8 +2225,9 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                     let mut stripes_value: Vec<serde_json::Value> = Vec::new();
                     let mut traces_value: Vec<serde_json::Value> = Vec::new();
                     let mut attitude_value: Vec<serde_json::Value> = Vec::new();
+                    let mut swaths_value: Vec<serde_json::Value> = Vec::new();
                     let read_out: Option<Result<(String, Vec<String>), String>> = match ext.as_str() {
-                        "kmall" => Some(kmall::read(&path).map(|r| kmall::describe(&r))),
+                        "kmall" => Some(kmall::read(&path).map(|r| { let (d, mut n) = kmall::describe(&r); let (sw, more) = kmall::swaths(&path); n.extend(more); swaths_value = sw; (d, n) })),
                         "xtf" => Some(xtf::read(&path).map(|r| { let (d, mut n) = xtf::describe(&r); let (st, more) = xtf::stripes(&path, &r); n.extend(more); stripes_value = st; let (att, anote) = xtf::attitude(&path); n.extend(anote); attitude_value = att; (d, n) })),
                         "sgy" | "segy" => Some(segy::read(&path).map(|r| { let (d, mut n) = segy::describe(&r); let (tr, more) = segy::traces(&path, &r); n.extend(more); traces_value = tr; (d, n) })),
                         // 2026-12-16: PD0 (.000 / .001 ... / .pd0): decoded, the whole read value carried on the analysis (`adcp`) so it reaches the graph as a record
@@ -2230,7 +2236,7 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                     };
                     if let Some(res) = read_out {
                         return Ok(match res {
-                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, side_scan_stripes: stripes_value, attitude_samples: attitude_value, seismic_traces: traces_value, ..Default::default() }), ..Default::default() },
+                            Ok((description, notes)) => SonarModalityOutput { success: true, analysis: Some(SonarAnalysisResult { analysis_id: executor.generate_id(), source_description: description, processing_notes: notes, adcp: adcp_value, side_scan_stripes: stripes_value, attitude_samples: attitude_value, seismic_traces: traces_value, bathymetry_swaths: swaths_value, ..Default::default() }), ..Default::default() },
                             Err(e) => SonarModalityOutput { success: false, error: Some(e), ..Default::default() },
                         });
                     }
