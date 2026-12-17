@@ -182,8 +182,9 @@ impl IdentityStore {
                 tension: if aligned { None } else { Some(format!("Potential tension with {}", value.name)) },
             });
             
-            total_score += score * value.importance;
-            count += value.importance;
+            // every value counts once: the importance weights were numbers nobody measured
+            total_score += score;
+            count += 1.0;
         }
         
         ValueAlignmentResult {

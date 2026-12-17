@@ -136,7 +136,7 @@ impl MetaCognitiveStore {
         }
         
         // Update processing efficiency
-        self.cognitive_monitor.processing_efficiency = avg_efficiency;
+        self.cognitive_monitor.processing_efficiency = Some(avg_efficiency);
     }
     
     fn make_adjustment(&mut self, parameter: String, new_value: f32, reason: String) -> AdjustmentResult {
@@ -244,7 +244,9 @@ struct MetaCognitiveData {
 pub struct CognitiveMonitor {
     pub observations: Vec<CognitiveObservation>,
     pub attention_allocation: HashMap<String, f32>,
-    pub processing_efficiency: f32,
+    /// absent until it has been measured
+    #[serde(default)]
+    pub processing_efficiency: Option<f32>,
     pub error_rate: f32,
     pub patterns: Vec<CognitivePattern>,
     pub anomalies: Vec<CognitiveAnomaly>,
@@ -256,7 +258,7 @@ impl Default for CognitiveMonitor {
         Self {
             observations: Vec::new(),
             attention_allocation: HashMap::new(),
-            processing_efficiency: 0.75,
+            processing_efficiency: None,
             error_rate: 0.05,
             patterns: Vec::new(),
             anomalies: Vec::new(),
@@ -385,19 +387,19 @@ impl Default for SelfModel {
                 Capability {
                     capability_id: 1,
                     description: "Code analysis and generation".to_string(),
-                    strength: 0.85,
+                    strength: None,
                     evidence: Vec::new(),
                 },
                 Capability {
                     capability_id: 2,
                     description: "Logical reasoning".to_string(),
-                    strength: 0.9,
+                    strength: None,
                     evidence: Vec::new(),
                 },
                 Capability {
                     capability_id: 3,
                     description: "Natural language understanding".to_string(),
-                    strength: 0.88,
+                    strength: None,
                     evidence: Vec::new(),
                 },
             ],
@@ -436,7 +438,9 @@ impl Default for SelfModel {
 pub struct Capability {
     pub capability_id: u64,
     pub description: String,
-    pub strength: f32,
+    /// absent: no strength is measured, and none is self-reported
+    #[serde(default)]
+    pub strength: Option<f32>,
     pub evidence: Vec<u64>,
 }
 
@@ -783,7 +787,7 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
                 "capabilities" => IntrospectionResult {
                     topic: topic.clone(),
                     observations: store.self_model.capabilities.iter()
-                        .map(|c| format!("{}: strength {:.2}", c.description, c.strength))
+                        .map(|c| match c.strength { Some(s) => format!("{}: strength {s:.2}", c.description), None => c.description.clone() })
                         .collect(),
                     insights: vec!["Strong in reasoning and analysis".to_string()],
                     questions_raised: vec!["How can I improve weaker areas?".to_string()],
@@ -799,7 +803,7 @@ pub async fn execute(input: SelfAwarenessInput) -> Result<SelfAwarenessOutput, S
                 "performance" => IntrospectionResult {
                     topic: topic.clone(),
                     observations: vec![
-                        format!("Processing efficiency: {:.2}", store.cognitive_monitor.processing_efficiency),
+                        match store.cognitive_monitor.processing_efficiency { Some(e) => format!("Processing efficiency: {e:.2}"), None => "Processing efficiency: not measured".to_string() },
                         format!("Error rate: {:.2}", store.cognitive_monitor.error_rate),
                     ],
                     insights: vec!["Performance within acceptable range".to_string()],
