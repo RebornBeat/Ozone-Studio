@@ -501,6 +501,9 @@ impl PromptOrchestrator {
                 if !state.cross_modal_linked.insert((text_gid, *target_gid, 0)) {
                     continue;
                 }
+                if !self.cross_modal_pair_confirmed(state, "text", text_gid, target_modality, *target_gid).await {
+                    continue;
+                }
                 let text_pipeline = self.modality_name_to_pipeline_id("text");
                 let Some(link_input) = link_action_for("text", text_gid, target_modality, *target_gid, "ReferencesModality") else { continue };
                 if let Ok(result) = self.executor.execute(text_pipeline, link_input).await {
@@ -521,6 +524,9 @@ impl PromptOrchestrator {
                     k != "text" && MODALITIES_WITH_LINK_HANDLER.contains(&k.as_str())
                 }) {
                     if !state.cross_modal_linked.insert((*source_gid, text_gid, 1)) {
+                        continue;
+                    }
+                    if !self.cross_modal_pair_confirmed(state, source_modality, *source_gid, "text", text_gid).await {
                         continue;
                     }
                     let source_pipeline = self.modality_name_to_pipeline_id(source_modality);
