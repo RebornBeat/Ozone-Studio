@@ -372,9 +372,12 @@ impl RippleActor for McpFailureActor {
         }
         let error = detail.get("error").and_then(|e| e.as_str()).unwrap_or("");
         let lowered = error.to_lowercase();
-        if MCP_EXPECTED_REFUSAL_MARKERS.iter().any(|m| lowered.contains(m)) {
-            return None; // expected policy refusal — data, not a failure
+        // A refusal the tool itself DECLARES is data. Refusal-looking wording is only a nomination (2026-12-17, call-site row 6: "database is locked"
+        // is a real failure and was dropped on the word "locked"): the finding is raised with the match named, and the review of the candidate decides.
+        if detail.get("refused").and_then(|r| r.as_bool()) == Some(true) {
+            return None;
         }
+        let resembles_refusal = MCP_EXPECTED_REFUSAL_MARKERS.iter().find(|m| lowered.contains(*m));
         let class = Self::error_class(error);
         let key = format!("{}|{}", tool, class);
         let now = now_secs();
@@ -389,7 +392,10 @@ impl RippleActor for McpFailureActor {
         }
         Some(ActorFinding {
             route: "CoordinationReceived",
-            detail: format!("MCP tool '{}' failed (class: {})", tool, class),
+            detail: match resembles_refusal {
+                Some(m) => format!("MCP tool '{}' did not succeed (class: {}). The message contains '{}': this may be an expected policy refusal or a real failure; decide which from the message before acting.", tool, class, m),
+                None => format!("MCP tool '{}' failed (class: {})", tool, class),
+            },
         })
     }
 }
