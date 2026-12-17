@@ -45,6 +45,9 @@ pub struct CatalogEntry {
     pub context_length: u32,
     pub max_completion_tokens: Option<u32>,
     pub is_free: bool,
+    /// What the provider states the model outputs (`architecture.output_modalities`). Empty when the catalog did not say.
+    #[serde(default)]
+    pub output_modalities: Vec<String>,
 }
 
 struct Catalog {
@@ -163,7 +166,15 @@ pub fn served_model_unusable(served: &str) -> bool {
 
 pub fn is_non_chat_model(id: &str) -> bool {
     let l = id.to_lowercase();
-    NON_CHAT_ID_MARKERS.iter().any(|m| l.contains(m))
+    // 2026-12-17 (call-site row 7): what a model outputs is a fact the provider states, so it is read when the catalog has it. The name fragments remain for
+    // what output type cannot tell (a guard or classifier also outputs text) and for ids the catalog does not know.
+    match catalog_entry(id).map(|e| e.output_modalities).filter(|m| !m.is_empty()) {
+        Some(outputs) => {
+            !outputs.iter().any(|m| m == "text")
+                || ["guard", "moderation", "shield", "safety", "classif", "embed", "rerank"].iter().any(|m| l.contains(m))
+        }
+        None => NON_CHAT_ID_MARKERS.iter().any(|m| l.contains(m)),
+    }
 }
 
 /// Concrete catalog models for the pool. Only `free` selects anything, and it
@@ -289,6 +300,12 @@ pub fn parse_catalog(body: &serde_json::Value) -> Result<(Vec<CatalogEntry>, usi
             (Some(a), Some(b)) if a == 0.0 && b == 0.0
         );
         out.push(CatalogEntry {
+            output_modalities: item
+                .get("architecture")
+                .and_then(|a| a.get("output_modalities"))
+                .and_then(|m| m.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
             id: id.to_string(),
             context_length: ctx,
             max_completion_tokens,

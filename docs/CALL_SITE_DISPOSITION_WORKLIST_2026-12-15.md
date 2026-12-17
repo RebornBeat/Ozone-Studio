@@ -106,3 +106,41 @@ CAUTION: this means no status word in the row itself. Rows 1-30 are the Section 
 ## D. UPDATE 2026-12-17: dispositions recorded (edited, not compiled; each checked in the code that day)
 Section A is closed: 127 `sonar:signature_match` | 133 `hyperspectral:unmix_preprocessing` | 136 stated environment read, `em:propagation_environment` for words | 138 `<modality>:affected_part` | 142 `reflection:i_loop_question` | 143 attention MEASURED from running / queued tasks, no level | 156 calibrated on the recording (`step_peaks`).
 From section B: 52, 146, 147, 149 BUILT (decision gate voted per principle, `decision_gate:violates` / `:respects`; emotion and identity scores absent) | 124 BUILT earlier (`sentence_type` is optional and classified by the `text_sentence_type` call) | 140, 141, 145 DONE (removed; absent) | 144 DONE (awareness level absent) | 153 DONE (`SeaState` defaults to Unknown).
+
+## E. UPDATE 2026-12-17 (evening): every remaining section B row has a disposition
+BASIS. "read" = the code was read on 2026-12-17 for this decision. "row" = the decision is taken from what the row and the review document already record; the code was not re-read for it. Nothing here is compiled or run.
+
+| rows | disposition | basis |
+|---|---|---|
+| 2 | DONE: substrings only nominate, no score (2026-12-14) | read |
+| 4 | BUILT: `amt:branch_prune`, the score nominates, unanimous YES to remove | read |
+| 5 | BUILT: `blueprint:reuse`, keyword overlap orders candidates, a judge confirms the plan fits the request | read |
+| 6 | BUILT: refusal-looking wording no longer drops a failure; raised for review with the match named; only a declared `refused: true` is skipped | read |
+| 7, 86 | BUILT: output modality READ from the provider catalog; name fragments only for guard / classifier kinds and ids the catalog does not know | read |
+| 10 | BUILT: `methodology:short_name_reference` | read |
+| 14 | DONE: handle match nominates, host judge decides (call site 174) | read |
+| 179 | BUILT: the generic-word list no longer filters handles | read |
+| 161 | BUILT: `kinematics:link_length` | read |
+| 139 | BUILT: source graphs registered as containers, linked to their file's graph (a source graph whose file has no completed graph yet waits for it) | read |
+| 164 | BUILT: `FeatureNode` owning the parts of a multi-part feature | read |
+| 132 | STATED in the failure message; the 0.2% tolerance itself needs calibration | read |
+| 81 | DONE: a missing key / unreachable model pauses the pass (keyword_settle) | read |
+| 163 | KEEP STATIC: a MAC with several IPs is tagged as the carrier of those frames; no host is asserted to be the gateway, so there is no claim to judge | read |
+| 165 | COVERED: what an anomaly is = `thermal:anomaly_type`; what the physical component is comes from a judged cross-modal link to an image or CAD graph | row |
+| 1, 18 | PARTLY: search reads function words from the Lexicon and falls back to the list without one; request terms have the list off by default; the text and math keyword-measurement floors remain and are named in their output. Cross-modal linking no longer depends on any of them | read |
+| 3, 24, 29, 157, 158, 159, 166 | CALIBRATE: measured-quantity or ordering constants; the value is set against known answers after the rebuild (calibration plan), not by editing now | row |
+| 8, 20, 85 | KEEP STATIC: operator policy (intervals, cache TTL on an exact key, dispatch) | row |
+| 9, 69, 80, 137 | KEEP STATIC: routing, plumbing, or the definition of a cut | row |
+| 15, 16, 17, 82, 160 | KEEP STATIC: format specification or deterministic detector; output is a flag or a nomination and unparsed input is kept | row |
+| 134, 135, 162 | KEEP STATIC: published table labelled as such, or absent unless supplied | row |
+| 125, 148, 150, 151, 152, 154, 155 | DONE as recorded in the review rows (relation call, stage-8 review, `loop_pause_judge`, `context_left_needed`, judged text fields, absent bone values, cuts removed); no live run | row |
+| 122, 123 | DONE: `math:assumption_introduction`, `code:methodology_applies` | row |
+| 54, 75, 78, 83, 84, 140, 141, 144, 145, 149, 153 | DONE: removed, captured, or absent | row |
+| 52, 124, 146, 147 | DONE (section D) | read |
+| 126, 128 | NOT A CALL SITE: 126 needs a sound-event detector that hears audio; 128 needs two shear axes or torque in the data | row |
+| 175 | NEEDS THE OPERATOR: the Crippen paper | row |
+| 11, 12, 26, 27, 28, 30 | VOICE TRACK: rule constants of the from-scratch voice, fitted against the living baseline; decided with that work, not as general call sites | row |
+| 21, 22, 23 | CORPORA TRACK: judged when corpus discovery resumes; needs downloads, which need the operator | row |
+| 25 | DECIDED BY SETTINGS: language handling is an installation setting (default English), operator decision 2026-11-23 | row |
+| 19 | OPEN: a reviewer of a binary payload sees only size and hash; it should see the payload's modality-graph digest | row |
+| 13 | OPEN: the 86 `.contains("...")` heuristics have never been read one by one; rows 4, 6 and 7 were instances of it, the rest is unswept | row |
