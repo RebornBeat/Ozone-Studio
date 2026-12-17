@@ -30,11 +30,11 @@ Ozone-Studio is a local-first system that turns anything (text, code, images, au
 Pipeline ids: text 100, code 101, image 102, audio 103, video 104, math 105, chemistry 106, dna 107, eeg 108, 3d 109, sound 110, biology 111, proteomics 112, haptic 113, thermal 114, depth 115, imu 116, geospatial 117, electromagnetic 118, bci 119, CAD 120, kinematics 121, control 122, network 123, radar 124, sonar 125, hyperspectral 126, uidocument 127.
 
 ### 0.3 Your first ten minutes
-1. Read `AGENTS.md`, then this section, then section 2 (doctrines).
+1. Read `AGENTS.md`, then this section including 0.11, then section 2 (doctrines).
 2. Call MCP `context_summary`. Stale claims from dead agents are normal; a LIVE claim by someone else is not yours to edit.
 3. `git log --oneline -40` and `git status`. If commits appear that nobody told you about, check for a second session before editing (it has happened).
 4. Read the operator's latest message for the regime. Unless they have lifted it, the regime in 0.4 applies.
-5. Start at the top of 0.7 (defects), then 0.8 (open work).
+5. Read 0.11 (context overflow and AMT re-expansion). Then 0.7 and 0.7b (what is fixed, what is not), then 0.8 (open work).
 
 ### 0.4 How the operator wants you to work
 - **Edits only** until they say "rebuild": no builds, no tests, no parse checks (not even `rustfmt --check`). **No forks or subagents** unless they tell you to.
@@ -87,6 +87,15 @@ Also done in the same run:
 - **Node-to-node links.** After two graphs are judged linked, a worker finds which nodes are the same thing or about each other (bisection, unanimous YES to link), stores them in `<data_dir>/graph_links/<graph id>.json` on both sides, and span-out shows them with the graph (`cross_modal_nodes.rs`).
 - **Text's six unbuilt node types are built:** Chunk, ChunkReference, TrueTextSpan, FileReference from data already held; SupplementarySection and InferredConcept by judge (`text/main.rs::draw_document_parts`).
 
+### 0.7b Found by tracing context overflow and re-expansion (2026-12-17, evening)
+The five findings are in 0.11. Fix status is updated here as each is done.
+- [ ] 0.11.1 re-expansion trigger has no producer
+- [ ] 0.11.2 step material summarized / truncated instead of windowed
+- [ ] 0.11.3 partly packed containers counted as read
+- [ ] 0.11.4 session text past window/8 dropped
+- [ ] node links traversed by search (0.8 A3)
+- [ ] remaining unbuilt node types (0.8 A2)
+
 ### 0.8 All open work, with how to approach each
 **A. By editing, intelligence expansion first**
 1. Read `0.7` so you do not redo it. The next best intelligence work is item 3 below, then item 4.
@@ -127,6 +136,60 @@ Measure every judge site on known answers, weakest model included (`docs/CALIBRA
 - *Were all call-site rows reviewed?* All have a recorded decision. Not all were re-verified in code (0.8 A4).
 - *Why is there AMT pruning?* There is not, any more. See 0.5 point 8 and 0.7.
 - *Does it work?* Unknown. It has not been compiled or run since the no-build order.
+
+### 0.11 Context overflow, span-out, fan-out, search and AMT re-expansion: the correct approach
+Written 2026-12-17 after the operator asked "where is the overflow, is it handled correctly, does it route back to AMT re-expansion, can it loop, should a step be windowed?" and the answers were traced through the code. **Read this before touching context assembly or the walk.**
+
+#### The one idea
+**The AMT and the graph hold everything. A model window only ever holds a view of it.** So running out of window is never a reason to lose anything; it is a reason to take more than one view. Which kind of "more" depends on what overflowed.
+
+#### There are four different problems called "overflow". They have different fixes.
+| What overflowed | Example | Correct response | Wrong responses |
+|---|---|---|---|
+| **Material** for a step is larger than the window | the step needs 40 files; 6 fit | **Window the step.** Same step, same task position, read the material in parts, carry the work so far from part to part, finish on the last part | truncate; summarize the material and hand the summary over; create new AMT branches just because text is long |
+| **Work** in a step is larger than one step | while doing "add login" it becomes clear a migration is also needed | **Re-expand the AMT** while the task is open: new branch, judged, becomes an appended step (`walk_expansion.rs`) | cram it into the current step; note it and move on |
+| **Reach**: relevant things exist but were not in the first gather | the needed container ranked below the budget line, or is three edges away | **Span out again from what was left**, judge each block, keep going past a NO | stop at the first NO; mark a container read when only its header fit |
+| **Plan size**: more branches than one drafting call can see | 120 branches | **Draft in spans of branches and merge** (stage 3 already does this); set-aside branches stay archived and visible | prune; cap pairs or neighbours |
+
+The deciding question is: *is there more to READ, or more to DO?* More to read -> window. More to do -> re-expand. Size is measured by a rule; "is this new work the request needs?" is judged.
+
+#### How they connect in one step
+```
+step begins
+  -> gather: session text + span-out (with fan-out of each graph) + keyword search + files + earlier outputs
+  -> reach:  whatever did not fit is read back block by block, each judged "does the step need this?"
+  -> size:   fits the window?  yes -> run the step
+                               no  -> run it in windows: part 1 -> work so far -> part 2 -> ... -> last part
+  -> step output
+  -> work:   review the OUTPUT against the AMT: did it reveal work the request needs that no branch covers?
+               no  -> next step
+               yes -> judged branch -> AMT node -> appended step -> that step goes through this same cycle
+  -> task completes only when every step, including appended ones, has completed
+```
+
+#### Can it loop? What makes each part stop.
+- **Traversal** (span-out, fan-out, node links): a visited set. A cycle in the graph is walked once. The store is finite.
+- **Reading back**: every block read is added to the excluded set, needed or not. It ends when nothing unread is left.
+- **Windowing a step**: the material is split once into a finite list of parts, and each part is read once. The parts do not regenerate.
+- **Re-expansion**: the only one that could run away, because new steps produce new output. It stops on NOVELTY: a proposed branch is added only if a unanimous vote says the request needs it AND no existing branch (active or set aside) already covers it. Exact-text dedupe is not enough, a paraphrase would pass it. There is deliberately no round cap.
+- **Loop steps** (While / Until): their condition is judged, and two identical rounds go to the pause judge.
+
+#### What the code did when this was traced (2026-12-17), and therefore what to fix
+1. **Re-expansion never fired.** `on_step_complete` (`mod.rs`) returns early unless the step output has a `graphs_updated` array. Nothing in the repo writes that field. `walk_expansion.rs` is complete and was unreachable. Also the review was shown the step's number and not its output, and its proposals were added with no vote.
+2. **Material overflow was summarized, then truncated.** `stages.rs` (~4330, "STEP-BASED SMART COMPACTION") sent the whole over-window context to a model to compress (a call that itself cannot fit) and fell back to `render_within_budget`, which cuts.
+3. **A partly packed container counted as read.** `span_out.rs` packs a container's content only if it fits whole and packs graph digest lines while they fit; the rest was not recorded anywhere, and the container joined `items`, so `read_left_out` excluded it for good.
+4. **Session text past window/8 was dropped.** `reconstruct_session_context` stops at its budget and returns a count of dropped sentences; nothing read them.
+5. **Fixing the first-NO stop alone was not enough.** Blocks judged needed are appended to the step context, which then went into (2). Reach and size have to be fixed together.
+
+Status of each is in 0.7b.
+
+#### Best practices for any new code here
+- Before adding a budget, ask what happens to what does not fit. "It is recorded as trimmed" is not an answer. It must be readable later in the same task.
+- Never let a summary stand in for source material a step acts on. A summary may be an index to it.
+- Anything that marks an item seen / read / done must do so for what was actually shown, not for what was attempted.
+- A gate that decides whether a mechanism runs (`if field.is_empty() { return }`) needs its producer checked: grep for who WRITES the field. A mechanism with no producer looks finished and does nothing.
+- Give a judge the thing it is judging. A review of a step's work must see the step's output.
+- Anything that can create more work needs a novelty test, not a round cap.
 
 ## 1. The goal, in the operator's words
 "make Ozone-Studio production-ready and fully real", the GOAL being to switch ALL of Ozone to graph native. "we are going to go through all modalities again, 1x1, do calibration again, cross modality, all on graph, and recalibrate, seeing the full potential of all; we update findings for presentation as well; we aren't limiting ourselves to files, we are to SURPASS all with graph and all capabilities; download anything missing for testing; we are going to be re-judging all labels, what we judged prior, expanding etc.; and we are doing this 2-3x for new findings and insights, taking all prior findings into account: how it all works (span out, fan out, graph search), all we reviewed to bring back, whether all edits were captured, edge links, judgments, semantic capture, expanding all capabilities, statics vs call sites, registrations. No omission."
@@ -376,3 +439,4 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-17 (end of session): section 0 open list updated after the cross-modal work, the call-site dispositions and the four readers were committed (through e4c587b).
 2026-12-17 (final capture, operator order: review only, no edits to code): section 0 rewritten as a self-contained cold start, with nine defects found by reviewing the day's work (0.7), all open work with approaches (0.8), a node-type scan, best practices and direct answers.
 2026-12-17 (after the fixes): section 0 updated: doctrine 0.5.8 (archive, never delete), 0.7 rewritten as defect -> what was done, open work and answers updated.
+2026-12-17 (evening): added 0.11 (context overflow, span-out, fan-out, search and AMT re-expansion: the model, how the parts connect, termination, five findings from tracing the code) and 0.7b (their fix status). Written before the fixes, by operator order.
