@@ -4230,39 +4230,9 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             let previous_block = if previous_outputs.is_empty() {
                 String::new()
             } else {
-                // E9 §8 (2026-12-01): the joined block (oldest first) was TRIMMED from its end — the cut fell on the NEWEST outputs, the
-                // ones the next step builds on. Now outputs go NEWEST FIRST, each WHOLE, while they fit window / 4; an older output that
-                // does not fit is NAMED with where it is (this task's stored step result) — referenced, never silently dropped. Unknown
-                // window → every output whole (nothing cut on a guess). Shown back in step order.
-                let w = state.model_context_limit as usize;
-                let budget = if w > 0 { (w / 4).max(1) } else { usize::MAX };
-                let mut used = 0usize;
-                let mut shown: Vec<String> = Vec::with_capacity(previous_outputs.len());
-                let mut referenced = 0usize;
-                for (i, o) in previous_outputs.iter().enumerate().rev() {
-                    let line = format!("Step {}: {}", i + 1, o);
-                    let t = crate::context_budget::estimate_tokens(&line);
-                    if used + t <= budget || shown.is_empty() {
-                        used += t;
-                        shown.push(line);
-                    } else {
-                        referenced += 1;
-                        shown.push(format!(
-                            "Step {}: (output not shown — over this step model's window share; it is this task's stored step result {})",
-                            i + 1,
-                            i + 1
-                        ));
-                    }
-                }
-                shown.reverse();
-                if referenced > 0 {
-                    super::amt::record_intent_event(
-                        state,
-                        "previous_outputs_referenced",
-                        serde_json::json!({ "shown_whole": previous_outputs.len() - referenced, "referenced": referenced, "budget_tokens": budget }),
-                    );
-                }
-                shown.join("\n")
+                // 2026-12-17 (master prompt 0.11): earlier outputs are material like any other and go WHOLE, in step order. An output past a window share used to be replaced by a note saying
+                // where it was stored, which the step had no way to read. If the material is larger than the window, the step is read in parts (read_material_in_windows).
+                previous_outputs.iter().enumerate().map(|(i, o)| format!("Step {}: {}", i + 1, o)).collect::<Vec<_>>().join("\n")
             };
 
             // Build full context with previous outputs + coordination layer.
