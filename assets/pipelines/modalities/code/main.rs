@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
 mod recursion; // 2026-12-16: recursion = strongly connected components of the same-file call graph
+#[path = "../../shared/not_stated.rs"]
+mod not_stated; // 2026-12-16: a value the source did not state is absent, and the text says so
 mod ports;     // 2026-12-16: listening ports the code STATES (producer provenance for the service-port <-> code cross-modal link)
 mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
 mod jvmgo;     // 2026-12-13: native definitions for Java, Go and Kotlin
@@ -646,12 +648,12 @@ async fn persist_graph_container(
     let mut keywords: Vec<String> = analysis.functions.iter().map(|f| f.name.to_lowercase()).collect();
     keywords.extend(analysis.classes.iter().map(|c| c.name.to_lowercase()));
     keywords.extend(analysis.imports.iter().map(|i| i.module.to_lowercase()));
-    keywords.push(analysis.language.to_lowercase());
-    let topics: Vec<String> = vec![analysis.language.clone()];
+    if let Some(l) = stated_language(&analysis.language) { keywords.push(l.to_lowercase()); }
+    let topics: Vec<String> = stated_language(&analysis.language).map(|l| vec![l.to_string()]).unwrap_or_default();
     let name = format!(
         "{} code graph ({}, {} lines, {} functions, {} classes)",
         analysis.file_path.clone().unwrap_or_default(),
-        analysis.language,
+        stated_language(&analysis.language).unwrap_or("language not stated"),
         analysis.line_count,
         analysis.functions.len(),
         analysis.classes.len()
@@ -873,7 +875,7 @@ async fn assemble_dependency_graph(project_id: u64, include_external: bool) -> R
         files.push(FileNode {
             file_id: *graph_id,
             path: file_path.clone(),
-            language: analysis.language.clone(),
+            language: stated_language(&analysis.language).unwrap_or("not stated").to_string(),
             line_count: analysis.line_count,
             function_count: analysis.functions.len(),
             class_count: analysis.classes.len(),
@@ -1095,6 +1097,9 @@ fn file_stem_of(p: &str) -> String {
 
 /// Resolve the module a file imports to exactly ONE project file, by the language's own path rules. `files` are normalised project file
 /// paths. Err = the reason it is not resolvable by path (external package, no such project file, ambiguous, unsupported language).
+/// 2026-12-16: the language as a STATED value, or None when it is the "unknown" sentinel (nothing stated it and the text did not decide it). Writers use this; they never print the sentinel.
+fn stated_language(language: &str) -> Option<&str> { if not_stated::is_unknown_label(language) { None } else { Some(language) } }
+
 fn resolve_module_path(language: &str, from_file: &str, module: &str, files: &[String]) -> Result<(String, &'static str), String> {
     let from = norm_path(from_file);
     let dir = dir_of(&from);
@@ -2739,6 +2744,8 @@ impl CodeModalityPipeline {
             (fns, cls, imps)
         } else if matches!(language.as_str(), "java" | "go" | "kotlin") {
             let r = jvmgo::parse(code, &language);
+            // 2026-12-16: control-flow blocks from the tokens (Java, Go, Kotlin), same shape as the Python / Rust ones; the owner is found by name + first line like theirs
+            for f in &r.functions { for (kind, a, b) in &f.blocks { control_blocks.push(serde_json::json!({ "function": f.name, "function_line": f.line, "kind": kind, "start_line": a, "end_line": b, "language": language })); } }
             let fns: Vec<FunctionDef> = r.functions.iter().map(|f| FunctionDef {
                 name: f.name.clone(), start_line: f.line, end_line: f.end_line,
                 parameters: f.params.iter().map(|p| Parameter { name: p.clone(), param_type: None, default_value: None }).collect(),
@@ -2824,6 +2831,10 @@ impl CodeModalityPipeline {
                 });
             }
         }
+        // 2026-12-16: control-flow blocks of JavaScript / TypeScript functions (tokens, so a keyword in a string / template / regex / comment is never a block); keyed by the same (name, first line) as the function nodes
+        if language == "javascript" || language == "typescript" {
+            for (name, line, blocks) in jsflow::control_blocks(code) { for (kind, a, b) in blocks { control_blocks.push(serde_json::json!({ "function": name, "function_line": line, "kind": kind, "start_line": a, "end_line": b, "language": language })); } }
+        }
         let exports = self.extract_exports(code, &language);
         let variables = self.extract_variables(code, &language);
         let type_definitions = self.extract_types(code, &language);
@@ -2875,6 +2886,8 @@ impl CodeModalityPipeline {
         }
     }
     
+    /// The language: read from the file name's extension, else judged from the text by the patterns below. When neither states it the stored value is the sentinel "unknown" (a KEY the cross-file logic matches on, kept for stored
+    /// graphs); EVERY WRITER that renders it for a reader goes through `stated_language` (absent, and the text says "language not stated"), never prints the sentinel as if it were a language.
     fn detect_language(&self, code: &str, file_path: Option<&str>) -> String {
         // First try to detect from file extension
         if let Some(path) = file_path {
@@ -2887,16 +2900,16 @@ impl CodeModalityPipeline {
             match ext {
                 "rs" => return "rust".to_string(),
                 "py" => return "python".to_string(),
-                "js" => return "javascript".to_string(),
-                "ts" => return "typescript".to_string(),
+                "js" | "jsx" | "mjs" | "cjs" => return "javascript".to_string(),   // 2026-12-16: the extension STATES the language; .jsx / .mjs / .cjs / .tsx / .mts / .cts / .kts / .cxx / .hxx / .hh were not read and fell to "unknown"
+                "ts" | "tsx" | "mts" | "cts" => return "typescript".to_string(),
                 "go" => return "go".to_string(),
                 "java" => return "java".to_string(),
                 "c" | "h" => return "c".to_string(),
-                "cpp" | "cc" | "hpp" => return "cpp".to_string(),
+                "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => return "cpp".to_string(),
                 "rb" => return "ruby".to_string(),
                 "php" => return "php".to_string(),
                 "swift" => return "swift".to_string(),
-                "kt" => return "kotlin".to_string(),
+                "kt" | "kts" => return "kotlin".to_string(),
                 _ => {}
             }
         }
@@ -3554,7 +3567,7 @@ impl CodeModalityPipeline {
             metadata: {
                 let mut meta = HashMap::new();
                 meta.insert("project_id".to_string(), serde_json::json!(project_id));
-                meta.insert("language".to_string(), serde_json::json!(analysis.language));
+                if let Some(l) = stated_language(&analysis.language) { meta.insert("language".to_string(), serde_json::json!(l)); }
                 meta.insert("created_at".to_string(), serde_json::json!(chrono::Utc::now().to_rfc3339()));
                 meta
             },
@@ -4394,7 +4407,10 @@ async fn build_graph_nodes_edges(
         position: None,
         properties: {
             let mut props = HashMap::new();
-            props.insert("language".to_string(), serde_json::json!(analysis.language));
+            match stated_language(&analysis.language) {
+                Some(l) => { props.insert("language".to_string(), serde_json::json!(l)); }
+                None => { props.insert("language_gap".to_string(), serde_json::json!("not stated: the file name has no extension this reader maps and the text did not decide it")); }
+            }
             props.insert("line_count".to_string(), serde_json::json!(analysis.line_count));
             if !analysis.ports.is_empty() { props.insert("ports".to_string(), serde_json::json!(analysis.ports)); }   // 2026-12-16: stated listening ports (the cross-modal service-port link reads this)
             props
@@ -5569,5 +5585,18 @@ fn rule_nomination(code: &str, methodology_id: u64) -> &'static str {
         5 if has(&["password", "secret", "token", "auth", "encrypt"]) => "offered; rule: security words in the code",
         7 if has(&["#[test]", "@Test", "def test_", "it(", "describe("]) => "offered; rule: test code in the file",
         _ => "offered by the caller",
+    }
+}
+
+
+#[cfg(test)]
+mod language_stated_tests {
+    use super::{stated_language, CodeModalityPipeline};
+    #[test] fn a_language_is_stated_and_the_sentinel_is_not() { assert_eq!(stated_language("rust"), Some("rust")); assert_eq!(stated_language("unknown"), None); assert_eq!(stated_language(" Unknown "), None); assert_eq!(stated_language(""), None); }
+    #[test] fn the_extensions_a_file_name_states_are_read() {
+        let p = CodeModalityPipeline::new();
+        for (path, lang) in [("a.jsx", "javascript"), ("a.mjs", "javascript"), ("a.cjs", "javascript"), ("a.tsx", "typescript"), ("a.mts", "typescript"), ("a.cts", "typescript"), ("a.kts", "kotlin"), ("a.cxx", "cpp"), ("a.hh", "cpp")] {
+            assert_eq!(p.detect_language("", Some(path)), lang, "{path}");
+        }
     }
 }

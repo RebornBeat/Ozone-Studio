@@ -164,7 +164,19 @@ fn dotted(t: &[Tok], mut i: usize) -> (String, Option<String>, usize) {
 /// (`if ok[i] {`), not a literal. Go requires parentheses around any other composite literal in a header, and those are stepped over whole.
 fn go_literal_brace(t: &[Tok], j: usize) -> bool {
     if j == 0 { return false; }
-    if t[j - 1].is('}') || matches!(t[j - 1].name(), Some("struct" | "interface")) { return true; }
+    if matches!(t[j - 1].name(), Some("struct" | "interface")) { return true; }
+    if t[j - 1].is('}') {
+        // a `{` right after a `}`: the literal braces of `struct{…}{…}`, but NOT the body of `for … range []int{1, 2} {` (the `}` there closes a literal, and the `{` is the construct's body).
+        // It is a literal only when that `}` closes a `struct` / `interface` TYPE body.
+        let mut d = 0i32;
+        let mut s = j - 1;
+        loop {
+            if t[s].is('}') { d += 1; } else if t[s].is('{') { d -= 1; if d == 0 { break; } }
+            if s == 0 { return false; }
+            s -= 1;
+        }
+        return s > 0 && matches!(t[s - 1].name(), Some("struct" | "interface"));
+    }
     if t[j - 1].name().is_none() || j < 2 || !t[j - 2].is(']') { return false; }
     // `… ] Type {`: the `[` that opens this `]`
     let mut d = 0i32;
@@ -574,6 +586,21 @@ mod block_tests {
     fn kotlin_expression_body_with_a_braceless_if_is_a_header_line() {
         let src = "fun pick(a: Int) = if (a > 0) 1 else 2\n";
         assert_eq!(blocks(src, "kotlin", "pick"), vec![b("if", 1, 1), b("else", 1, 1)]);
+    }
+    #[test]
+    fn go_a_composite_literal_in_a_header_is_not_the_body_even_when_a_brace_follows_its_closing_brace() {
+        let src = "package p\nfunc f() {\n\tfor _, p := range []point{{1, 2}} {\n\t\tg(p)\n\t}\n\tvar e = struct{}{}\n\tif e == (struct{}{}) {\n\t\th()\n\t}\n}\n";
+        assert_eq!(blocks(src, "go", "f"), vec![b("for", 3, 5), b("if", 7, 9)]);
+    }
+    #[test]
+    fn go_keywords_in_strings_raw_strings_runes_and_comments_are_no_blocks() {
+        let src = "package p\nfunc s() {\n\tx := \"if a { b }\"\n\ty := `for { }`\n\tr := '{'\n\t// if z { w }\n\tif x != \"\" {\n\t\tz()\n\t}\n}\n";
+        assert_eq!(blocks(src, "go", "s"), vec![b("if", 7, 9)]);
+    }
+    #[test]
+    fn kotlin_keywords_in_strings_templates_and_comments_are_no_blocks() {
+        let src = "class K {\n    fun s(): Int {\n        val a = \"if (x) { y }\"\n        // while (z) { }\n        val b = \"${if (q) 1 else 2}\"\n        if (a.isEmpty()) {\n            return 1\n        }\n        return 2\n    }\n}\n";
+        assert_eq!(blocks(src, "kotlin", "s"), vec![b("if", 6, 8)]);
     }
     #[test]
     fn a_function_with_no_body_has_no_blocks() {
