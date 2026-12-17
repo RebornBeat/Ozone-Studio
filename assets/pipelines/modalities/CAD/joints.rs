@@ -7,10 +7,8 @@
 use super::{AssemblyConstraint, AssemblyConstraintType as T};
 use serde_json::{json, Value};
 
+/// The stored record of a mate, or None for a mate that defines no kinematic pair. The whole constraint as stated is kept in the record, and a suppressed mate is kept and marked.
 pub fn of(c: &AssemblyConstraint) -> Option<Value> {
-    if c.is_suppressed {
-        return None;
-    }
     let axis = c.geometry_a.axis.or(c.geometry_b.axis);
     let point = c.geometry_a.point_mm.or(c.geometry_b.point_mm);
     let (kind, dof, coupling) = match &c.constraint_type {
@@ -32,6 +30,8 @@ pub fn of(c: &AssemblyConstraint) -> Option<Value> {
         "axis": axis,
         "point_mm": point,
         "locked": c.is_locked,
+        "suppressed": c.is_suppressed,
+        "constraint": serde_json::to_value(c).unwrap_or(Value::Null),
         "basis": "the kinematic pair this one mate defines; other mates between the same two components may remove further freedom",
     }))
 }
@@ -65,9 +65,11 @@ mod tests {
     }
 
     #[test]
-    fn a_suppressed_mate_gives_no_joint() {
-        let mut c = mate(T::Fixed, None);
+    fn a_suppressed_mate_is_kept_and_marked() {
+        let mut c = mate(T::GearMate { ratio: 3.0 }, None);
         c.is_suppressed = true;
-        assert!(of(&c).is_none());
+        let j = of(&c).unwrap();
+        assert_eq!(j["suppressed"], true);
+        assert!(j["constraint"].is_object());
     }
 }

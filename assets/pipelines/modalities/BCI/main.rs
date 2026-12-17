@@ -360,6 +360,10 @@ pub struct MotorImageryFeatures {
     pub channel_labels: Vec<String>,
     pub ersp_db: Vec<Vec<f32>>,                 // [channel][freq_band]
     pub csp_features: Vec<f32>,
+    /// CSP features from filters fitted on ALL trials of the recording, this one included: for describing the recording. No decoder reads them
+    /// (`feature_vector` and `CalibrateDecoder` use `csp_features`, which a caller supplies), because a leave-one-out score over them would be inflated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub csp_descriptive: Vec<f32>,
     pub power_bands: HashMap<String, Vec<f32>>, // band_name → [channel]
     pub high_gamma_power: Vec<f32>,             // per channel
     pub alpha_band_power: Vec<f32>,
@@ -1350,6 +1354,7 @@ Return ONLY valid JSON array:
             "beta_power": e.features.beta_band_power.iter().sum::<f32>() / e.features.beta_band_power.len().max(1) as f32,
             "high_gamma": e.features.high_gamma_power.iter().sum::<f32>() / e.features.high_gamma_power.len().max(1) as f32,
             "csp_features": e.features.csp_features,
+            "csp_descriptive": e.features.csp_descriptive,
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.

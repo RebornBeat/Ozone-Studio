@@ -225,7 +225,7 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
         if hg_ok { power_bands.insert("high_gamma_70_110".to_string(), hg.clone()); }
         epochs.push(MotorImageryEpoch {
             epoch_id, trial_index: epochs.len() as u32 + 1, cue_label: label.clone().unwrap_or_default(), cue_onset_sec: m.onset_s as f32, epoch_start_sec: t0 as f32, epoch_end_sec: t1 as f32,
-            features: MotorImageryFeatures { epoch_id, channel_labels: labels.clone(), ersp_db: ersp, csp_features: vec![], power_bands, high_gamma_power: hg, alpha_band_power: alpha, beta_band_power: beta, epoch_start_sec: t0 as f32, epoch_duration_sec: (t1 - t0) as f32, trial_label: label },
+            features: MotorImageryFeatures { epoch_id, channel_labels: labels.clone(), ersp_db: ersp, csp_features: vec![], csp_descriptive: vec![], power_bands, high_gamma_power: hg, alpha_band_power: alpha, beta_band_power: beta, epoch_start_sec: t0 as f32, epoch_duration_sec: (t1 - t0) as f32, trial_label: label },
             decoded_label: None, correct: None, reaction_time_ms: None,
         });
     }
@@ -252,7 +252,7 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
         if done > 0 { accuracy = Some(right as f32 / done as f32); notes.push(format!("decoded {done} labelled epoch(s) leave-one-out (each by a decoder trained on all the others); {right} correct")); }
         else { notes.push(format!("no epoch was decoded: {}", why.unwrap_or_else(|| "no labelled epoch with finite features".to_string()))); }
     }
-    // CSP, after the band-power decode above has run: the all-trials features attached below must never reach that decoder, which would then have seen the trial it predicts
+    // CSP. The all-trials features go in `csp_descriptive`, which no decoder reads: a decoder using them would have seen the trial it predicts
     let mut csp_components: Vec<crate::CSPComponent> = Vec::new();
     let mut classes: Vec<String> = epochs.iter().filter_map(|e| e.features.trial_label.clone()).collect();
     classes.sort();
@@ -282,8 +282,8 @@ pub fn analyze_motor_imagery(p: &AnalyzeParams, mut next_id: impl FnMut() -> u64
                 for (index, f) in filters.iter().enumerate() {
                     csp_components.push(crate::CSPComponent { component_id: next_id(), component_index: index as u32 + 1, spatial_filter: f.weights.iter().map(|w| *w as f32).collect(), associated_class: if f.lambda >= 0.5 { first_class.clone() } else { second_class.clone() }, explained_variance: f.lambda as f32, discriminability: (f.lambda - 0.5).abs() as f32 * 2.0 });
                 }
-                for (i, v) in values { epochs[i].features.csp_features = v; }
-                notes.push(format!("CSP: {} filter(s) fitted on {} epoch(s), 8-30 Hz; explained_variance is the filter's share of variance in {first_class}; the stored csp_features come from the all-trials fit and are not an accuracy measurement", filters.len(), all.len()));
+                for (i, v) in values { epochs[i].features.csp_descriptive = v; }
+                notes.push(format!("CSP: {} filter(s) fitted on {} epoch(s), 8-30 Hz; explained_variance is the filter's share of variance in {first_class}; the stored csp_descriptive values come from the all-trials fit, are not an accuracy measurement and are read by no decoder", filters.len(), all.len()));
             }
             Err(why) => notes.push(format!("CSP not computed: {why}")),
         }

@@ -92,7 +92,7 @@ pub enum KinematicsModalityAction {
     CheckSingularities  { graph_id: u64, chain_node_id: u64, joint_angles_rad: Vec<f64> },
     ComputeWorkspace    { graph_id: u64, chain_node_id: u64, resolution: WorkspaceResolution },
     // ── GRAPH ──
-    CreateGraph         { analysis: KinematicsAnalysisResult, project_id: u64 },
+    CreateGraph         { analysis: KinematicsAnalysisResult, project_id: u64, #[serde(default)] judge: bool },
     UpdateGraph         { graph_id: u64, updates: Vec<KinematicsUpdate>, project_id: u64 },
     QueryGraph          { graph_id: u64, query: KinematicsGraphQuery },
     GetGraph            { graph_id: u64 },
@@ -1805,9 +1805,9 @@ async fn judge_link_lengths(executor: &PipelineExecutor, joints: &[Joint], links
     }
 }
 
-async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64, run_judge: bool) -> KinematicsModalityOutput {
     let mut analysis = analysis;
-    { let KinematicsAnalysisResult { joints, links, .. } = &mut analysis; judge_link_lengths(executor, joints, links).await; }
+    if run_judge { let KinematicsAnalysisResult { joints, links, .. } = &mut analysis; judge_link_lengths(executor, joints, links).await; }
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("joint_moments", "JointMomentNode"), ("mechanism_joints", "MechanismJointNode"), ("center_of_mass_trajectory", "COMTrajectoryNode")]);
     let mut supplied = supplied_records::records(&analysis, &["joint_moments", "reachable_poses", "mechanism_joints", "cam_motion", "processing_notes"]);
@@ -3037,8 +3037,8 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
             })
         }
 
-        KinematicsModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        KinematicsModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         KinematicsModalityAction::UpdateGraph { graph_id, updates, project_id: _ } => {
@@ -3419,7 +3419,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
         // 2026-12-03: built — reads the CAD graph the host stores; only gear / screw / rack-and-pinion mates state a joint (others are listed)
         KinematicsModalityAction::ImportFromCAD { cad_graph_id, joint_ids, project_id } => {
             match cad_analysis(&executor, cad_graph_id, &joint_ids) {
-                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id).await),
+                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id, false).await),
                 Err(e) => Ok(KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
@@ -3427,7 +3427,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
         // 2026-12-03: built — an armature's bones become links joined along the stated hierarchy (joint type / axis / limits are not stated and stay so)
         KinematicsModalityAction::ImportFrom3D { graph_id_3d, armature_node_id, project_id } => {
             match armature_analysis(&executor, graph_id_3d, armature_node_id) {
-                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id).await),
+                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id, false).await),
                 Err(e) => Ok(KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }

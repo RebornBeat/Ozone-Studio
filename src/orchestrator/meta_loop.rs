@@ -92,9 +92,19 @@ pub async fn run_methodology_meta_loop(
                     let _ = crate::orchestrator::method_graph::repair_same_name_reference_edges_once(&store).await;
                     let rep = crate::orchestrator::method_graph::wire_methodology_references_once(&store).await;
                     stats.notes.push(format!("methodology graph: {} reference(s) found, {} edge(s) added", rep.references_found, rep.edges_added));
-                    let judged = crate::orchestrator::method_graph::wire_short_name_references_once(&store, &*executor).await;
-                    if judged > 0 {
-                        stats.notes.push(format!("methodology graph: {judged} judged short-name reference edge(s) added"));
+                    // votes wait for a model for as long as it takes, so they run beside the pass, one run at a time, and never hold it
+                    {
+                        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                        if !RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            let (store, executor) = (store.clone(), executor.clone());
+                            tokio::spawn(async move {
+                                let judged = crate::orchestrator::method_graph::wire_short_name_references_once(&store, &*executor).await;
+                                if judged > 0 {
+                                    tracing::info!(judged, "methodology graph: judged short-name reference edges added");
+                                }
+                                RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+                            });
+                        }
                     }
                     let sources = crate::orchestrator::graph_on_link::register_source_graphs_once(&*store).await;
                     if sources > 0 {
