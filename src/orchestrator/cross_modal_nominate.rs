@@ -11,7 +11,9 @@
 //!   name, service name. It is sorted into source / identifier / other by the field names;
 //! * keywords and topics both containers state;
 //! * containers both are already related to (a shared text graph is the usual one);
-//! * what each graph is already linked to, so links made earlier in the walk (text first) inform later pairs.
+//! * what each graph is already linked to, so links made earlier in the walk (text first) inform later pairs;
+//! * a name or identifier one graph states that appears, as a whole word, INSIDE running text of the other (a paper's sentence
+//!   naming the accession a proteomics graph holds). This is what makes a text graph a bridge.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +76,33 @@ fn stated_values(value: &Value, key: &str, out: &mut BTreeMap<String, BTreeSet<S
         }
         _ => {}
     }
+}
+
+fn name_field(key: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "name" | "label" | "title" | "species" | "scientific_name" | "material_name")
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(i, _)| {
+        let before = text[..i].chars().next_back().map_or(true, |c| !c.is_alphanumeric());
+        let after = text[i + word.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric());
+        before && after
+    })
+}
+
+/// Names and identifiers `from` states that occur as whole words inside the running text (values with spaces) of `into`.
+fn mentions(from: &BTreeMap<String, BTreeSet<String>>, into: &BTreeMap<String, BTreeSet<String>>, from_label: &str, into_label: &str) -> Vec<String> {
+    let running: Vec<&String> = into.keys().filter(|v| v.contains(char::is_whitespace)).collect();
+    let mut out = Vec::new();
+    for (value, fields) in from {
+        if value.chars().count() < 4 || !fields.iter().any(|k| identifier_field(k) || name_field(k)) || into.contains_key(value) {
+            continue;
+        }
+        if let Some(text) = running.iter().find(|t| contains_word(t, value)) {
+            out.push(format!("  `{value}` (graph {from_label}: {}) appears in graph {into_label}: \"{text}\"", joined(fields)));
+        }
+    }
+    out
 }
 
 fn strings(container: &Value, field: &str) -> BTreeSet<String> {
@@ -147,7 +176,10 @@ pub(crate) fn evidence(a: &Side, b: &Side) -> PairEvidence {
                 others.push(line);
             }
         }
+        let mut mentioned = mentions(&va, &vb, "A", "B");
+        mentioned.extend(mentions(&vb, &va, "B", "A"));
         for (name, title, lines) in [
+            ("mentioned", "One graph names what the other states:", mentioned),
             ("shared_source", "Both graphs state the same source file, path or hash:", sources),
             ("shared_identifier", "Both graphs state the same identifier:", identifiers),
             ("shared_value", "Both graphs state the same value:", others),
@@ -197,6 +229,129 @@ pub(crate) fn question(e: &PairEvidence) -> String {
     )
 }
 
+/// A pair the judge did not confirm, with what it saw, in the existing review store.
+pub(crate) fn record_no(data_dir: &std::path::Path, a_mod: &str, a_id: u64, b_mod: &str, b_id: u64, prompt: &str) {
+    use std::io::Write;
+    let raw = serde_json::json!({ "proposed": format!("{a_mod} graph {a_id} <-> {b_mod} graph {b_id}"), "evidence": prompt }).to_string();
+    let row = serde_json::json!({ "ts": chrono::Utc::now().to_rfc3339(), "site": "cross_modal:pair", "attempt": 0, "kind": "unconfirmed_proposal", "raw_chars": raw.chars().count(), "raw": raw, "status": "caught_for_review" });
+    let path = data_dir.join("model_calls").join("confetti_catch.jsonl");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{row}");
+    }
+}
+
+/// Evidence for one pair, read from the store and from the two graphs' stored content. None when either container cannot be read.
+pub(crate) async fn gather(store: &dyn super::StoreAccess, data_dir: &std::path::Path, a_mod: &str, a_id: u64, b_mod: &str, b_id: u64) -> Option<PairEvidence> {
+    let (Ok(Some(a)), Ok(Some(b))) = (store.get_container(a_id).await, store.get_container(b_id).await) else { return None };
+    let graph_of = |c: &Value| -> Option<Value> {
+        let rel = c["local_state"]["storage"]["object_store_path"].as_str()?;
+        serde_json::from_str(&std::fs::read_to_string(data_dir.join(rel)).ok()?).ok()
+    };
+    let (ga, gb) = (graph_of(&a), graph_of(&b));
+    let mut neighbours: [Vec<(u64, Value)>; 2] = [Vec::new(), Vec::new()];
+    for (slot, c) in [&a, &b].into_iter().enumerate() {
+        for id in related_ids(c) {
+            if let Ok(Some(n)) = store.get_container(id).await {
+                neighbours[slot].push((id, n));
+            }
+        }
+    }
+    Some(evidence(
+        &Side { id: a_id, modality: a_mod, container: &a, graph: ga.as_ref(), neighbours: &neighbours[0] },
+        &Side { id: b_id, modality: b_mod, container: &b, graph: gb.as_ref(), neighbours: &neighbours[1] },
+    ))
+}
+
+/// Cross-modal links for the graphs of LINKED FILES (the walk has its own pass). Called when a file's graph completes: every pair of
+/// completed graphs of different modalities in the project is considered, text pairs first so their links are evidence for the rest.
+/// Verdicts are kept with their evidence fingerprint in `cross_modal_judged.json`, so only new or changed pairs cost a vote.
+pub(crate) async fn link_project_graphs(store: &dyn super::StoreAccess, executor: &dyn super::PipelineExecutor, data_dir: &std::path::Path, project_id: u64) {
+    use crate::shared_contracts::k_validation;
+    let mut graphs: BTreeMap<u64, (String, u64)> = BTreeMap::new();
+    for row in super::graph_on_link::ledger_rows(Some(project_id)) {
+        if row["status"].as_str() != Some("complete") {
+            continue;
+        }
+        if let (Some(id), Some(modality), Some(pipeline)) = (row["graph_id"].as_u64(), row["modality"].as_str(), row["pipeline_id"].as_u64()) {
+            if id != 0 && !modality.is_empty() {
+                graphs.insert(id, (modality.to_string(), pipeline));
+            }
+        }
+    }
+    let list: Vec<(u64, String, u64)> = graphs.into_iter().map(|(id, (m, p))| (id, m, p)).collect();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for i in 0..list.len() {
+        for j in (i + 1)..list.len() {
+            if list[i].1 != list[j].1 {
+                pairs.push((i, j));
+            }
+        }
+    }
+    pairs.sort_by_key(|&(i, j)| list[i].1 != "text" && list[j].1 != "text");
+    let memo_path = data_dir.join("cross_modal_judged.json");
+    let mut memo: serde_json::Map<String, Value> = std::fs::read_to_string(&memo_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for (i, j) in pairs {
+        let ((a_id, a_mod, a_pipe), (b_id, b_mod, b_pipe)) = (&list[i], &list[j]);
+        let key = format!("{a_id}:{b_id}");
+        let prior = memo.get(&key).cloned();
+        if prior.as_ref().map_or(false, |p| p["linked"].as_bool() == Some(true)) {
+            continue;
+        }
+        let Some(found) = gather(store, data_dir, a_mod, *a_id, b_mod, *b_id).await else { continue };
+        let fingerprint = found.fingerprint.to_string();
+        let asked = prior.as_ref().map_or(false, |p| p["fingerprint"].as_str() == Some(fingerprint.as_str()));
+        let mut yes = prior.as_ref().and_then(|p| p["yes"].as_bool()).unwrap_or(false);
+        if !asked && !yes {
+            let prompt = question(&found);
+            let policy = k_validation::ValidationPolicy { strength: k_validation::configured_strength() };
+            let q = prompt.clone();
+            yes = k_validation::confirm_consecutive_yes_with(
+                move || {
+                    let input = k_validation::yes_no_input(&q);
+                    async move {
+                        match executor.execute(9, input).await {
+                            Ok(r) => r.get("response").and_then(|x| x.as_str()).and_then(k_validation::parse_yes_no),
+                            Err(_) => None,
+                        }
+                    }
+                },
+                &policy,
+            )
+            .await;
+            tracing::info!(a_id, b_id, %a_mod, %b_mod, nominators = ?found.nominators, confirmed = yes, "cross-modal pair judged (linked files)");
+            if !yes {
+                record_no(data_dir, a_mod, *a_id, b_mod, *b_id, &prompt);
+            }
+        }
+        let mut linked = false;
+        if yes {
+            let sides = [(a_mod, a_id, a_pipe, b_mod, b_id), (b_mod, b_id, b_pipe, a_mod, a_id)];
+            for (src, src_id, pipeline, tgt, tgt_id) in sides {
+                if !super::graphs::MODALITIES_WITH_LINK_HANDLER.contains(&src.as_str()) {
+                    continue;
+                }
+                let Some(input) = super::graphs::link_action_for(src, *src_id, tgt, *tgt_id, "RelatesTo") else { continue };
+                match executor.execute(*pipeline, input).await {
+                    Ok(r) if r.get("link_result").is_some() => {
+                        linked = true;
+                        break;
+                    }
+                    Ok(r) => tracing::warn!(src_id, tgt_id, reply = %r, "cross-modal link: the pipeline made no link"),
+                    Err(e) => tracing::warn!(src_id, tgt_id, error = %e, "cross-modal link: the pipeline call failed"),
+                }
+            }
+        }
+        memo.insert(key, serde_json::json!({ "fingerprint": fingerprint, "yes": yes, "linked": linked }));
+        let tmp = memo_path.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_string(&memo).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &memo_path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +390,19 @@ mod tests {
         let gb = json!({"nodes": [{"source_hash": "ab12cd"}]});
         let e = evidence(&side(1, "video", &a, Some(&ga)), &side(2, "image", &b, Some(&gb)));
         assert!(e.nominators.contains(&"shared_source"));
+    }
+
+    #[test]
+    fn an_accession_named_inside_a_sentence_is_a_mention() {
+        let (a, b) = (container("paper", &[], &[]), container("p", &[], &[]));
+        let ga = json!({"nodes": [{"content": "Binding of oxygen to P69905 is cooperative."}]});
+        let gb = json!({"nodes": [{"accession": "P69905"}]});
+        let e = evidence(&side(1, "text", &a, Some(&ga)), &side(2, "proteomics", &b, Some(&gb)));
+        assert!(e.nominators.contains(&"mentioned"));
+        assert!(e.text.contains("cooperative"));
+        let gc = json!({"nodes": [{"content": "See XP69905B for details."}]});
+        let e = evidence(&side(1, "text", &a, Some(&gc)), &side(2, "proteomics", &b, Some(&gb)));
+        assert!(!e.nominators.contains(&"mentioned"));
     }
 
     #[test]

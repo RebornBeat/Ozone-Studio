@@ -68,7 +68,7 @@ pub(crate) fn link_action_for(src_mod: &str, src_gid: u64, tgt_mod: &str, tgt_gi
     }
 }
 
-const MODALITIES_WITH_LINK_HANDLER: &[&str] = &[
+pub(crate) const MODALITIES_WITH_LINK_HANDLER: &[&str] = &[
     "text", "image", "audio", "video", "chemistry", "dna", "eeg", "math", "3d",
     "parametric_cad", "kinematics",
     // 2026-11-02 edit fork 10: shared/link_handler.rs `LinkToModality` added to these 15.
@@ -454,30 +454,13 @@ impl PromptOrchestrator {
     /// linked to) are the evidence in the question, never a condition for asking it. The verdict is kept with a fingerprint of that evidence: the same evidence is not asked twice, and a NO is asked again as soon as the evidence grows
     /// (text links are made first, so later pairs see them). A NO is written to the review store with what the judge saw.
     async fn cross_modal_pair_confirmed(&self, state: &mut OrchestrationState, a_mod: &str, a_gid: u64, b_mod: &str, b_gid: u64) -> bool {
-        use super::cross_modal_nominate::{evidence, question, Side};
+        use super::cross_modal_nominate::{gather, question, record_no};
         let ((a_mod, a_gid), (b_mod, b_gid)) = if a_gid <= b_gid { ((a_mod, a_gid), (b_mod, b_gid)) } else { ((b_mod, b_gid), (a_mod, a_gid)) };
-        let (Ok(Some(a)), Ok(Some(b))) = (self.store.get_container(a_gid).await, self.store.get_container(b_gid).await) else {
+        let data_dir = std::path::PathBuf::from(&self.data_dir);
+        let Some(found) = gather(&*self.store, &data_dir, a_mod, a_gid, b_mod, b_gid).await else {
             tracing::warn!(a_gid, b_gid, "cross-modal pair not judged: a graph container could not be read");
             return false;
         };
-        let graph_of = |c: &serde_json::Value| -> Option<serde_json::Value> {
-            let rel = c["local_state"]["storage"]["object_store_path"].as_str()?;
-            serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(&self.data_dir).join(rel)).ok()?).ok()
-        };
-        let (ga, gb) = (graph_of(&a), graph_of(&b));
-        let mut neighbours: [Vec<(u64, serde_json::Value)>; 2] = [Vec::new(), Vec::new()];
-        for (slot, c) in [&a, &b].into_iter().enumerate() {
-            let ids: std::collections::BTreeSet<u64> = c["local_state"]["context"]["relationships"].as_array().map(|rs| rs.iter().filter_map(|r| r["target_id"].as_u64()).collect()).unwrap_or_default();
-            for id in ids {
-                if let Ok(Some(n)) = self.store.get_container(id).await {
-                    neighbours[slot].push((id, n));
-                }
-            }
-        }
-        let found = evidence(
-            &Side { id: a_gid, modality: a_mod, container: &a, graph: ga.as_ref(), neighbours: &neighbours[0] },
-            &Side { id: b_gid, modality: b_mod, container: &b, graph: gb.as_ref(), neighbours: &neighbours[1] },
-        );
         if let Some(&(seen, verdict)) = state.cross_modal_judged.get(&(a_gid, b_gid)) {
             if seen == found.fingerprint || verdict {
                 return verdict;
@@ -488,16 +471,7 @@ impl PromptOrchestrator {
         state.cross_modal_judged.insert((a_gid, b_gid), (found.fingerprint, yes));
         tracing::info!(a_gid, b_gid, a_mod, b_mod, nominators = ?found.nominators, confirmed = yes, "cross-modal pair judged");
         if !yes {
-            let raw = serde_json::json!({ "proposed": format!("{a_mod} graph {a_gid} <-> {b_mod} graph {b_gid}"), "evidence": prompt }).to_string();
-            let row = serde_json::json!({ "ts": chrono::Utc::now().to_rfc3339(), "site": "cross_modal:pair", "attempt": 0, "kind": "unconfirmed_proposal", "raw_chars": raw.chars().count(), "raw": raw, "status": "caught_for_review" });
-            let path = std::path::Path::new(&self.data_dir).join("model_calls").join("confetti_catch.jsonl");
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                let _ = writeln!(f, "{row}");
-            }
+            record_no(&data_dir, a_mod, a_gid, b_mod, b_gid, &prompt);
         }
         yes
     }

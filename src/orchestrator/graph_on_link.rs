@@ -737,6 +737,10 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
                 ledger_row(job, &hash, &modality, pipeline_id, "complete", json!({"task_id": task_id, "graph_id": gid, "nodes": d.nodes, "edges": d.edges, "entries": d.entries})),
             );
             run_specialists(executor, job, Some((modality.clone(), gid))).await;
+            // 2026-12-17: a linked file's graph is offered to the cross-modal judge together with the project's other graphs (it used to get no cross-modal edges until a walk happened to include both files)
+            if job.project_id != 0 {
+                super::cross_modal_nominate::link_project_graphs(store, executor, &data_dir(), job.project_id).await;
+            }
         }
         None => {
             // the graph container exists but its graph file could not be read back yet: the task stays OPEN, honestly; the next trigger retries only this step
