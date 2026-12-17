@@ -97,6 +97,12 @@ The five findings are in 0.11. Fix status is updated here as each is done.
 - [x] node links are traversed: span-out follows them to the other graph and keyword search returns the graph at the far end of a matching node's link (`25e492f`). Unrun. The `zsei` Traverse query itself does not read them yet.
 - [x] unbuilt node types: network 5, biology 1, math 1 and 3D 14 are written. 7 declared 3D types are left ON PURPOSE OR PENDING, see 0.8 A2.
 
+- [x] tool output on the step path was cut to window/6; it is now read in parts when it is larger. Unrun.
+- [ ] **Still cutting, found by the same sweep, not fixed.** Each goes through `render_within_window`, which trims. They are decisions made on a partial view, so the fix is to ask per part and combine the verdicts (as `cross_modal_nominate::questions` does), not to window a generation:
+  - `stages.rs` ~3209 `gate_amt_render` and ~3265 `gate_methodologies`: the pre-execution gate can approve a plan it saw only part of. **Do this one first.** A block in any part must block.
+  - `stages.rs` ~4662: methodology rules for a step's compliance check. A rule that was trimmed cannot be violated.
+  - `stages.rs` ~554 `jurisdiction_summary`, ~1887 blueprint rules, ~2693 / ~2708 / ~2755 simulation inputs, ~809 `file_relationships`, ~2804 `related_names`: planning inputs, lower risk, same fix or span them like the blueprint's branch list.
+
 ### 0.8 All open work, with how to approach each
 **A. By editing, intelligence expansion first**
 1. Read `0.7`, `0.7b` and `0.11` so you do not redo them. The next best intelligence work by editing: resolve the `CrossModalRef` placeholders from the node links (item 3), then re-read the call-site rows marked `row` (item 4), then sweep the walk for other places where something that does not fit is cut or replaced by a pointer (0.11 best practices; grep `render_within_window`, `take(`, `not shown`).

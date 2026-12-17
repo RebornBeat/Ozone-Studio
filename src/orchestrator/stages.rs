@@ -4434,9 +4434,14 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             )
             .await
             {
-                // no fixed cut (no-cap doctrine): the block is fitted to the step model's window; any trim is recorded
+                // tool output is step material (master prompt 0.11): whole when it fits its share, read in parts when it does not. It used to be cut to the share.
                 Some(block) => {
-                    let block = super::amt::render_within_window(state, "tool_results", 6, block);
+                    let share = state.model_context_limit / 6;
+                    let block = if share > 0 && Self::estimate_tokens(&block) > share {
+                        self.read_material_in_windows(state, step, block, (share + state.model_context_limit / 4) as usize).await?
+                    } else {
+                        block
+                    };
                     format!("{step_prompt}\n{block}")
                 }
                 None => step_prompt,
