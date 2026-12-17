@@ -3,7 +3,7 @@
 PURPOSE: everything a fresh session needs to continue without this conversation. Supersedes docs/STATE_CAPTURE_2026-12-16.md for current state (that file stays as history). Read with docs/MASTER_PROMPT_2026-12-15.md (section 0 is the short form of this file) and docs/FULL_REMAINING_PLAN_2026-12-16.md (the running list).
 
 ## READ THIS FIRST (added at the end of 2026-12-17)
-The entry point is docs/MASTER_PROMPT_2026-12-15.md section 0. A review after this file was written found nine defects in the day's work (master prompt 0.7). Three change what section 6 below claims: source-graph registration (row 139) does NOT work yet; "every pair in a walk" covers one graph per modality; the stored CSP features leak into `CalibrateDecoder`.
+The entry point is docs/MASTER_PROMPT_2026-12-15.md section 0. A review after this file was written found twelve defects in the day's work (master prompt 0.7). Three change what section 6 below claims: source-graph registration (row 139) does NOT work yet; "every pair in a walk" covers one graph per modality; the stored CSP features leak into `CalibrateDecoder`.
 
 ## 1. Regime now (operator's standing orders)
 - EDITS ONLY. No builds, no tests, **no parse checks either** (`rustfmt --check` was stopped by the operator: "did I tell you to run parses?"), until the operator says to rebuild. Then ONE guarded `-j1` rebuild and test of everything, the operator launches the host from the repo root, then measurement.
