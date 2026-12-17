@@ -930,6 +930,35 @@ pub struct SpeciesObservation {
     pub location: Option<[f64; 2]>,
     pub date: Option<String>,
     pub observer: Option<String>,
+    /// 2026-12-17: the IUCN Red List category the SOURCE states for the species (GBIF's `iucnRedListCategory` column carries it): EX, EW, CR, EN, VU, NT, LC or DD
+    #[serde(default, alias = "iucnRedListCategory")]
+    pub iucn_category: Option<String>,
+}
+
+/// READ, never judged: a stated IUCN category code (or its full name) as the declared status. Anything else, or nothing, is Unknown.
+fn conservation_status_of(stated: Option<&str>) -> ConservationStatus {
+    match stated.map(|s| s.trim().to_uppercase().replace([' ', '_', '-'], "")).as_deref() {
+        Some("EX") | Some("EXTINCT") => ConservationStatus::Extinct,
+        Some("EW") | Some("EXTINCTINTHEWILD") | Some("EXTINCTINWILD") => ConservationStatus::ExtinctInWild,
+        Some("CR") | Some("CRITICALLYENDANGERED") => ConservationStatus::CriticallyEndangered,
+        Some("EN") | Some("ENDANGERED") => ConservationStatus::Endangered,
+        Some("VU") | Some("VULNERABLE") => ConservationStatus::Vulnerable,
+        Some("NT") | Some("NEARTHREATENED") => ConservationStatus::NearThreatened,
+        Some("LC") | Some("LEASTCONCERN") => ConservationStatus::LeastConcern,
+        Some("DD") | Some("DATADEFICIENT") => ConservationStatus::DataDeficient,
+        _ => ConservationStatus::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod conservation_status_tests {
+    use super::*;
+    #[test] fn a_stated_code_is_read_and_anything_else_is_unknown() {
+        assert!(matches!(conservation_status_of(Some("VU")), ConservationStatus::Vulnerable));
+        assert!(matches!(conservation_status_of(Some("critically endangered")), ConservationStatus::CriticallyEndangered));
+        assert!(matches!(conservation_status_of(Some("NE")), ConservationStatus::Unknown));
+        assert!(matches!(conservation_status_of(None), ConservationStatus::Unknown));
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3694,7 +3723,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                     observation_count: obs.count,
                     location: obs.location,
                     habitat: None,
-                    conservation_status: ConservationStatus::Unknown,
+                    conservation_status: conservation_status_of(obs.iucn_category.as_deref()),
                     acoustic_signature_id: None,
                     thermal_signature_id: None,
                 }
