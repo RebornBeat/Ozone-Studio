@@ -1197,6 +1197,180 @@ pub struct ZeroShotRelationRecord {
 
 /// Grammar edge types whose meaning matches a ZSEI relation exactly. Other edge
 /// types have no ZSEI equivalent and stay only in grammar_relationships.
+/// 2026-12-16: every declared grammar node type, GENERATED from the enum (a test checks each name deserializes; regenerate when the enum changes: tools/calibration/node_type_catalogue.py lists the variants).
+/// Offered to the model in the resolution step so it chooses from the real vocabulary instead of guessing it.
+const GRAMMAR_TYPE_NAMES: &[&str] = &[
+    "Sentence",
+    "MainClause",
+    "SubordinateClause",
+    "RelativeClause",
+    "ComplementClause",
+    "AdverbialClause",
+    "ConditionalClause",
+    "ComparativeClause",
+    "CoordinateClause",
+    "ParentheticalClause",
+    "EllipticalClause",
+    "QuotedClause",
+    "Phrase",
+    "NounPhrase",
+    "VerbPhrase",
+    "AdjectivePhrase",
+    "AdverbPhrase",
+    "PrepositionalPhrase",
+    "InfinitivePhrase",
+    "ParticipialPhrase",
+    "GerundPhrase",
+    "AbsolutePhrase",
+    "AppositivePhrase",
+    "CoordinatePhrase",
+    "ParentheticalPhrase",
+    "Predicate",
+    "Verb",
+    "MainVerb",
+    "AuxiliaryVerb",
+    "ModalVerb",
+    "LinkingVerb",
+    "HelpingVerb",
+    "PhrasalVerb",
+    "Copula",
+    "PredicateComplement",
+    "PredicateNominative",
+    "PredicateAdjective",
+    "Subject",
+    "ImpliedSubject",
+    "ExpletiveSubject",
+    "DirectObject",
+    "IndirectObject",
+    "ObjectComplement",
+    "SubjectComplement",
+    "Complement",
+    "Noun",
+    "CommonNoun",
+    "ProperNoun",
+    "CollectiveNoun",
+    "MassNoun",
+    "CountNoun",
+    "ConcreteNoun",
+    "AbstractNoun",
+    "CompoundNoun",
+    "Pronoun",
+    "PersonalPronoun",
+    "ReflexivePronoun",
+    "ReciprocalPronoun",
+    "RelativePronoun",
+    "DemonstrativePronoun",
+    "InterrogativePronoun",
+    "IndefinitePronoun",
+    "PossessivePronoun",
+    "Determiner",
+    "Article",
+    "Demonstrative",
+    "PossessiveDeterminer",
+    "Quantifier",
+    "Numeral",
+    "DistributiveDeterminer",
+    "Modifier",
+    "Adjective",
+    "AttributiveAdjective",
+    "PredicativeAdjective",
+    "ComparativeAdjective",
+    "SuperlativeAdjective",
+    "Adverb",
+    "AdverbOfTime",
+    "AdverbOfPlace",
+    "AdverbOfManner",
+    "AdverbOfDegree",
+    "AdverbOfFrequency",
+    "SentenceAdverb",
+    "Preposition",
+    "SimplePreposition",
+    "CompoundPreposition",
+    "PhrasalPreposition",
+    "Conjunction",
+    "CoordinatingConjunction",
+    "SubordinatingConjunction",
+    "CorrelativeConjunction",
+    "RelativePronounClause",
+    "RelativeModifier",
+    "AdjectivalModifier",
+    "AdverbialModifier",
+    "NominalModifier",
+    "DeterminerModifier",
+    "PossessiveModifier",
+    "NumericModifier",
+    "QuantifierModifier",
+    "Apposition",
+    "Vocative",
+    "Parenthetical",
+    "PrepositionalObject",
+    "ObjectOfPreposition",
+    "ComplementOfPreposition",
+    "InfinitiveMarker",
+    "Infinitive",
+    "Gerund",
+    "PresentParticiple",
+    "PastParticiple",
+    "ClauseSubject",
+    "ClausePredicate",
+    "ClauseObject",
+    "ClauseComplement",
+    "ClauseModifier",
+    "Negation",
+    "NegativeMarker",
+    "NegativeDeterminer",
+    "NegativePronoun",
+    "QuestionMarker",
+    "InterrogativeWord",
+    "TagQuestion",
+    "WhPhrase",
+    "Comparison",
+    "ComparativeMarker",
+    "SuperlativeMarker",
+    "EqualityMarker",
+    "Coordination",
+    "Coordinator",
+    "CoordinatedElement",
+    "AgreementMarker",
+    "CaseMarker",
+    "NumberMarker",
+    "GenderMarker",
+    "PersonMarker",
+    "Punctuation",
+    "Comma",
+    "Period",
+    "Colon",
+    "Semicolon",
+    "Dash",
+    "Hyphen",
+    "Parenthesis",
+    "Quotation",
+    "Apostrophe",
+    "Ellipsis",
+    "Exclamation",
+    "QuestionMark",
+    "Paragraph",
+    "Section",
+    "Document",
+    "Token",
+    "Word",
+    "Symbol",
+    "Number",
+    "Letter",
+    "Unknown",
+];
+
+/// 2026-12-16: READ the type the model named. Exactly as declared first; otherwise the same name in another spelling (`noun_phrase`, `noun-phrase`, `noun phrase`, `nounPhrase`) is read as the PascalCase declared
+/// name. A name that still matches no declared type is NOT guessed here (that is a judgement: vote_grammar_types asks).
+fn grammar_type_by_name(name: &str) -> Option<GrammarNodeType> {
+    let try_name = |n: &str| serde_json::from_value::<GrammarNodeType>(serde_json::json!(n)).ok();
+    let n = name.trim();
+    if let Some(t) = try_name(n) { return Some(t); }
+    let pascal: String = n.split(|c: char| c == '_' || c == '-' || c.is_whitespace()).filter(|p| !p.is_empty()).map(|p| { let mut cs = p.chars(); match cs.next() { Some(f) => f.to_uppercase().collect::<String>() + cs.as_str(), None => String::new() } }).collect();
+    if pascal.is_empty() || pascal == n { return None; }
+    try_name(&pascal)
+}
+
 /// 2026-12-16: types whose DEFINITION is a fact about the span's own characters. Some(true) = holds, Some(false) = does not, None = the type is not one of these (a vote decides).
 fn grammar_type_by_characters(node_type: &GrammarNodeType, text: &str) -> Option<bool> {
     let t = text.trim();
@@ -3752,10 +3926,12 @@ impl TextModalityPipeline {
             let voting = std::env::var("OZONE_TEXT_GRAMMAR_TYPE_VOTES").map(|v| v != "0").unwrap_or(true);
             let mut out = Vec::with_capacity(nodes.len());
             for mut n in nodes {
-                let proposed = format!("{:?}", n.node_type);
+                // a node the parser kept as `Unknown` because the model named a type this crate does not declare carries that name: it starts UNCONFIRMED and goes to the resolution step
+                let from_parse = matches!(n.node_type, GrammarNodeType::Unknown) && n.properties.proposed_type.is_some();
+                let proposed = if from_parse { n.properties.proposed_type.clone().unwrap_or_default() } else { format!("{:?}", n.node_type) };
                 let kids = std::mem::take(&mut n.children);
                 n.children = Box::pin(self.vote_grammar_types(sentence, kids, Some(proposed.clone()))).await;
-                let confirmed = match grammar_type_by_characters(&n.node_type, &n.text) {
+                let confirmed = if from_parse { false } else { match grammar_type_by_characters(&n.node_type, &n.text) {
                     Some(holds) => holds,
                     None if matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") || !voting => true,
                     None => {
@@ -3763,13 +3939,13 @@ impl TextModalityPipeline {
                             n.text, n.position.start_offset, n.position.end_offset, parent.as_deref().map(|p| format!("\nIT SITS INSIDE A {p}")).unwrap_or_default());
                         self.confirm_times_yes(q, k_validation::configured_strength()).await
                     }
-                };
+                } };
                 if !confirmed {
                     // AN UNKNOWN IS AN UNRESOLVED QUESTION (2026-12-16): the model is asked what the span IS (one more proposal), and that proposal takes the same rule / vote. Only when nothing is confirmed does the node stay
                     // `Unknown`; it is then written to the review queue (confetti: caught for review, never dropped).
                     let mut resolved: Option<GrammarNodeType> = None;
                     if voting && !matches!(proposed.as_str(), "Sentence" | "Document" | "SuppliedRecord" | "Unknown") {
-                        let ask = serde_json::json!({ "prompt": format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\"\nThe type {proposed} was not confirmed for this span. What grammar type is the span, in THIS sentence? Answer with ONE type name in PascalCase (for example NounPhrase, MainClause, Preposition, Comma), or none.", n.text), "max_tokens": 12, "temperature": 0.0 });
+                        let ask = serde_json::json!({ "prompt": format!("SENTENCE: \"{sentence}\"\nSPAN: \"{}\"\nThe type {proposed} was not confirmed for this span. What grammar type is the span, in THIS sentence? Answer with ONE type name taken EXACTLY from this list, or none: {}.", n.text, GRAMMAR_TYPE_NAMES.join(", ")), "max_tokens": 12, "temperature": 0.0 });
                         if let Ok(reply) = self.llm_execute_at("text_grammar_type_resolution", 9, ask).await {
                             let word = reply.get("response").and_then(|r| r.as_str()).unwrap_or("").trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
                             if !word.is_empty() && word != proposed && !word.eq_ignore_ascii_case("none") {
@@ -8747,9 +8923,16 @@ Return ONLY valid JSON with a single one-word answer:
     /// Convert an OMEX grammar_tree JSON node into a GrammarNode, verifying
     /// span containment (child within parent) along the way.
     fn json_to_grammar_node(v: &serde_json::Value, text: &str) -> Option<GrammarNode> {
-        let node_type_str = v.get("node_type").and_then(|t| t.as_str())?;
-        let node_type: GrammarNodeType =
-            serde_json::from_value(serde_json::json!(node_type_str)).ok()?;
+        // 2026-12-16: a type name this crate does not declare (or a node with no type at all) used to return None here, which DROPPED the node and its whole subtree without a trace. The span is real and the model said
+        // something about it: keep it as `Unknown` with the name the model proposed, and the vote / resolution step (vote_grammar_types) then asks what it is. Nothing is dropped.
+        let node_type_str = v.get("node_type").and_then(|t| t.as_str());
+        let (node_type, undeclared_name): (GrammarNodeType, Option<String>) = match node_type_str {
+            Some(name) => match grammar_type_by_name(name) {
+                Some(declared) => (declared, None),
+                None => (GrammarNodeType::Unknown, Some(name.to_string())),
+            },
+            None => (GrammarNodeType::Unknown, None),
+        };
         let s = Self::floor_to_char_boundary(
             text,
             v.get("position_start").and_then(|p| p.as_u64()).unwrap_or(0) as usize,
@@ -8762,6 +8945,8 @@ Return ONLY valid JSON with a single one-word answer:
         )
         .min(text.len());
         if e < s {
+            // an inverted span has nothing to anchor a node to: caught for review, not silently lost
+            catch_confetti("text_grammar_node_inverted_span", 0, &v.to_string());
             return None;
         }
         let children: Vec<GrammarNode> = v
@@ -8773,6 +8958,8 @@ Return ONLY valid JSON with a single one-word answer:
                         let c = Self::json_to_grammar_node(cv, text)?;
                         // Containment check: child within parent span.
                         if c.position.start_offset < s || c.position.end_offset > e {
+                            // a child that lies outside its parent's span is structurally wrong: caught for review (never dropped without a trace)
+                            catch_confetti("text_grammar_node_outside_parent", 0, &cv.to_string());
                             return None;
                         }
                         Some(c)
@@ -8780,11 +8967,12 @@ Return ONLY valid JSON with a single one-word answer:
                     .collect()
             })
             .unwrap_or_default();
-        let properties = v
+        let mut properties = v
             .get("properties")
             .cloned()
             .and_then(|p| serde_json::from_value::<GrammarProperties>(p).ok())
             .unwrap_or_default();
+        if let Some(name) = undeclared_name { properties.proposed_type = Some(name); }
         Some(GrammarNode {
             node_id: 0,
             node_type,
@@ -11693,6 +11881,9 @@ mod sentence_type_tests {
 #[cfg(test)]
 mod grammar_type_rule_tests {
     use super::{grammar_type_by_characters as rule, GrammarNodeType};
+    #[test] fn another_spelling_of_a_declared_type_is_read_as_it() { use super::grammar_type_by_name as by; assert!(matches!(by("NounPhrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("noun_phrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("noun-phrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("noun phrase"), Some(GrammarNodeType::NounPhrase))); assert!(matches!(by("nounPhrase"), Some(GrammarNodeType::NounPhrase))); }
+    #[test] fn a_name_that_is_not_a_declared_type_is_not_guessed() { use super::grammar_type_by_name as by; assert!(by("Gobbledygook").is_none()); assert!(by("").is_none()); assert!(by("nounphrase").is_none()); }
+    #[test] fn every_listed_type_name_is_a_declared_type_and_the_list_has_no_repeats() { let mut seen = std::collections::HashSet::new(); for n in super::GRAMMAR_TYPE_NAMES { assert!(super::grammar_type_by_name(n).is_some(), "{n} does not deserialize"); assert!(seen.insert(*n), "{n} is listed twice"); } assert!(super::GRAMMAR_TYPE_NAMES.len() > 100); }
     #[test] fn a_comma_is_a_comma_and_nothing_else() { assert_eq!(rule(&GrammarNodeType::Comma, ","), Some(true)); assert_eq!(rule(&GrammarNodeType::Comma, "and"), Some(false)); }
     #[test] fn an_ellipsis_is_three_dots_or_the_one_character() { assert_eq!(rule(&GrammarNodeType::Ellipsis, "..."), Some(true)); assert_eq!(rule(&GrammarNodeType::Ellipsis, "…"), Some(true)); assert_eq!(rule(&GrammarNodeType::Ellipsis, ".."), Some(false)); }
     #[test] fn a_number_is_digits_with_separators() { assert_eq!(rule(&GrammarNodeType::Number, "1,234.5"), Some(true)); assert_eq!(rule(&GrammarNodeType::Number, "three"), Some(false)); assert_eq!(rule(&GrammarNodeType::Number, "-"), Some(false)); }
