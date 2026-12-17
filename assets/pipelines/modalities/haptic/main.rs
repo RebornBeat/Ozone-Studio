@@ -955,6 +955,9 @@ pub struct HapticGraphNode {
     pub stiffness_n_per_mm: Option<f32>,
     pub friction_coefficient: Option<f32>,
     pub dominant_freq_hz: Option<f32>,
+    /// 2026-12-16: the analysis values this node carries that no typed field above holds (a grip's stability, force closure, quality, slip margin and object pose; a contact point's finger, shear force and slip state), as stated
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
     #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub location_world: Option<[f32; 3]>,
 
@@ -2157,7 +2160,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
             content: format!("Shear: x={:.3}N y={:.3}N mag={:.3}N util={:.2} dir={:.0}°",
                 sv.shear_x_n, sv.shear_y_n, sv.shear_magnitude_n, sv.friction_utilization, sv.direction_deg),
             force_n: Some(sv.shear_magnitude_n), timestamp_sec: Some(sv.timestamp_sec),
-            friction_coefficient: Some(sv.friction_utilization),
+            // 2026-12-16: `friction_coefficient` held the friction UTILISATION (shear / (mu x normal), 1 = about to slip), a different quantity: it is a property of its own name now
+            properties: { let mut p: HashMap<String, serde_json::Value> = HashMap::new();
+                if sv.friction_utilization.is_finite() { p.insert("friction_utilization".into(), serde_json::json!(sv.friction_utilization)); }
+                for (k, v) in [("shear_x_n", sv.shear_x_n), ("shear_y_n", sv.shear_y_n), ("direction_deg", sv.direction_deg)] { if v.is_finite() { p.insert(k.into(), serde_json::json!(v)); } }
+                p },
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/SV/{}", project_id, graph_id, sv.vector_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["shear".into(), "friction".into()], hotness_score: 0.0, ..Default::default()
@@ -2401,7 +2408,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         nodes.push(HapticGraphNode {
             node_id: gaid, node_type: HapticNodeType::GripAnalysisNode,
             content: format!("Grip [{}]: contacts={} force={:.2}N stability={:.2} closure={}", not_stated::shown(&ga.grasp_type), ga.num_contact_points, ga.grip_force_n, ga.grip_stability, ga.force_closure),
-            force_n: Some(ga.grip_force_n), friction_coefficient: Some(ga.slip_margin),
+            // 2026-12-16: `friction_coefficient` held the SLIP MARGIN (a different quantity under another name); it is now a property of its own name, with the rest of the grip values
+            force_n: Some(ga.grip_force_n),
+            properties: { let mut p: HashMap<String, serde_json::Value> = HashMap::new();
+                p.insert("num_contact_points".into(), serde_json::json!(ga.num_contact_points)); p.insert("force_closure".into(), serde_json::json!(ga.force_closure));
+                if ga.grip_stability.is_finite() { p.insert("grip_stability".into(), serde_json::json!(ga.grip_stability)); }
+                if ga.grasp_quality_metric.is_finite() { p.insert("grasp_quality_metric".into(), serde_json::json!(ga.grasp_quality_metric)); }
+                if ga.slip_margin.is_finite() { p.insert("slip_margin".into(), serde_json::json!(ga.slip_margin)); }
+                if let Some(o) = &ga.object_pose_estimate { p.insert("object_pose_estimate".into(), serde_json::json!({ "position": o.position, "orientation_quat": o.orientation_quat, "position_uncertainty_mm": o.position_uncertainty_mm, "orientation_uncertainty_deg": o.orientation_uncertainty_deg })); }
+                p },
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Grip", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut __kw: Vec<String> = vec!["grip".into()]; if not_stated::is_stated(&ga.grasp_type) { __kw.push(format!("{:?}",ga.grasp_type).to_lowercase()); } __kw }, hotness_score: 0.0, ..Default::default()
@@ -2421,6 +2436,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
                     cp.finger_id, cp.normal_force_n, cp.shear_force_n, cp.contact_area_mm2, cp.is_slipping),
                 force_n: Some(cp.normal_force_n), contact_area_mm2: Some(cp.contact_area_mm2),
                 friction_coefficient: cp.friction_coefficient, location_world: Some(cp.location_world),
+                properties: { let mut p: HashMap<String, serde_json::Value> = HashMap::new();
+                    if let Some(f) = cp.finger_id { p.insert("finger_id".into(), serde_json::json!(f)); }
+                    p.insert("is_slipping".into(), serde_json::json!(cp.is_slipping));
+                    if cp.shear_force_n.is_finite() { p.insert("shear_force_n".into(), serde_json::json!(cp.shear_force_n)); }
+                    if let Some(tp) = &cp.tactile_pattern { p.insert("tactile_pattern".into(), serde_json::json!(tp)); }
+                    p },
                 materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Grip/CP/{}", project_id, graph_id, cp.point_id)),
                 provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                 keywords: vec!["contact-point".into()], hotness_score: 0.0, ..Default::default()
