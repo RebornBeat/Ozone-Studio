@@ -8379,7 +8379,18 @@ fn redact_binary_for_review(v: &serde_json::Value) -> serde_json::Value {
             let b64 = s.bytes().filter(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/' || *b == b'=' || *b == b'\n' || *b == b'\r').count();
             if b64 * 100 / s.len() >= 97 {
                 let h = blake3::hash(s.as_bytes()).to_hex().to_string();
-                serde_json::Value::String(format!("<binary payload, about {} bytes (base64 text of {} characters), blake3 {}…; the bytes are NOT shown to the reviewer — only their size and hash>", s.len() / 4 * 3, s.len(), &h[..16]))
+                // 2026-12-17 (call-site row 19): the reviewer is told what the bytes ARE, and base64 that decodes to text is shown as that text (encoding a script must not hide it from the review)
+                use base64::Engine as _;
+                let compact: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+                match base64::engine::general_purpose::STANDARD.decode(&compact) {
+                    Ok(bytes) => match std::str::from_utf8(&bytes) {
+                        Ok(text) if !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) => {
+                            serde_json::Value::String(format!("<base64 payload that decodes to TEXT, shown decoded for this review>\n{text}"))
+                        }
+                        _ => serde_json::Value::String(format!("<binary payload: {}, {} bytes, blake3 {}…; the bytes are NOT shown to the reviewer — only what they are, their size and hash>", payload_kind(&bytes), bytes.len(), &h[..16])),
+                    },
+                    Err(_) => serde_json::Value::String(format!("<payload of {} base64-like characters that does not decode as base64, blake3 {}…; not shown to the reviewer>", s.len(), &h[..16])),
+                }
             } else {
                 v.clone()
             }
@@ -8388,6 +8399,16 @@ fn redact_binary_for_review(v: &serde_json::Value) -> serde_json::Value {
         serde_json::Value::Object(o) => serde_json::Value::Object(o.iter().map(|(k, x)| (k.clone(), redact_binary_for_review(x))).collect()),
         _ => v.clone(),
     }
+}
+
+/// What a byte payload is, from its leading signature (file-format definitions).
+fn payload_kind(bytes: &[u8]) -> &'static str {
+    let signatures: &[(&[u8], &str)] = &[
+        (b"\x89PNG", "PNG image"), (b"\xff\xd8\xff", "JPEG image"), (b"GIF8", "GIF image"), (b"%PDF", "PDF document"), (b"PK\x03\x04", "ZIP archive (also docx / xlsx / jar)"),
+        (b"\x1f\x8b", "gzip data"), (b"\x7fELF", "ELF executable"), (b"MZ", "Windows executable"), (b"\xcf\xfa\xed\xfe", "Mach-O executable"),
+        (b"RIFF", "RIFF container (WAV / AVI / WebP)"), (b"OggS", "Ogg media"), (b"fLaC", "FLAC audio"), (b"ID3", "MP3 audio"), (b"SQLite format 3", "SQLite database"),
+    ];
+    signatures.iter().find(|(magic, _)| bytes.starts_with(magic)).map(|(_, kind)| *kind).unwrap_or("type not recognised from its first bytes")
 }
 
 /// Clean-allow verdict cache for call-level jurisdiction reviews (see the note at the call site). TTL and size are bounded.

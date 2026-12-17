@@ -142,5 +142,5 @@ BASIS. "read" = the code was read on 2026-12-17 for this decision. "row" = the d
 | 11, 12, 26, 27, 28, 30 | VOICE TRACK: rule constants of the from-scratch voice, fitted against the living baseline; decided with that work, not as general call sites | row |
 | 21, 22, 23 | CORPORA TRACK: judged when corpus discovery resumes; needs downloads, which need the operator | row |
 | 25 | DECIDED BY SETTINGS: language handling is an installation setting (default English), operator decision 2026-11-23 | row |
-| 19 | OPEN: a reviewer of a binary payload sees only size and hash; it should see the payload's modality-graph digest | row |
+| 19 | BUILT in part: base64 that decodes to text is shown to the reviewer as text, other payloads are named by their file signature. Still open: showing a media payload's modality-graph digest | read |
 | 13 | OPEN: the 86 `.contains("...")` heuristics have never been read one by one; rows 4, 6 and 7 were instances of it, the rest is unswept | row |
