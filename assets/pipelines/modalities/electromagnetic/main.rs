@@ -121,6 +121,9 @@ pub enum EMModalityAction {
         model: PropagationModel,
         #[serde(default)]
         receiver_height_m: Option<f32>,
+        /// call-site row 136: when the environment is given in the caller's own words (`Custom`), pick the declared environment it describes and vote on the pick (the host sets it)
+        #[serde(default)]
+        judge: bool,
     },
     /// Analyze antenna pattern from measurement or model
     AnalyzeAntennaPattern {
@@ -1549,17 +1552,48 @@ fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: 
     path_loss_noted(model, d_m, f_hz, tx_h, rx_h).map(|(l, _)| l)
 }
 
+/// The P.1546 area, path zone and representative receiver clutter height for a stated environment. An environment the recommendation does not cover is an error naming it; none stated is rural, said.
+/// Clutter heights: 10 m open / suburban / sea, 20 m urban, 30 m dense urban (P.1546-6 representative values, not re-verified against the recommendation text).
+fn p1546_environment(env: Option<&PropagationEnvironment>) -> Result<(p1546::Area, p1546::Zone, f64, String), String> {
+    use PropagationEnvironment as E;
+    Ok(match env {
+        None => (p1546::Area::Rural, p1546::Zone::Land, 10.0, "environment not stated: rural is used".to_string()),
+        Some(E::OpenArea) => (p1546::Area::Rural, p1546::Zone::Land, 10.0, "rural (stated open area)".to_string()),
+        Some(E::SuburbanMacro) => (p1546::Area::Suburban, p1546::Zone::Land, 10.0, "suburban (stated)".to_string()),
+        Some(E::UrbanMicro) | Some(E::UrbanMacro) => (p1546::Area::Urban, p1546::Zone::Land, 20.0, "urban (stated)".to_string()),
+        Some(E::DenseUrban) => (p1546::Area::DenseUrban, p1546::Zone::Land, 30.0, "dense urban (stated)".to_string()),
+        Some(E::Maritime) => (p1546::Area::Sea, p1546::Zone::Sea, 10.0, "sea path (stated maritime)".to_string()),
+        Some(other) => return Err(format!("P.1546 is a terrestrial point-to-area method and has no {other:?} environment: state one of OpenArea, SuburbanMacro, UrbanMicro, UrbanMacro, DenseUrban, Maritime, or choose another model")),
+    })
+}
+
+#[cfg(test)]
+mod p1546_environment_tests {
+    use super::*;
+    #[test] fn the_stated_environment_selects_the_area() {
+        assert_eq!(p1546_environment(Some(&PropagationEnvironment::DenseUrban)).unwrap().0, p1546::Area::DenseUrban);
+        assert_eq!(p1546_environment(Some(&PropagationEnvironment::Maritime)).unwrap().1, p1546::Zone::Sea);
+        assert!(p1546_environment(None).unwrap().3.contains("not stated"));
+        assert!(p1546_environment(Some(&PropagationEnvironment::Tunnel)).is_err());
+    }
+}
+
 /// The loss and what had to be assumed for it: the standards' reference receiver height (1.5 m) when none is stated, and any input
 /// outside the model's published range (the formula is still evaluated, and said to be extrapolated).
 fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
+    path_loss_in(model, None, d_m, f_hz, tx_h, rx_h)
+}
+
+fn path_loss_in(model: &PropagationModel, environment: Option<&PropagationEnvironment>, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
     if matches!(model, PropagationModel::Longley_Rice) {
         return longley_rice_area(d_m, f_hz, tx_h, rx_h);
     }
     if matches!(model, PropagationModel::ITU_R_P1546) {
         let h2 = rx_h.unwrap_or(10.0) as f64;
-        let link = p1546::Link { f_mhz: f_hz / 1e6, t: 50.0, heff: tx_h as f64, h2, r2: 10.0, area: p1546::Area::Rural, path: vec![(d_m as f64 / 1000.0, p1546::Zone::Land)], q: 50.0, ha: Some(tx_h as f64), hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, terrain_ends: None, wa: None };
+        let (area, zone, r2, env_note) = p1546_environment(environment)?;
+        let link = p1546::Link { f_mhz: f_hz / 1e6, t: 50.0, heff: tx_h as f64, h2, r2, area, path: vec![(d_m as f64 / 1000.0, zone)], q: 50.0, ha: Some(tx_h as f64), hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, terrain_ends: None, wa: None };
         let r = p1546::field_strength(&link)?;
-        let mut n = vec![format!("P.1546: land path, rural, 50% of time and locations, effective height = antenna height {tx_h} m; loss equivalent to {:.1} dB(uV/m) for 1 kW", r.e_dbuv_m)];
+        let mut n = vec![format!("P.1546: {env_note}, 50% of time and locations, effective height = antenna height {tx_h} m; loss equivalent to {:.1} dB(uV/m) for 1 kW", r.e_dbuv_m)];
         if rx_h.is_none() { n.push("receiver height not stated: the 10 m reference height is used".to_string()); }
         return Ok((r.loss_db as f32, n));
     }
@@ -2405,13 +2439,28 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             })
         }
 
-        EMModalityAction::ModelPropagation { transmitter, environment, frequency_hz, max_range_m, model, receiver_height_m } => {
+        EMModalityAction::ModelPropagation { transmitter, mut environment, frequency_hz, max_range_m, model, receiver_height_m, judge: judge_environment } => {
+            // call-site row 136: an environment described in words is picked among the declared ones and voted on; no pick leaves it as the caller wrote it (and a model that needs one says so)
+            let mut environment_note: Option<String> = None;
+            if judge_environment {
+                if let PropagationEnvironment::Custom(words) = &environment {
+                    let evidence = format!("a radio propagation environment described as {words:?}; transmitter antenna height {} m; frequency {:.1} MHz", transmitter.antenna_height_m, frequency_hz / 1e6);
+                    let ex = &executor;
+                    if let Some(name) = judge::pick_declared("em:propagation_environment", &evidence, &["OpenArea", "SuburbanMacro", "UrbanMicro", "UrbanMacro", "DenseUrban", "Indoor", "Tunnel", "Maritime", "Aeronautical"], |p: String| async move { ex.llm_zero_shot(&p, 20).await }).await {
+                        if let Ok(picked) = serde_json::from_value::<PropagationEnvironment>(serde_json::json!(name)) {
+                            environment_note = Some(format!("environment {words:?} judged to be {name}"));
+                            environment = picked;
+                        }
+                    }
+                }
+            }
             let ranges = (1..=100).map(|i| max_range_m / 100.0 * i as f32);
             let mut tl_vs_range: Vec<(f32, f32)> = Vec::new();
             let mut why = String::new();
             let mut notes = std::collections::BTreeSet::new();
+            notes.extend(environment_note);
             for d in ranges {
-                match path_loss_noted(&model, d, frequency_hz, transmitter.antenna_height_m, receiver_height_m) {
+                match path_loss_in(&model, Some(&environment), d, frequency_hz, transmitter.antenna_height_m, receiver_height_m) {
                     Ok((l, n)) => { tl_vs_range.push((d, l)); notes.extend(n); }
                     Err(e) => why = e,
                 }
