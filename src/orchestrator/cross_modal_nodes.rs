@@ -6,7 +6,8 @@
 //! down to single nodes, and a single pair becomes a link only on a unanimous YES. Parts are sized to the reading window. The open work of each pair is saved
 //! after every question, so a restart or a model outage loses nothing.
 //!
-//! Links are stored beside the graphs, on both sides: `<data_dir>/graph_links/<graph id>.json`. `span_out.rs` renders them with the graph.
+//! Links are stored beside the graphs, on both sides: `<data_dir>/graph_links/<graph id>.json`. They are edges: `span_out.rs` shows them with the graph and TRAVERSES them
+//! to the other graph, and keyword search returns the graph at the far end of a link whose node matches (`graphs_linked_from_matching`, used by `adapters.rs`).
 
 use super::cross_modal_nominate::{graph_nodes, node_line};
 use crate::shared_contracts::k_validation;
@@ -66,6 +67,37 @@ pub(crate) fn request_pair(data_dir: &Path, a: u64, b: u64) {
         }
     }
     wake().notify_one();
+}
+
+fn links_of(base: &Path, graph_id: u64) -> Vec<Value> {
+    std::fs::read_to_string(base.join("graph_links").join(format!("{graph_id}.json"))).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// The node edges leaving a graph: (the graph at the far end, what the two nodes say).
+pub(crate) fn edges_from(base: &Path, graph_id: u64) -> Vec<(u64, String)> {
+    links_of(base, graph_id)
+        .iter()
+        .filter_map(|r| Some((r["graph"].as_u64()?, format!("\"{}\" <-> \"{}\"", r["here"].as_str().unwrap_or(""), r["there"].as_str().unwrap_or("")))))
+        .collect()
+}
+
+/// Graphs reachable from `hits` over a node edge whose near node mentions one of `terms`, not already among the hits.
+pub(crate) fn graphs_linked_from_matching(base: &Path, hits: &[u64], terms: &[String]) -> Vec<u64> {
+    let terms: Vec<String> = terms.iter().map(|t| t.trim().to_lowercase()).filter(|t| t.chars().count() >= 3).collect();
+    let mut out: Vec<u64> = Vec::new();
+    if terms.is_empty() {
+        return out;
+    }
+    for &id in hits {
+        for row in links_of(base, id) {
+            let Some(target) = row["graph"].as_u64() else { continue };
+            let here = row["here"].as_str().unwrap_or("").to_lowercase();
+            if terms.iter().any(|t| here.contains(t.as_str())) && !hits.contains(&target) && !out.contains(&target) {
+                out.push(target);
+            }
+        }
+    }
+    out
 }
 
 /// The links stored for one graph, as lines for a reading model. None when it has none.
@@ -251,6 +283,16 @@ mod tests {
         leaves.sort();
         leaves.dedup();
         assert_eq!(leaves.len(), 15);
+    }
+
+    #[test]
+    fn a_search_hit_on_a_linked_node_reaches_the_other_graph() {
+        let base = std::env::temp_dir().join(format!("ozone-node-links-{}", std::process::id()));
+        store_link(&base, 1, json!({"node": 4, "here": "Part: transmission_housing", "graph": 2, "target_node": 9, "there": "Sentence: the gearbox casing cracked"})).unwrap();
+        assert_eq!(graphs_linked_from_matching(&base, &[1], &["housing".to_string()]), vec![2]);
+        assert!(graphs_linked_from_matching(&base, &[1], &["propeller".to_string()]).is_empty());
+        assert_eq!(edges_from(&base, 1).len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

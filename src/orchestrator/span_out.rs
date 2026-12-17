@@ -246,6 +246,13 @@ fn render(data_dir: &str, c: &serde_json::Value) -> Option<Rendered> {
         .unwrap_or_default();
 
     let mut expansions: Vec<(u64, f32, String)> = Vec::new();
+    // NODE EDGES first (cross_modal_nodes.rs): a target is queued by the first path that reaches it, and "this node is that node" is a more precise reason than "these graphs are related"
+    if container_type == "ModalityGraph" {
+        let base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| data_dir.to_string());
+        for (target, nodes) in super::cross_modal_nodes::edges_from(std::path::Path::new(&base), id) {
+            expansions.push((target, 0.9, format!("-node {nodes}->")));
+        }
+    }
     if let Some(rels) = ctx.and_then(|c| c.get("relationships")).and_then(|r| r.as_array()) {
         for r in rels {
             let Some(t) = r.get("target_id").and_then(|x| x.as_u64()) else { continue };

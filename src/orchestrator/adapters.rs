@@ -518,10 +518,20 @@ impl super::StoreAccess for ZseiStoreAdapter {
                 },
             },
         };
-        let zsei = self.zsei.read().await;
-        let result = zsei.query(q).await.map_err(|e| e.to_string())?;
+        let result = {
+            let zsei = self.zsei.read().await;
+            zsei.query(q).await.map_err(|e| e.to_string())?
+        };
         match result {
-            ZSEIQueryResult::Containers(ids) => Ok(ids),
+            ZSEIQueryResult::Containers(mut ids) => {
+                // a hit on a graph whose matching node is linked to a node of another graph also finds that graph (after the direct hits)
+                if matches!(container_type, None | Some("ModalityGraph")) {
+                    let base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                    let linked = super::cross_modal_nodes::graphs_linked_from_matching(std::path::Path::new(&base), &ids, keywords);
+                    ids.extend(linked);
+                }
+                Ok(ids)
+            }
             _ => Err("Keyword search returned an unexpected result".to_string()),
         }
     }
