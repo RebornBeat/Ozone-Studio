@@ -1,5 +1,5 @@
 //! Composition measured from the PIXELS (2026-12-16): the analysis used to report `composition: absent` because nothing produced it. What a pixel array decides is measured here, with the definition stated beside each number;
-//! what needs detection (leading lines, depth layers, which object a focal point belongs to) stays absent and the analysis says so.
+//! what needs a model (depth layers, which object a focal point belongs to) stays absent and the analysis says so.
 //!
 //! Working grid: the image is reduced to at most 256 pixels on its long side (triangle filter) and read as luminance Y = 0.299 R + 0.587 G + 0.114 B in [0, 1]. The gradient is the central difference
 //! |grad Y| = sqrt((Y(x+1,y)-Y(x-1,y))^2 + (Y(x,y+1)-Y(x,y-1))^2); "visual weight" is gradient (edge) energy, the stated proxy: no saliency model is used.
@@ -8,9 +8,24 @@
 //! * focal point: ONE point, the energy-weighted centroid of the 10 % of pixels with the highest gradient; strength = that group's share of the total energy; no object is associated.
 //! * rule of thirds: `score` = the share of that top-10 % energy lying within 1/12 of the frame of one of the four thirds intersections; `compliant` = the focal point itself is within 1/12 (both axes) of an intersection;
 //!   `intersection_points` = the intersections whose box holds more than twice its area share (the box is (1/6)^2 = 1/36 of the frame) of that energy.
-use crate::{CompositionAnalysis, FocalPoint, RuleOfThirds, SymmetryAnalysis, VisualWeight};
+//! * leading lines: straight segments at least a quarter of the short side long, found by Canny (50 / 150 on 8-bit luminance, after a 5 px Gaussian) and a Hough transform with the crate's own `vision` primitives; end points in 0..1,
+//!   strength = length / diagonal, type by angle (within 10 degrees of an axis = Horizontal or Vertical, otherwise Diagonal). Curved and converging lines are not detected.
+use crate::{CompositionAnalysis, FocalPoint, LeadingLine, LineType, RuleOfThirds, SymmetryAnalysis, VisualWeight};
 
-pub const BASIS: &str = "composition measured from pixels on a grid of at most 256 px (luminance gradient energy as visual weight; mirror similarity for symmetry; thirds = top-10 % gradient energy within 1/12 of an intersection); leading lines, depth layers and object association are absent (they need detection)";
+fn leading_lines(y: &[f64], w: usize, h: usize) -> Vec<LeadingLine> {
+    let g: Vec<f32> = y.iter().map(|v| (*v * 255.0) as f32).collect();
+    let edges = crate::vision::canny(&crate::vision::gauss(&g, w, h, 5, None), w, h, 50.0, 150.0);
+    let short = w.min(h);
+    let diagonal = ((w * w + h * h) as f32).sqrt();
+    crate::vision::hough_segments(&edges, w, h, 180, (short / 4).max(8), short as f32 / 4.0, 3.0).into_iter().map(|[x1, y1, x2, y2]| {
+        let angle = (y2 - y1).atan2(x2 - x1).to_degrees().abs();
+        let off_horizontal = angle.min(180.0 - angle);
+        LeadingLine { start: (x1 / w as f32, y1 / h as f32), end: (x2 / w as f32, y2 / h as f32), strength: ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt() / diagonal,
+            line_type: if off_horizontal <= 10.0 { LineType::Horizontal } else if off_horizontal >= 80.0 { LineType::Vertical } else { LineType::Diagonal } }
+    }).collect()
+}
+
+pub const BASIS: &str = "composition measured from pixels on a grid of at most 256 px (luminance gradient energy as visual weight; mirror similarity for symmetry; thirds = top-10 % gradient energy within 1/12 of an intersection); straight leading lines by Canny + Hough; depth layers and object association are absent (they need a model)";
 
 pub fn measure(img: &image::RgbImage) -> Option<CompositionAnalysis> {
     let (w0, h0) = (img.width(), img.height());
@@ -51,7 +66,7 @@ pub fn measure(img: &image::RgbImage) -> Option<CompositionAnalysis> {
     Some(CompositionAnalysis {
         rule_of_thirds: RuleOfThirds { compliant, score: in_box.clamp(0.0, 1.0) as f32, intersection_points: points },
         symmetry, focal_points: vec![FocalPoint { x: fx as f32, y: fy as f32, strength: (top_total / total) as f32, object_id: None }], visual_weight,
-        leading_lines: Vec::new(), depth_layers: Vec::new(), composition_score: 0.0,
+        leading_lines: leading_lines(&y, wu, hu), depth_layers: Vec::new(), composition_score: 0.0,
     })
 }
 
