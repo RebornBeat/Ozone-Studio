@@ -2,6 +2,27 @@
 
 You are working on Ozone-Studio with the operator. Read AGENTS.md, then docs/STATE_CAPTURE_2026-12-15.md, docs/EDITED_NOT_COMPILED_REGISTER_2026-12-15.md, docs/FINDINGS_AND_PASS_METHOD_2026-12-14.md, docs/GRAPH_NATIVE_STRUCTURE_CATALOGUE_2026-12-15.md, docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md, docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md (rows 140-174), docs/DEPLOYMENT_WHICH_IS_TRUE_2026-12-15.md, docs/FUNDAMENTALS_LEDGER_2026-12-15.md, docs/OPEN_ITEMS_RESOLUTION_2026-12-15.md, and section 10 below (the index of every file this depends on). Your memory index holds the doctrines named below. Work the WHOLE list in one run; do not come back after each edit; one report at the end; do not summarise at length. No omission: nothing dropped, nothing skipped, nothing refused, no shortcuts.
 
+## 0. READ FIRST: where the work is as of 2026-12-17 (full detail: docs/STATE_CAPTURE_2026-12-17.md)
+This section is current. Section 8 and 8b below are the history of how it got here; where they disagree with this section, this section and git win.
+
+**Regime.** Edits only: NO builds, NO tests, NO parse checks (including `rustfmt --check`), NO forks, until the operator says otherwise. Then one guarded -j1 rebuild and test of everything, the operator launches the host from the repo root, then measurement. Everything since the no-build order is committed locally, nothing is pushed, and none of it has compiled or run.
+
+**How to work** (operator, 2026-12-16 / 17): build everything needed as you find it, stop noting and deferring; never remove or shrink work because it might not compile, the tests are at the end; do not come back with summaries between steps, one report when the list is done; no shortcuts, no omission.
+
+**Priority.** Intelligence expansion and semantic capture first, cross-modal nominators first of all. Weekly usage is nearly out: keep the capture current before starting long work.
+
+**Why text comes first and why its cost is accepted.** The text modality walks relationships and judges them, and what it captures is the evidence every other modality's links are judged on. More semantic capture on text means better edges between all the other graphs, and better edges mean span-out, fan-out and graph search can reach more of what is true. So text overhead is never a reason to capture less.
+
+**Cross-modal links: the rule** (correction of 2026-12-17). Every pair of graphs in a walk reaches the judge. Shared keywords, stated identifiers, a shared source and a shared text neighbour are nominators that ADD EVIDENCE to the judge's question; none of them is an entry ticket (a shared-keyword gate was built and was wrong: an image of a gearbox and a CAD `transmission_housing` would never be asked about, and search cannot traverse an edge that was never made). Text links are made first and shown to the judge of the other pairs. A NO is recorded with its evidence and asked again when the evidence grows.
+
+**Done** (edited, committed, unrun): every model proposal voted; Unknown types read / computed / judged; text grammar trees with all declared types offered and voted, constituents as nodes; all seven NEEDS-SITE rows; decision gate ethics voted; physics relations from written definitions; readers for XTF, SEG-Y, E57, LLDP / CDP / traceroute, antenna files, BCI from recording files; measured image composition and video shots / camera movement; graph containers name their modality. List with files: STATE_CAPTURE_2026-12-17 section 3.
+
+**Open, in order** (editable): 1 cross-modal nominators as above, then the per-pair stated-evidence nominators, then traversal over those edges; 2 any other intelligence expansion found; 3 call-site worklist rows with no recorded disposition; 4 BrainVision Analyzer (ASCII) files; 5 BCI CSP; 6 CAD joint geometry from the kinematics link; 7 KMALL soundings; 8 UI / walk animations / deployment guides.
+**Needs the operator:** JSF, CST, GRASP, HFSS, NEC2 sample files; the XTF bathymetry record spec; the Crippen paper.
+**Needs the rebuild or host:** tests, all calibration, node-type value review on real graphs, 20 open chemistry cases, passes 2 and 3.
+
+**Rebuild notes.** `reflection` and `decision_gate` gained `chrono`; the host `Modality` enum gained 22 variants (older binaries cannot read newer containers); what was written from knowledge and not verified against its source document, and which constants need calibration, is listed in STATE_CAPTURE_2026-12-17 section 5.
+
 ## 1. The goal, in the operator's words
 "make Ozone-Studio production-ready and fully real", the GOAL being to switch ALL of Ozone to graph native. "we are going to go through all modalities again, 1x1, do calibration again, cross modality, all on graph, and recalibrate, seeing the full potential of all; we update findings for presentation as well; we aren't limiting ourselves to files, we are to SURPASS all with graph and all capabilities; download anything missing for testing; we are going to be re-judging all labels, what we judged prior, expanding etc.; and we are doing this 2-3x for new findings and insights, taking all prior findings into account: how it all works (span out, fan out, graph search), all we reviewed to bring back, whether all edits were captured, edge links, judgments, semantic capture, expanding all capabilities, statics vs call sites, registrations. No omission."
 "Flat -> Tree Node -> Graph Node: everything is moving on a graph where applicable."
@@ -141,6 +162,16 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 15. A tool or dataset can be wrong, hostile or fabricated (2b): its output nominates, a judge decides, the fundamentals arbitrate.
 16. Under a usage limit: capture first (state doc, master prompt, memory), stop forks cleanly, commit partial work separately and labelled, and say plainly what is unreviewed.
 
+## 8d. BE WARY OF, additions from 2026-12-16 / 17
+17. A nominator used as a gate is a silent drop. If the question is about meaning, identity or relevance, the rule adds evidence and the judge still sees the case. A rule is an entry condition only where it IS the definition (time overlap, identical stated coordinates, a critical band).
+18. A vote cannot create a fact. Never let a judge fill a looked-up value (conservation status, device model, experimental method, a port's protocol): read it, compute it, look it up, or leave it absent.
+19. A vantage point is not a structure: one device's neighbour table always looks like a star; traffic is not topology.
+20. A value written into a field with the wrong name is worse than an absent one (slip margin and friction utilisation were both stored as `friction_coefficient`).
+21. A fix applied to code that never runs is not a fix (a benchmark sensor model was set on a tuple the benchmark branch returned before reaching). Follow the path to the return.
+22. Check the real bytes before writing a binary decoder, and re-check the decoder against them (an XTF channel-table offset off by two would have produced no stripes at all).
+23. A shared file brings its dependencies with it: including `shared/judge.rs` in a crate needs `chrono` and `tokio`.
+24. A backgrounded session can leave a forked copy of the same conversation running. If commits appear that you did not make, look for a second session before editing.
+
 ## 9. How to update THIS master prompt (so it stays the one resendable truth)
 - One file, docs/MASTER_PROMPT_2026-12-15.md; change it ADDITIVELY and in the right section; never drop a directive: a corrected directive keeps the correction ("operator corrected: ...") so the reason survives.
 - Put every new operator instruction in as it is given, in his words where possible, in the section it belongs to (goal, doctrine, method, passes, graph structure, cross-modal, deployment, forks, docs, state); a new standing rule gets a number in section 2 or a lettered sub-section, and ALSO a memory entry.
@@ -216,6 +247,10 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 - docs/CALIBRATION_PLAN_ACCURACY_FIRST_2026-12-16.md: what to calibrate and measure, accuracy first, speed only after, with the text grammar-type calibration against a treebank
 - assets/pipelines/shared/judge.rs (vote_relations, vote_labels, record_unresolved -> model_calls/confetti_catch.jsonl) and assets/pipelines/shared/not_stated.rs (shown / is_stated / is_unknown_label): the two shared helpers of the 2026-12-16 passes
 - docs/MASTER_PROMPT_2026-12-15.md: this file
+- docs/STATE_CAPTURE_2026-12-17.md: CURRENT full state: regime, insights, everything built, what is not established, open list in order, references
+- tools/wire_unknown_fills.py: generator of the judged fills for Unknown type fields (and the FACT_FIELDS that are never judged)
+- assets/pipelines/modalities/BCI/bci_read.rs, sonar/xtf.rs, sonar/segy.rs, depth/e57.rs, network/links.rs, electromagnetic/antenna.rs, image/composition.rs: the readers and measurements added 2026-12-16 / 17
+- src/orchestrator/graphs.rs (`cross_modal_pair_confirmed`, `run_cross_modal_reference_pass`): where cross-modal links are nominated and judged
 - Data held outside the repo (never committed): ~/ozone-data/real (the real test data, 12 GB), ~/ozone-data/real/proteomics/PepXMLFile_test.pepxml (pepXML, 27,908 bytes, OpenMS test data), ~/ozone-data/real/chem/openbabel_logp.txt (Open Babel logP table, 4,358 bytes), ~/ozone-data/refenv (the reference Python environment: RDKit, echopype, scipy, shapely, flyr), ~/ozone-models/bitnet (the local BitNet model).
 - Working method of this stretch (operator, 2026-12-15, usage is limited): batch the work, queue long steps (builds, sweeps, tests) with tools/calibration/run_after.sh (one result file each, read once), fix, and report in few prompts; capture first, then act; keep every fix committed so a re-test needs nothing else.
 
@@ -231,3 +266,5 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-16 (text): no prompt in this repo offers the grammar type names (the OMEX parser, pipeline 900, is external: its vocabulary is unverified); json_to_grammar_node dropped undeclared-type subtrees silently: fixed (kept as Unknown with the proposed name, spelling variants read, resolution step offers the declared list; commit e1def47). See docs/FULL_REMAINING_PLAN_2026-12-16.md update.
 
 2026-12-16 (forks done): the unknowns review at the writers is committed for all crates the forks covered, code Block covers JS-TS / JVM / Go / Kotlin and reaches the graph, sound WAV bext / GUANO reader written; the open remainder is in docs/FULL_REMAINING_PLAN_2026-12-16.md (UPDATE later 2026-12-16). Still NOTHING compiled.
+
+2026-12-17 (full capture): added section 0 (read first: current regime, priority, why text comes first, the cross-modal rule and its correction, open list in order), section 8d (eight new traps), docs/STATE_CAPTURE_2026-12-17.md and the new files in the index.
