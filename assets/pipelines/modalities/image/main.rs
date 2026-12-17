@@ -43,6 +43,7 @@ pub const MODALITY: &str = "image";
 mod art_study;
 #[path = "../../shared/feedback.rs"]
 mod feedback;   // F1 (2026-11-25): shared graph-feedback contract
+mod composition; // 2026-12-16: composition measured from pixels (thirds, symmetry, visual weight, focal centroid)
 mod vision;   // 2026-11-25: native vision primitives (replaces OpenCV in the Python extractors/autotools)
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1329,10 +1330,10 @@ async fn analyze_image(
     _detect_text: bool,
     _detect_faces: bool,
     analyze_colors: bool,
-    _analyze_composition: bool,
+    analyze_composition: bool,
 ) -> Result<ImageAnalysisResult, String> {
     let bytes = load_image_data(image_data).await?;
-    let mut res = analyze_image_bytes(&bytes, analyze_colors)?;
+    let mut res = analyze_image_bytes(&bytes, analyze_colors, analyze_composition)?;
     // 2026-12-16 PROVENANCE: a frame cut out of a video by tools/video-keyframes/extract_keyframes.mjs has a sidecar `<file>.provenance.json` stating its source video (name and sha256), its timestamp on that
     // video's own clock and the video's fps. Those STATED values are carried into the metadata (and from there onto the root node) so the cross-modal keyframe nominator can link the frame to its video moment.
     // Nothing is guessed from the file name; no sidecar = no provenance stated.
@@ -1345,7 +1346,7 @@ async fn analyze_image(
 }
 
 /// Pure core of `analyze_image` (testable without async / files).
-fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalysisResult, String> {
+fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool, analyze_composition: bool) -> Result<ImageAnalysisResult, String> {
     let (format, hdr_w, hdr_h) = parse_image_header(bytes)
         .ok_or_else(|| "unrecognized image format (PNG/JPEG/GIF/BMP/WEBP headers; other formats are absent)".to_string())?;
 
@@ -1411,6 +1412,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
     // ---- layer 2: real decode -----------------------------------------------------
     let mut stats: Option<PixelStats> = None;
     let mut art: Option<art_study::ArtStudyResult> = None;
+    let mut composition: Option<CompositionAnalysis> = None;
     let mut decoded_color: Option<String> = None;
     if matches!(format, "PNG" | "JPEG" | "GIF" | "BMP") {
         // 2026-11-27: the fixed 64 MP limit is replaced by a DATA-DERIVED guard: the full decode needs about w*h*4 bytes (RGBA8, plus the
@@ -1438,6 +1440,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
                     let rgba = img.to_rgba8();
                     stats = Some(pixel_stats(rgba.width(), rgba.height(), rgba.as_raw()));
                     art = std::panic::catch_unwind(|| art_study::study(&img.to_rgb8())).ok();
+                    if analyze_composition { composition = std::panic::catch_unwind(|| composition::measure(&img.to_rgb8())).ok().flatten(); }
                 }
                 Ok(Err(e)) => absent_reasons.push(Value::String(format!("pixel statistics: absent — decode failed: {e}"))),
                 Err(_) => absent_reasons.push(Value::String("pixel statistics: absent — decoder panicked on this file".to_string())),
@@ -1447,6 +1450,12 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
         absent_reasons.push(Value::String(format!(
             "pixel statistics: absent — {format} is recognized by header only (no decoder enabled)"
         )));
+    }
+
+    // 2026-12-16: composition is measured when asked and the pixels decided it; its absent note then says what is still absent (never "composition: absent" over a measured composition)
+    if composition.is_some() {
+        absent_reasons.retain(|v| !v.as_str().map_or(false, |s| s.starts_with("composition: absent")));
+        absent_reasons.push(Value::String(format!("composition: {} (composition_score: no aggregate is defined, 0.0 means 'not computed')", composition::BASIS)));
     }
 
     // ---- assemble ----------------------------------------------------------------
@@ -1519,7 +1528,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
         text_regions: Vec::new(),
         faces: Vec::new(),
         dominant_colors,
-        composition: None,
+        composition,
         quality,
         metadata,
         art_study: art,
@@ -2918,7 +2927,7 @@ mod tests {
     #[test]
     fn solid_red_png_has_real_pixel_stats() {
         let png = solid_png(40, 30, [255, 0, 0]);
-        let a = analyze_image_bytes(&png, true).unwrap();
+        let a = analyze_image_bytes(&png, true, false).unwrap();
         assert_eq!((a.width, a.height), (40, 30));
         assert_eq!(a.format, "PNG");
         assert_eq!(a.bit_depth, 8);
@@ -2943,7 +2952,7 @@ mod tests {
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageOutputFormat::Png)
             .unwrap();
-        let a = analyze_image_bytes(&buf, true).unwrap();
+        let a = analyze_image_bytes(&buf, true, false).unwrap();
         assert!(a.quality.sharpness > 0.05, "edge density {}", a.quality.sharpness);
         assert!(a.quality.contrast > 0.9);
         assert_eq!(a.dominant_colors.len(), 2);
@@ -2952,7 +2961,7 @@ mod tests {
     #[test]
     fn geometry_is_an_image_px_grid_and_semantics_stay_absent() {
         let png = solid_png(10, 5, [10, 20, 30]);
-        let a = analyze_image_bytes(&png, true).unwrap();
+        let a = analyze_image_bytes(&png, true, false).unwrap();
         let g = a.metadata.get("geom").unwrap();
         assert_eq!(g["frame"], "image-px");
         assert_eq!(g["kind"], "grid");
@@ -2965,7 +2974,7 @@ mod tests {
     #[test]
     fn analyze_colors_false_skips_dominant_colors_with_a_reason() {
         let png = solid_png(8, 8, [1, 2, 3]);
-        let a = analyze_image_bytes(&png, false).unwrap();
+        let a = analyze_image_bytes(&png, false, false).unwrap();
         assert!(a.dominant_colors.is_empty());
         assert!(a.metadata.get("absent_reasons").unwrap().to_string().contains("not requested"));
     }
@@ -3055,7 +3064,7 @@ mod tests {
 
     #[test]
     fn unknown_bytes_are_an_error_not_a_guess() {
-        assert!(analyze_image_bytes(b"not an image at all", true).is_err());
+        assert!(analyze_image_bytes(b"not an image at all", true, false).is_err());
     }
 
     #[test]
@@ -3065,7 +3074,7 @@ mod tests {
         b.extend_from_slice(&100_000u32.to_be_bytes());
         b.extend_from_slice(&100_000u32.to_be_bytes());
         b.extend_from_slice(&[8, 2, 0, 0, 0]);
-        let a = analyze_image_bytes(&b, true).unwrap();
+        let a = analyze_image_bytes(&b, true, false).unwrap();
         assert_eq!((a.width, a.height), (100_000, 100_000));
         assert!(a.metadata.get("absent_reasons").unwrap().to_string().contains("decode limit"));
         // 2026-11-27: `assert_eq!(a.confidence, 0.5)` removed — the analysis confidence field was removed 2026-11-26 (this test would not compile)
