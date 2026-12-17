@@ -20,6 +20,7 @@
 
 mod harmonics; // 2026-12-16: harmonic candidates between detected signals
 mod emfeatures; // 2026-12-14: measured duration / flatness / AM index / FM deviation of a detected signal
+mod antenna; // 2026-12-16: antenna pattern files (Measured_CSV, MSI Planet) -> the pattern analysis
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -2253,6 +2254,25 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
+            // 2026-12-16: an antenna pattern FILE is read (Measured_CSV, MSI Planet) and analysed by the same code as a supplied pattern; every other format still fails, saying so.
+            if let EMDataSource::AntennaPattern { file_path, format, frequency_hz } = &data {
+                let fmt = match format { AntennaDataFormat::Custom(s) => s.clone(), other => format!("{other:?}") };
+                return Ok(match antenna::read_file(file_path, &fmt) {
+                    Err(e) => EMModalityOutput { success: false, error: Some(e), ..Default::default() },
+                    Ok(p) => {
+                        let stated_freq = p.frequency_hz;
+                        let mut notes = p.notes.clone();
+                        if let Some(n) = &p.name { notes.insert(0, format!("antenna named in the file: {n}")); }
+                        let freq = stated_freq.unwrap_or(*frequency_hz);
+                        if stated_freq.is_none() { notes.push("the file states no frequency: the caller's frequency is used".to_string()); }
+                        let data = AntennaPatternData { antenna_type: AntennaType::Unknown, gain_dbi: p.gain_dbi.unwrap_or(0.0), beamwidth_deg: p.beamwidth_e_deg.unwrap_or(0.0), element_count: 1, e_plane_data: p.e_plane, h_plane_data: p.h_plane };
+                        match Box::pin(execute_action(EMModalityAction::AnalyzeAntennaPattern { pattern_data: data, frequency_hz: freq })).await {
+                            Ok(mut out) => { out.notes.extend(notes); out }
+                            Err(e) => EMModalityOutput { success: false, error: Some(e), ..Default::default() },
+                        }
+                    }
+                });
+            }
             let source_description = match &data {
                 EMDataSource::IQFile { file_path, center_freq_hz, sample_rate_hz, .. } =>
                     format!("IQ: {} fc={:.1}MHz sr={:.1}MSPS", file_path, center_freq_hz / 1e6, sample_rate_hz / 1e6),
