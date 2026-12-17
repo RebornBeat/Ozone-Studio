@@ -1686,6 +1686,19 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
     }
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    // 2026-12-16 (COMPUTED, nothing judged): an interference SOURCE is the interferer signal an event names. Where the analysis carries no sources, each interferer that is also a detected signal becomes one: its measured
+    // centre frequency / bandwidth / power, the victims of every event naming it, the event type when all its events agree (else Unknown), and the location of an emitter that states that signal. `is_intentional` is never stated by measurement: None.
+    if analysis.interference_sources.is_empty() {
+        let mut by: std::collections::BTreeMap<u64, (Vec<u64>, Vec<String>)> = Default::default();
+        for ev in &analysis.interference_events { if let Some(src) = ev.interferer_signal_id { let e = by.entry(src).or_default(); e.0.push(ev.victim_signal_id); e.1.push(format!("{:?}", ev.interference_type)); } }
+        for (sid, (mut victims, kinds)) in by {
+            let Some(sig) = analysis.detected_signals.iter().find(|s| s.signal_id == sid) else { continue };
+            victims.sort_unstable(); victims.dedup();
+            let ty = analysis.interference_events.iter().find(|e| e.interferer_signal_id == Some(sid)).map(|e| e.interference_type.clone()).filter(|_| kinds.windows(2).all(|w| w[0] == w[1])).unwrap_or(InterferenceType::Unknown);
+            let location = analysis.emitters.iter().find(|em| em.signal_ids.contains(&sid)).and_then(|em| em.location);
+            analysis.interference_sources.push(InterferenceSource { source_id: sid, center_freq_hz: sig.center_freq_hz, bandwidth_hz: sig.bandwidth_hz, power_dbm: sig.power_dbm, location, interference_type: ty, victim_signal_ids: victims, is_intentional: None });
+        }
+    }
     supplied_records::typed(&[("frequency_allocations", "FrequencyAllocationNode"), ("unclassified_signals", "UnclassifiedSignalNode"), ("multipath_components", "MultipathComponentNode"), ("interference_sources", "InterferenceSourceNode")]);
     let mut supplied = supplied_records::records(&analysis, &["antenna_patterns", "coverage_maps", "diffractions", "doa_estimates", "emitters", "envelopes", "frequency_occupancy", "interference_events", "interference_sources", "model_paths", "obstructions", "pattern_of", "propagation_models", "propagation_paths", "spectrum_snapshots", "tdoa_localizations", "unclassified_signals", "multipath_components", "noise_floor_db", "dynamic_range_db", "peak_signal_db", "capture_start_utc", "capture_duration_sec", "platform_location", "processing_notes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
