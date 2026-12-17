@@ -49,6 +49,8 @@ pub struct ParsedStructure {
     pub format: String,
     pub method: Option<String>,
     pub resolution: Option<f32>,
+    /// 2026-12-16: the assembly the entry STATES for its first biological assembly (mmCIF `_pdbx_struct_assembly.oligomeric_details`; PDB REMARK 350 "BIOLOGICAL UNIT" / "QUATERNARY STRUCTURE" line), as written ("dimeric", "monomeric"...). None = not stated.
+    pub oligomeric_details: Option<String>,
     pub chains: Vec<Chain>,
     pub ss: Vec<SsRange>,
     /// chain -> UniProt accession (DBREF)
@@ -153,6 +155,8 @@ pub fn parse_pdb(text: &str, fallback_id: &str) -> Result<ParsedStructure, Strin
                     st.id = id.to_string();
                 }
             }
+        } else if l.starts_with("REMARK 350 AUTHOR DETERMINED BIOLOGICAL UNIT:") || (st.oligomeric_details.is_none() && l.starts_with("REMARK 350 SOFTWARE DETERMINED QUATERNARY STRUCTURE:")) {
+            if let Some(v) = l.split_once(':').map(|(_, v)| v.trim()).filter(|v| !v.is_empty()) { st.oligomeric_details = Some(v.to_string()); }
         } else if l.starts_with("EXPDTA") {
             if let Some(m) = l.get(10..) {
                 let m = m.trim();
@@ -293,7 +297,7 @@ struct CifLoop {
 }
 
 fn cif_wanted(tag: &str) -> bool {
-    tag.starts_with("_atom_site.") || tag.starts_with("_struct_conf.") || tag.starts_with("_struct_sheet_range.")
+    tag.starts_with("_atom_site.") || tag.starts_with("_struct_conf.") || tag.starts_with("_struct_sheet_range.") || tag.starts_with("_pdbx_struct_assembly.")
 }
 
 fn read_cif(text: &str) -> (Vec<CifLoop>, BTreeMap<String, String>) {
@@ -386,6 +390,12 @@ pub fn parse_mmcif(text: &str, fallback_id: &str) -> Result<ParsedStructure, Str
     if let Some(m) = pairs.get("_exptl.method") {
         st.method = Some(m.clone());
     }
+    // the first assembly's stated oligomeric details: a single assembly is a key / value pair, several are a loop (the first row is assembly 1)
+    st.oligomeric_details = pairs.get("_pdbx_struct_assembly.oligomeric_details").cloned().or_else(|| {
+        let lp = loops.iter().find(|l| l.tags.iter().any(|t| t == "_pdbx_struct_assembly.oligomeric_details"))?;
+        let col = lp.tags.iter().position(|t| t == "_pdbx_struct_assembly.oligomeric_details")?;
+        lp.rows.first().and_then(|r| r.get(col)).cloned()
+    }).map(|v| v.trim().trim_matches(|c| c == '\'' || c == '"').to_string()).filter(|v| !v.is_empty() && v != "?" && v != ".");
     st.resolution = pairs.get("_refine.ls_d_res_high").and_then(|v| v.parse::<f32>().ok());
     let atoms = loops.iter().find(|l| l.tags.first().map(|t| t.starts_with("_atom_site.")).unwrap_or(false));
     let atoms = atoms.ok_or_else(|| "no _atom_site loop found in the mmCIF text".to_string())?;
@@ -856,6 +866,13 @@ mod tests {
         assert!((h - 0.8).abs() < 1e-6); // residues 1-4 of 5
         assert_eq!(s, 0.0);
         assert!(ss_fractions(&st.chains[0], &[]).is_none());
+    }
+
+    #[test]
+    fn a_stated_biological_unit_is_read_and_an_unstated_one_is_absent() {
+        let stated = parse_pdb(&format!("REMARK 350 AUTHOR DETERMINED BIOLOGICAL UNIT: DIMERIC\n{}", mini_pdb()), "x").unwrap();
+        assert_eq!(stated.oligomeric_details.as_deref(), Some("DIMERIC"));
+        assert_eq!(parse_pdb(&mini_pdb(), "x").unwrap().oligomeric_details, None);
     }
 
     #[test]

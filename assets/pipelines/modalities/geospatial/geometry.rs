@@ -15,7 +15,7 @@
 //!    exact on the stored geometry, "derived" when a tolerance or a sampled curve is
 //!    involved; the LLM layer lives elsewhere and is always "heuristic".
 
-use crate::{GeoBoundingBox, GeoPoint, GeoPolygon};
+use crate::{GeoBoundingBox, GeoPoint, GeoPolygon, RoadClass, SurfaceType};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -1404,6 +1404,27 @@ pub fn ring_centroid(ring: &[GeoPoint]) -> GeoPoint {
     gp(cx / (3.0 * a2), cy / (3.0 * a2))
 }
 
+/// OSM `highway=*` read as the declared road class (OSM wiki: a `_link` road belongs to the class of its parent). Any other value (unclassified, living_street, footway...) states no declared class: None.
+fn osm_road_class(v: Option<&str>) -> Option<RoadClass> {
+    let v = v?.trim().to_lowercase(); let v = v.strip_suffix("_link").unwrap_or(&v);
+    Some(match v { "motorway" => RoadClass::Motorway, "trunk" => RoadClass::Trunk, "primary" => RoadClass::Primary, "secondary" => RoadClass::Secondary, "tertiary" => RoadClass::Tertiary,
+        "residential" => RoadClass::Residential, "service" => RoadClass::ServiceRoad, "track" => RoadClass::Track, "path" => RoadClass::Path, _ => return None })
+}
+
+/// OSM `surface=*` read as the declared surface. Values the list does not hold (cobblestone, compacted...) are None, not forced into the nearest one.
+fn osm_surface_type(v: Option<&str>) -> Option<SurfaceType> {
+    Some(match v?.trim().to_lowercase().as_str() { "paved" => SurfaceType::Paved, "asphalt" => SurfaceType::Asphalt, "concrete" => SurfaceType::Concrete, "gravel" | "fine_gravel" => SurfaceType::Gravel,
+        "dirt" | "earth" | "ground" => SurfaceType::Dirt, "sand" => SurfaceType::Sand, "grass" => SurfaceType::Grass, "snow" => SurfaceType::Snow, _ => return None })
+}
+
+/// OSM `maxspeed=*`: a bare number is km/h; "<n> mph" is converted exactly (1 mph = 1.609344 km/h); anything else ("walk", "none", "signals") states no number: None.
+fn osm_maxspeed_kmh(v: Option<&str>) -> Option<f32> {
+    let v = v?.trim().to_lowercase();
+    if let Some(n) = v.strip_suffix("mph") { return n.trim().parse::<f32>().ok().map(|x| x * 1.609344); }
+    if let Some(n) = v.strip_suffix("km/h") { return n.trim().parse::<f32>().ok(); }
+    v.parse::<f32>().ok()
+}
+
 fn prop_str(props: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
     props.get(k).and_then(|v| match v {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
@@ -1463,6 +1484,10 @@ pub fn features_to_analysis(features: Vec<ParsedFeature>, source: &str, mut note
                     route_type,
                     geometry: GeoLineString { points: l, length_m },
                     length_m,
+                    // 2026-12-16 (READ from the source's own OSM tags; nothing is judged): `highway`, `surface` and `maxspeed` are STATED by the feature. A value the declared lists do not hold stays absent here (the raw tag stays in `properties`).
+                    road_class: osm_road_class(prop_str(&f.props, "highway").as_deref()),
+                    surface_type: osm_surface_type(prop_str(&f.props, "surface").as_deref()),
+                    max_speed_kmh: osm_maxspeed_kmh(prop_str(&f.props, "maxspeed").as_deref()),
                     properties: props,
                     ..Default::default()
                 });
@@ -1813,5 +1838,16 @@ mod tests {
     fn ring_centroid_of_square() {
         let c = ring_centroid(&sq(0.0, 0.0, 10.0));
         assert!((c.lon - 5.0).abs() < 1e-9 && (c.lat - 5.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod osm_tag_read_tests {
+    use super::*;
+    #[test] fn highway_surface_and_maxspeed_are_read_from_the_stated_tags() {
+        assert!(matches!(osm_road_class(Some("primary")), Some(RoadClass::Primary)) && matches!(osm_road_class(Some("motorway_link")), Some(RoadClass::Motorway)));
+        assert!(osm_road_class(Some("footway")).is_none() && osm_road_class(None).is_none());
+        assert!(matches!(osm_surface_type(Some("asphalt")), Some(SurfaceType::Asphalt)) && osm_surface_type(Some("cobblestone")).is_none());
+        assert_eq!(osm_maxspeed_kmh(Some("50")), Some(50.0)); assert!((osm_maxspeed_kmh(Some("30 mph")).unwrap() - 48.28032).abs() < 1e-3); assert_eq!(osm_maxspeed_kmh(Some("walk")), None);
     }
 }

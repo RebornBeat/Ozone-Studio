@@ -2832,7 +2832,7 @@ fn file_analysis(executor: &PipelineExecutor, data: &NetworkDataSource) -> Optio
                 let protocol = match p.protocol.as_str() { "udp" => TransportProtocol::UDP, "sctp" => TransportProtocol::SCTP, "icmp" => TransportProtocol::ICMP, _ => TransportProtocol::TCP };
                 let state = match p.state.as_deref() { Some("open") => PortState::Open, Some("closed") => PortState::Closed, Some("filtered") => PortState::Filtered, Some("open|filtered") => PortState::OpenFiltered, Some("closed|filtered") => PortState::ClosedFiltered, Some("unfiltered") => PortState::Unfiltered, _ => PortState::Unknown };   // 2026-12-16: a state the file does not state (or states in a word nmap does not define) is Unknown, never Unfiltered
                 entry.open_ports.push(OpenPort { port: p.port, protocol: protocol.clone(), state, service_name: p.service.clone(), service_version: p.version.clone(), banner: p.banner.clone(), ..Default::default() });
-                if p.state.as_deref() == Some("open") { if let Some(name) = &p.service { services.push(NetworkService { service_id: services.len() as u64 + 1, host_id: entry.host_id, name: name.clone(), port: p.port, protocol, version: p.version.clone(), ..Default::default() }); } }
+                if p.state.as_deref() == Some("open") { if let Some(name) = &p.service { services.push(NetworkService { service_id: services.len() as u64 + 1, host_id: entry.host_id, name: name.clone(), port: p.port, protocol, application_protocol: application_protocol_of_service_name(name).unwrap_or(ApplicationProtocol::Unknown), tls_enabled: service_name_states_tls(name), version: p.version.clone(), ..Default::default() }); } }
             }
         }
         let flow_paths: Vec<FlowPath> = found.flows.iter().enumerate().map(|(i, f)| {
@@ -3133,6 +3133,42 @@ async fn persist_network_graph(graph: &mut NetworkGraph) -> Result<(), String> {
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPER: protocol_str on NetworkService
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// 2026-12-16 (READ, not judged): the application protocol a scanner STATES by service name (nmap-services names), through a fixed table of declared protocols. A name not in the table says nothing: None (the protocol stays Unknown and the writers say "not stated").
+fn application_protocol_of_service_name(name: &str) -> Option<ApplicationProtocol> {
+    let n = name.trim().to_lowercase(); let n = n.strip_prefix("ssl/").unwrap_or(&n).to_string();
+    use ApplicationProtocol as A;
+    Some(match n.as_str() {
+        "http" | "http-alt" | "http-proxy" => if name.trim().to_lowercase().starts_with("ssl/") { A::HTTPS } else { A::HTTP }, "https" | "https-alt" => A::HTTPS,
+        "ssh" => A::SSH, "telnet" => A::Telnet, "ftp" => A::FTP, "sftp" => A::SFTP, "ftps" => A::FTPS,
+        "smtp" | "submission" => A::SMTP, "imap" => A::IMAP, "pop3" => A::POP3, "lmtp" => A::LMTP,
+        "domain" | "dns" => A::DNS, "mdns" => A::MDNS, "llmnr" => A::LLMNR,
+        "snmp" => A::SNMP, "syslog" => A::SYSLOG, "ntp" => A::NTP,
+        "ldap" => if name.trim().to_lowercase().starts_with("ssl/") { A::LDAPS } else { A::LDAP }, "ldaps" => A::LDAPS, "kerberos-sec" | "kerberos" | "kerberos-master" => A::Kerberos, "radius" => A::RADIUS,
+        "ms-wbt-server" | "rdp" => A::RDP, "vnc" => A::VNC, "x11" => A::X11,
+        "mysql" => A::MySQL, "postgresql" => A::PostgreSQL, "mongod" | "mongodb" => A::MongoDB, "redis" => A::Redis, "cassandra" => A::Cassandra, "elasticsearch" => A::Elasticsearch,
+        "kafka" => A::Kafka, "amqp" => A::AMQP, "mqtt" => A::MQTT,
+        "nfs" => A::NFS, "microsoft-ds" | "smb" => A::SMB, "iscsi" => A::iSCSI,
+        "bgp" => A::BGP, "openvpn" => A::OpenVPN,
+        _ => return None,
+    })
+}
+
+/// nmap writes `ssl/<service>` (and the name `https`) when it detected a TLS tunnel: that is a stated fact about the port.
+fn service_name_states_tls(name: &str) -> bool { let n = name.trim().to_lowercase(); n.starts_with("ssl/") || n == "https" || n == "https-alt" || n == "ldaps" || n == "ftps" }
+
+#[cfg(test)]
+mod service_name_read_tests {
+    use super::*;
+    #[test] fn a_stated_service_name_is_read_as_its_declared_protocol() {
+        assert!(matches!(application_protocol_of_service_name("ssh"), Some(ApplicationProtocol::SSH)));
+        assert!(matches!(application_protocol_of_service_name("microsoft-ds"), Some(ApplicationProtocol::SMB)));
+        assert!(matches!(application_protocol_of_service_name("ssl/http"), Some(ApplicationProtocol::HTTPS)));
+        assert!(matches!(application_protocol_of_service_name("http"), Some(ApplicationProtocol::HTTP)));
+        assert!(service_name_states_tls("ssl/http") && !service_name_states_tls("http"));
+    }
+    #[test] fn a_name_outside_the_table_states_nothing() { assert!(application_protocol_of_service_name("tcpwrapped").is_none()); assert!(application_protocol_of_service_name("").is_none()); }
+}
 
 impl NetworkService {
     fn protocol_str(&self) -> &str {

@@ -2786,6 +2786,11 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                 let st = match (if low.ends_with(".cif") || low.ends_with(".mmcif") { structure::parse_mmcif(&text, &fid) } else { structure::parse_pdb(&text, &fid) }) { Ok(st) => st, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{fp}: {e}")), ..Default::default() }) };
                 let method = match st.method.as_deref().map(|m| m.to_uppercase()) { Some(m) if m.contains("X-RAY") => StructureDeterminationMethod::X_Ray_Crystallography, Some(m) if m.contains("NMR") => StructureDeterminationMethod::NMR,
                     Some(m) if m.contains("ELECTRON MICROSCOPY") || m.contains("CRYO") => StructureDeterminationMethod::CryoEM, Some(m) if m.contains("NEUTRON") => StructureDeterminationMethod::Neutron_Diffraction, _ => StructureDeterminationMethod::Unknown };
+                // READ (2026-12-16): the assembly the entry states, as the declared state. "n-meric" words not in the list (pentameric, heptameric...) are an Oligomer; nothing stated = Unknown.
+                let oligomer = match st.oligomeric_details.as_deref().map(|d| d.trim().to_lowercase()) {
+                    Some(d) if d == "monomeric" => OligomerizationState::Monomer, Some(d) if d == "dimeric" => OligomerizationState::Dimer, Some(d) if d == "trimeric" => OligomerizationState::Trimer,
+                    Some(d) if d == "tetrameric" => OligomerizationState::Tetramer, Some(d) if d == "hexameric" => OligomerizationState::Hexamer, Some(d) if d == "octameric" => OligomerizationState::Octamer,
+                    Some(d) if d == "polymeric" => OligomerizationState::Polymer, Some(d) if d.ends_with("meric") => OligomerizationState::Oligomer, _ => OligomerizationState::Unknown };
                 let mut res = ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("native structure read of {fp} ({}; {} chains)", st.format, st.chains.len()), ..Default::default() };
                 for c in &st.chains {
                     let seq: String = c.residues.iter().map(|r| r.one).collect(); let pid = executor.generate_id(); let sid = executor.generate_id();
@@ -2794,7 +2799,7 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
                     res.proteins.push(Protein { protein_id: pid, accession: st.uniprot.get(&base).cloned().unwrap_or_default(), entry_name: format!("{}:{}", st.id, c.id), full_name: format!("{} chain {}", st.id, c.id),
                         sequence_length: seq.len() as u32, molecular_weight_da: structure::protein_mass(&seq).unwrap_or(f64::NAN), isoelectric_point: structure::isoelectric_point(&seq).map(|x| x as f32).unwrap_or(f32::NAN),
                         sequence: seq, structure_ids: vec![sid], ..Default::default() });
-                    res.structures.push(ProteinStructure { structure_id: sid, protein_id: pid, pdb_id: Some(st.id.clone()), structure_method: method.clone(), resolution_angstrom: st.resolution, chain_id: c.id.clone(),
+                    res.structures.push(ProteinStructure { structure_id: sid, protein_id: pid, pdb_id: Some(st.id.clone()), structure_method: method.clone(), oligomerization_state: oligomer.clone(), resolution_angstrom: st.resolution, chain_id: c.id.clone(),
                         residue_count: c.residues.len() as u32, coverage_start: nums.iter().min().copied().unwrap_or(0).max(0) as u32, coverage_end: nums.iter().max().copied().unwrap_or(0).max(0) as u32, file_path: Some(fp.clone()),
                         secondary_structure_summary: SecondaryStructureSummary { helix_fraction: hf, sheet_fraction: ef, coil_fraction: if hf.is_finite() && ef.is_finite() { 1.0 - hf - ef } else { f32::NAN }, turn_fraction: f32::NAN }, ..Default::default() });
                     for r in st.ss.iter().filter(|r| r.chain == base) {
