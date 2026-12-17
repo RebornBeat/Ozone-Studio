@@ -1273,6 +1273,8 @@ pub enum MathGraphNodeType {
     Constant,
     /// Scope block
     Scope,
+    /// 2026-12-16: a gap the proof analysis found at a step (step number, severity, description, suggested fix as stated)
+    ProofGap,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -3268,7 +3270,7 @@ async fn create_graph(
     run_judge: bool,
 ) -> Result<MathGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
-    let supplied = supplied_records::records(&analysis, &["dependencies", "gaps", "scope_tree", "steps", "title"]);
+    let supplied = supplied_records::records(&analysis, &["dependencies", "scope_tree", "steps", "title"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -3470,6 +3472,18 @@ async fn create_graph(
 
             proof_steps_count += 1;
             // (the step's id was taken at the top of the loop)
+        }
+
+        // 2026-12-16: every proof gap is a ProofGap node (it was kept only as a generic supplied record) with its stated step number, severity, description and suggested fix, linked to the step it is at.
+        // A gap whose step number matches no step is kept as a node with no link (the number is still on it): nothing is dropped.
+        for gap in &proof.gaps {
+            let id = node_id_counter; node_id_counter += 1;
+            nodes.push(MathGraphNode { node_id: id, node_type: MathGraphNodeType::ProofGap, label: format!("Gap at step {}", gap.step_number), content: gap.description.clone(), step_number: Some(gap.step_number),
+                properties: HashMap::from([("severity".to_string(), Value::String(format!("{:?}", gap.severity))), ("suggested_fix".to_string(), gap.suggested_fix.clone().map(Value::String).unwrap_or(Value::Null))]), annotations: vec![] });
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_node_id, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            if let Some(step_nid) = nodes.iter().find(|n| n.node_type == MathGraphNodeType::ProofStep && n.step_number == Some(gap.step_number)).map(|n| n.node_id) {
+                edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: id, to_node: step_nid, edge_type: MathEdgeType::References, weight: 1.0, properties: HashMap::from([("basis".to_string(), Value::String("the gap states this step number".to_string()))]) });
+            }
         }
 
         // Add edges for discharged assumptions
