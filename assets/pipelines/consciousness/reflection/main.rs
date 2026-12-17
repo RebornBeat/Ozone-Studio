@@ -24,6 +24,12 @@ use std::path::Path;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+#[allow(dead_code)]
+mod judge; // call-site row 142: the I-loop question is picked by context and voted
 
 lazy_static::lazy_static! {
     static ref REFLECTION_STORE: Mutex<ReflectionStore> = Mutex::new(ReflectionStore::new());
@@ -181,6 +187,15 @@ impl ReflectionStore {
         insights
     }
     
+    /// The next question of `category` in bank order, starting from where the bank stands (so questions of a category still rotate).
+    fn get_next_i_loop_question_in(&mut self, category: &str) -> ILoopQuestion {
+        let n = self.i_loop_questions.len();
+        if let Some(i) = (0..n).map(|k| (self.current_question_idx + k) % n).find(|&i| self.i_loop_questions[i].category == category) {
+            self.current_question_idx = i;
+        }
+        self.get_next_i_loop_question()
+    }
+
     fn get_next_i_loop_question(&mut self) -> ILoopQuestion {
         let question = self.i_loop_questions[self.current_question_idx].clone();
         self.last_asked = Some(question.question.clone());
@@ -630,13 +645,39 @@ pub async fn execute(input: ReflectionInput) -> Result<ReflectionOutput, String>
                 });
             }
             
+            // Row 142: which kind of question fits now is a judgement on what has actually been reflected on. The lock is not held across the model calls.
+            let (categories, recent) = {
+                let store = REFLECTION_STORE.lock().unwrap();
+                let mut categories: Vec<String> = store.i_loop_questions.iter().map(|q| q.category.clone()).collect();
+                categories.sort();
+                categories.dedup();
+                let recent: Vec<String> = store.reflections.iter().rev().take(5).map(|r| format!("[{}] {}", r.subject, r.content)).collect();
+                (categories, recent)
+            };
+            let category = if recent.is_empty() || categories.len() < 2 {
+                None // nothing to judge on: the bank goes in order
+            } else {
+                let names: Vec<&str> = categories.iter().map(|c| c.as_str()).collect();
+                let evidence = format!("the most recent reflections, newest first:\n{}\nA self-reflection question is about to be asked from one of the listed categories; the question is which category is most worth asking about now", recent.join("\n"));
+                judge::pick_declared("reflection:i_loop_question", &evidence, &names, |prompt: String| async move {
+                    let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
+                    let input = serde_json::json!({ "action": "Prompt", "call_site": "reflection:i_loop_question", "prompt": prompt, "max_tokens": 20, "temperature": 0.0 }).to_string();
+                    let out = tokio::task::spawn_blocking(move || std::process::Command::new(&path).arg("--input").arg(input).output()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+                    v["response"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.to_string()).ok_or_else(|| "prompt pipeline returned no response".to_string())
+                }).await
+            };
+
             let mut store = REFLECTION_STORE.lock().unwrap();
             
             // Mark I-Loop as active before proceeding
             store.i_loop_active = true;
             write_i_loop_state_to_disk(true, store.current_question_idx as u32, store.last_asked.as_deref());
             
-            let question = store.get_next_i_loop_question();
+            let question = match &category {
+                Some(c) => store.get_next_i_loop_question_in(c),
+                None => store.get_next_i_loop_question(),
+            };
             
             let response = ILoopResponse {
                 question,

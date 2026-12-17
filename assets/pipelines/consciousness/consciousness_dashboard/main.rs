@@ -215,8 +215,28 @@ pub struct EmotionalDisplayState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionIndicator {
     pub current_focus: String,
-    pub attention_level: f32,
+    /// absent: no level is measured, and none is self-reported
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention_level: Option<f32>,
     pub processing_status: String,
+}
+
+/// What the system is attending to, MEASURED (call-site row 143): the tasks whose stored status is running or queued, all of them, by their stored names. None when no task is running or queued.
+fn measured_attention() -> Option<AttentionIndicator> {
+    let dir = std::env::var("OZONE_TASK_PATH").unwrap_or_else(|_| "./zsei_data/tasks".to_string());
+    let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Path::new(&dir).join("tasks.json")).ok()?).ok()?;
+    let (mut running, mut queued) = (Vec::new(), 0usize);
+    for (id, task) in data.get("tasks")?.as_object()? {
+        match task.get("status").and_then(|s| s.as_str()) {
+            Some("running") => running.push(["title", "name", "description"].iter().find_map(|k| task.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty())).map(|s| s.to_string()).unwrap_or_else(|| format!("task {id}"))),
+            Some("queued") => queued += 1,
+            _ => {}
+        }
+    }
+    if running.is_empty() && queued == 0 { return None; }
+    running.sort();
+    let status = format!("{} running, {queued} queued", running.len());
+    Some(AttentionIndicator { current_focus: if running.is_empty() { "nothing running yet".to_string() } else { running.join("; ") }, attention_level: None, processing_status: status })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -377,7 +397,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
             
             let dashboard = ConsciousnessUI {
                 emotional_display: store.load_emotional_state(),
-                attention_indicator: None, // attention is not measured
+                attention_indicator: measured_attention(),
                 expanded_view: None,
                 consciousness_controls: store.controls.clone(),
             };
@@ -440,7 +460,7 @@ pub async fn execute(input: ConsciousnessDashboardInput) -> Result<Consciousness
                 dashboard: None,
                 expanded_view: None,
                 emotional_display: None,
-                attention: None,
+                attention: measured_attention(),
                 metrics: None,
                 controls: None,
                 error: None,
