@@ -229,3 +229,5 @@ TEXT GRAMMAR NODE TYPES (operator, 2026-12-16): the 146 text types are the model
 2026-12-16 (plan): added docs/FULL_REMAINING_PLAN_2026-12-16.md to the index; node-type "false duplicate" check recorded (all 31 labelled types now have a constructor; the edge-side labels are NOT yet re-read).
 
 2026-12-16 (text): no prompt in this repo offers the grammar type names (the OMEX parser, pipeline 900, is external: its vocabulary is unverified); json_to_grammar_node dropped undeclared-type subtrees silently: fixed (kept as Unknown with the proposed name, spelling variants read, resolution step offers the declared list; commit e1def47). See docs/FULL_REMAINING_PLAN_2026-12-16.md update.
+
+2026-12-16 (forks done): the unknowns review at the writers is committed for all crates the forks covered, code Block covers JS-TS / JVM / Go / Kotlin and reaches the graph, sound WAV bext / GUANO reader written; the open remainder is in docs/FULL_REMAINING_PLAN_2026-12-16.md (UPDATE later 2026-12-16). Still NOTHING compiled.

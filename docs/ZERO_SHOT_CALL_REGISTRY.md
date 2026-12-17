@@ -1188,3 +1188,6 @@ Text was never in this hole: it votes through `confirm_times_yes` at about 30 pl
 | `thermal:proposed_relation` | thermal | live |
 
 23 of the labellers above have NO CALLER inside their own crate (list in the master prompt): implemented, wrapped, never invoked by a graph builder. Whether to wire them in is a cost and design decision (each is a model call per graph build), not made here.
+
+| `sound:identify_species` | sound `IdentifySpecies` | the species name the model proposes for a vocalization | strength-N yes/no (vote_labels) | no species is returned; `species_identification` is None and `error` says why (2026-12-16: it used to return a species called "Unknown" unvoted) |
+| `text:grammar_type` / `text_grammar_type_resolution` | text `vote_grammar_types` | every grammar node type the model names on a span (rule by characters where the definition is a fact about them, else the strength-N vote with the type's definition shown); a failing node asks once "what is it" (the 158 declared types with definitions offered), voted | the node stays `Unknown` with `properties.proposed_type`, and a row goes to confetti_catch.jsonl (site text_grammar_type_unresolved) |
