@@ -2129,7 +2129,7 @@ async fn create_graph(
                 weight: bond.bond_order,
                 properties: {
                     let mut props = HashMap::new();
-                    props.insert("bond_type".to_string(), serde_json::to_value(&bond.bond_type).unwrap_or(Value::Null));
+                    if !matches!(bond.bond_type, BondType::Unknown) { props.insert("bond_type".to_string(), serde_json::to_value(&bond.bond_type).unwrap_or(Value::Null)); } // an order outside the named types is not given a name; bond_order stays
                     props
                 },
             });
@@ -2186,7 +2186,7 @@ async fn create_graph(
             props.insert("bond_id".to_string(), Value::from(bond.bond_id as u64));
             props.insert("atom1".to_string(), Value::from(bond.atom1_id as u64));
             props.insert("atom2".to_string(), Value::from(bond.atom2_id as u64));
-            props.insert("bond_type".to_string(), serde_json::to_value(&bond.bond_type).unwrap_or(Value::Null));
+            if !matches!(bond.bond_type, BondType::Unknown) { props.insert("bond_type".to_string(), serde_json::to_value(&bond.bond_type).unwrap_or(Value::Null)); } // an order outside the named types is not given a name; bond_order stays
             // an order of 0.0 is the perception gap (bond orders not perceived), never a bond of order zero
             if bond.bond_order > 0.0 { props.insert("bond_order".to_string(), Value::from(bond.bond_order as f64)); }
             props.insert("is_aromatic".to_string(), Value::from(bond.is_aromatic));
@@ -2199,7 +2199,7 @@ async fn create_graph(
             let (n1, n2) = (format!("{ea}{}\u{2013}{eb}{}", bond.atom1_id, bond.atom2_id), format!("{eb}{}\u{2013}{ea}{}", bond.atom2_id, bond.atom1_id));
             let flagged: Vec<&String> = molecule.notes.iter().filter(|n| n.starts_with("borderline distance") && (n.contains(&n1) || n.contains(&n2))).collect();
             if !flagged.is_empty() { props.insert("distance_rule_note".to_string(), serde_json::json!(flagged)); }
-            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Bond, format!("{ea}{}-{eb}{}", bond.atom1_id, bond.atom2_id), format!("bond {ea}{}\u{2013}{eb}{} ({:?})", bond.atom1_id, bond.atom2_id, bond.bond_type), props);
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Bond, format!("{ea}{}-{eb}{}", bond.atom1_id, bond.atom2_id), format!("bond {ea}{}\u{2013}{eb}{} ({})", bond.atom1_id, bond.atom2_id, if matches!(bond.bond_type, BondType::Unknown) { format!("order {}", bond.bond_order) } else { format!("{:?}", bond.bond_type) }), props);
             add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "bond of the molecule");
             add_edge(&mut edges, id, atom_node(bond.atom1_id), ChemistryEdgeType::BondedTo, "the bond joins this atom");
             add_edge(&mut edges, id, atom_node(bond.atom2_id), ChemistryEdgeType::BondedTo, "the bond joins this atom");
@@ -2376,7 +2376,7 @@ async fn create_graph(
         nodes.push(ChemistryGraphNode {
             node_id: rxn_node_id,
             node_type: ChemistryNodeType::Reaction,
-            label: reaction.reaction_name.clone().unwrap_or_else(|| format!("{:?}", reaction.reaction_type)),
+            label: reaction.reaction_name.clone().unwrap_or_else(|| if matches!(reaction.reaction_type, ReactionType::Unknown) { format!("reaction {}", reaction.reaction_id) } else { format!("{:?}", reaction.reaction_type) }),
             content: reaction.reaction_smiles.clone(),
             smiles: Some(reaction.reaction_smiles.clone()),
             // 2026-12-15: the node used to carry NOTHING but the SMILES (properties was empty): reaction_id, the type, is_balanced, balanced_equation, atom_mapping, the mechanism and every other stated

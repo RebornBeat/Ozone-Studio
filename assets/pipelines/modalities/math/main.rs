@@ -35,6 +35,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 
+#[path = "../../shared/not_stated.rs"]
+mod not_stated;
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: edit the file on the graph
 #[path = "../../shared/supplied_records.rs"]
@@ -3428,7 +3430,7 @@ async fn create_graph(
                     node_id: var_node_id,
                     node_type: MathGraphNodeType::Variable,
                     label: var.name.clone(),
-                    content: format!("{} : {:?}", var.name, var.var_type),
+                    content: if not_stated::is_stated(&var.var_type) { format!("{} : {:?}", var.name, var.var_type) } else { format!("{} (type not stated)", var.name) },
                     step_number: Some(step.step_number),
                     properties: HashMap::new(),
                     annotations: vec![],
@@ -3484,7 +3486,7 @@ async fn create_graph(
                 node_id: var_node_id,
                 node_type: MathGraphNodeType::Variable,
                 label: var.name.clone(),
-                content: format!("{} : {:?}", var.name, var.var_type),
+                content: if not_stated::is_stated(&var.var_type) { format!("{} : {:?}", var.name, var.var_type) } else { format!("{} (type not stated)", var.name) },
                 step_number: None,
                 properties: HashMap::new(),
                 annotations: vec![],

@@ -2888,7 +2888,7 @@ async fn persist_dna_graph(graph: &mut DNAGraph) -> Result<(), String> {
     let abs = std::path::Path::new(&dir).join(&rel);
     if let Some(parent) = abs.parent() { let _ = std::fs::create_dir_all(parent); }
     std::fs::write(&abs, serde_json::to_string_pretty(&serde_json::json!({
-        "graph_id": new_id, "nodes": graph.nodes, "edges": graph.edges
+        "graph_id": new_id, "sequence_info": graph.sequence_info, "metadata": graph.metadata, "nodes": graph.nodes, "edges": graph.edges
     })).map_err(|e| e.to_string())?).map_err(|e| format!("graph content write failed: {e}"))?;
     let _ = zsei_query(serde_json::json!({
         "UpdateContainer": { "container_id": new_id, "updates": { "storage": {
@@ -3407,16 +3407,18 @@ async fn get_graph(graph_id: u64) -> Result<DNAGraph, String> {
         name,
         modality: MODALITY.to_string(),
         project_id,
-        sequence_info: SequenceInfo {
-            sequence_id: "unknown".to_string(),
-            length: 0,
-            sequence_type: SequenceType::DNA,
+        // read back what the sidecar stored; a graph persisted before the sequence info was stored keeps what can be READ (its name, the furthest
+        // node end) and an unstated type — never an invented "unknown"/DNA/0
+        sequence_info: sidecar.get("sequence_info").and_then(|v| serde_json::from_value::<SequenceInfo>(v.clone()).ok()).unwrap_or_else(|| SequenceInfo {
+            sequence_id: name.clone(),
+            length: nodes.iter().filter_map(|n| n.position.as_ref().map(|p| p.end)).max().unwrap_or(0),
+            sequence_type: SequenceType::Unknown,
             organism: None,
             assembly: None,
-        },
+        }),
+        metadata: sidecar.get("metadata").and_then(|v| serde_json::from_value::<GraphMetadata>(v.clone()).ok()).unwrap_or_else(|| GraphMetadata { node_count: nodes.len(), edge_count: edges.len(), ..Default::default() }),
         nodes,
         edges,
-        metadata: GraphMetadata::default(),
         created_at,
         updated_at,
     })

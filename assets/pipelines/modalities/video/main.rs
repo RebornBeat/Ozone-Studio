@@ -1671,7 +1671,7 @@ async fn create_graph(
             node_id: shot_node_id,
             node_type: VideoNodeType::Shot,
             label: format!("Shot {}", shot.shot_number),
-            content: format!("{:?}", shot.shot_type),
+            content: if matches!(shot.shot_type, ShotType::Unknown) { "shot (type not stated)".to_string() } else { format!("{:?}", shot.shot_type) },
             time_range: Some(TimeRange {
                 start: shot.start_time,
                 end: shot.end_time,

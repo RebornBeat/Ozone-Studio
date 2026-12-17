@@ -136,6 +136,9 @@ pub enum GaitDataSource {
     StrideIntervals { file_path: String },
 }
 
+/// The reference gait-cycle fractions a synthetic cycle's step events are placed at (not a measurement).
+const GAIT_CYCLE_CONVENTION: &str = "textbook gait-cycle percentages applied to the synthetic cycle duration; not read from any source";
+
 /// Medians over the strides of one walk.
 struct StrideTiming { strides: usize, stride: f64, stride_cv_pct: f64, stance_pct: [f64; 2], double_support_pct: f64, symmetry: f64 }
 
@@ -702,6 +705,9 @@ pub struct StepEvent {
     #[serde(deserialize_with = "crate::nan_null::maybe", default)]
     pub position_m: Option<[f64; 2]>,   // foot strike position (x,y)
     pub grf_magnitude_n: Option<f64>,   // ground reaction force at event
+    /// Set only when `time_sec` was NOT read from a source: names the convention it came from. A stated (measured) time leaves this None.
+    #[serde(default)]
+    pub time_basis: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2383,7 +2389,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     );
 
     let session_id = analysis.session_id.clone();
-    let step_times: Vec<(u64, f64)> = analysis.step_events.iter().map(|e| (e.event_id, e.time_sec)).filter(|(_, t)| t.is_finite()).collect();
+    // only a time the source STATES is stamped as `timestamp_s`; a convention-derived time carries its basis instead (never in `timestamp_s`)
+    let step_times: Vec<(u64, f64, Option<String>)> = analysis.step_events.iter().map(|e| (e.event_id, e.time_sec, e.time_basis.clone())).filter(|(_, t, _)| t.is_finite()).collect();
     let mut final_graph = KinematicsGraph {
         graph_id, project_id,
         source_description: analysis.source_description,
@@ -2404,9 +2411,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     }
     // SESSION IDENTITY and STATED TIME (2026-12-16): stamped only where the source states them
     if let Some(sid) = &session_id { for n in final_graph.nodes.iter_mut() { n.properties.insert("session_id".to_string(), serde_json::json!(sid)); } }
-    for (event_id, t) in &step_times {
+    for (event_id, t, basis) in &step_times {
         let suffix = format!("/StepEvent/{event_id}");
-        if let Some(n) = final_graph.nodes.iter_mut().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))) { n.properties.insert("timestamp_s".to_string(), serde_json::json!(t)); }
+        if let Some(n) = final_graph.nodes.iter_mut().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))) {
+            match basis {
+                None => { n.properties.insert("timestamp_s".to_string(), serde_json::json!(t)); }
+                Some(b) => { n.properties.insert("derived_by_convention".to_string(), serde_json::json!(b)); n.properties.insert("time_in_cycle_s_by_convention".to_string(), serde_json::json!(t)); }
+            }
+        }
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("kinematics create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
@@ -2733,10 +2745,10 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
 
             // Standard step events
             let step_events = vec![
-                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::HeelStrike, limb: LimbIdentifier::Right_Leg, time_sec: 0.0, percent_of_cycle: 0.0, ..Default::default() },
-                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::ToeOff, limb: LimbIdentifier::Left_Leg, time_sec: gait_cycle.duration_sec * 0.10, percent_of_cycle: 10.0, ..Default::default() },
-                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::HeelStrike, limb: LimbIdentifier::Left_Leg, time_sec: gait_cycle.duration_sec * 0.50, percent_of_cycle: 50.0, ..Default::default() },
-                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::ToeOff, limb: LimbIdentifier::Right_Leg, time_sec: gait_cycle.duration_sec * 0.62, percent_of_cycle: 62.0, ..Default::default() },
+                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::HeelStrike, limb: LimbIdentifier::Right_Leg, time_sec: 0.0, percent_of_cycle: 0.0, time_basis: Some(GAIT_CYCLE_CONVENTION.to_string()), ..Default::default() },
+                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::ToeOff, limb: LimbIdentifier::Left_Leg, time_sec: gait_cycle.duration_sec * 0.10, percent_of_cycle: 10.0, time_basis: Some(GAIT_CYCLE_CONVENTION.to_string()), ..Default::default() },
+                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::HeelStrike, limb: LimbIdentifier::Left_Leg, time_sec: gait_cycle.duration_sec * 0.50, percent_of_cycle: 50.0, time_basis: Some(GAIT_CYCLE_CONVENTION.to_string()), ..Default::default() },
+                StepEvent { event_id: executor.generate_id(), cycle_id: gait_cycle.cycle_id, event_type: StepEventType::ToeOff, limb: LimbIdentifier::Right_Leg, time_sec: gait_cycle.duration_sec * 0.62, percent_of_cycle: 62.0, time_basis: Some(GAIT_CYCLE_CONVENTION.to_string()), ..Default::default() },
             ];
 
             Ok(KinematicsModalityOutput {

@@ -2332,7 +2332,8 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
                     area_m2: Some(p.rect_area_m2 as f32),
                     bounding_box: p.axis_box.clone(),
                     tilt_angle_deg: tilt_deg,
-                    plane_type: if tilt_deg < 10.0 { PlaneType::Floor } else if tilt_deg > 80.0 { PlaneType::Wall } else { PlaneType::Unknown },
+                    // the class is a judgement (a tilt threshold is not): the measured tilt is kept and the voted `infer_plane_types_llm` names the plane, else it stays not stated
+                    plane_type: PlaneType::Unknown,
                 }
             }).collect();
             // per-plane detail ExtractedPlane has no fields for (inlier indices, share, RMS, extents) — the basis carries it

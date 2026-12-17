@@ -2858,11 +2858,11 @@ async fn create_graph(
         nodes.push(AudioGraphNode {
             node_id: seg_node_id,
             node_type: AudioNodeType::Segment,
-            label: format!("{:?}", segment.segment_type),
+            label: if matches!(segment.segment_type, SegmentType::Unknown) { "Active".to_string() } else { format!("{:?}", segment.segment_type) },
             content: segment
                 .label
                 .clone()
-                .unwrap_or_else(|| format!("{:?} segment", segment.segment_type)),
+                .unwrap_or_else(|| if matches!(segment.segment_type, SegmentType::Unknown) { "active segment (class not stated)".to_string() } else { format!("{:?} segment", segment.segment_type) }),
             time_range: Some(TimeRange {
                 start: segment.start_time,
                 end: segment.end_time,
@@ -2898,7 +2898,7 @@ async fn create_graph(
             let pid = project_id;
             let gid = graph_id;
             let nid = seg_node_id;
-            let type_name = format!("{:?}", segment.segment_type);
+            let type_name = if matches!(segment.segment_type, SegmentType::Unknown) { "Active".to_string() } else { format!("{:?}", segment.segment_type) };
             tokio::spawn(async move {
                 let client = reqwest::Client::new();
                 let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())

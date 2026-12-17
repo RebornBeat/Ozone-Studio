@@ -2964,7 +2964,7 @@ Return ONLY valid JSON:
                     "system": oc.analysis.system_name,
                     "fatal": oc.fatal,
                     "is_stable": if oc.fatal.is_none() { oc.analysis.is_stable } else { false },
-                    "stability_type": format!("{:?}", oc.analysis.stability_type),
+                    "stability_type": debug_unless_unknown(&oc.analysis.stability_type),
                     "open_loop": oc.open_loop_json,
                 }));
             }
@@ -2974,7 +2974,7 @@ Return ONLY valid JSON:
                     None => {
                         all_stable = all_stable && oc.analysis.is_stable;
                         worst = worst.max(type_rank(oc.analysis.stability_type.clone()));
-                        stab.notes.push(format!("[{}] is_stable = {} ({:?}); {}", oc.analysis.system_name, oc.analysis.is_stable, oc.analysis.stability_type, oc.analysis.notes.join(" | ")));
+                        stab.notes.push(format!("[{}] is_stable = {} ({}); {}", oc.analysis.system_name, oc.analysis.is_stable, debug_unless_unknown(&oc.analysis.stability_type).unwrap_or_else(|| "stability type not decided".to_string()), oc.analysis.notes.join(" | ")));
                     }
                     Some(f) => stab.notes.push(format!("[{}] FAILED: {}", oc.analysis.system_name, f)),
                 }

@@ -1797,8 +1797,7 @@ impl PipelineExecutor {
                     version: 1, note: "Initial graph creation".into(),
                     step_index: None, timestamp: now.clone(), change_type: ChangeType::Created,
                 }],
-                keywords: vec!["hyperspectral".into(), "spectral".into(),
-                    analysis.sensor.clone().unwrap_or_else(|| "unknown_sensor".into())],
+                keywords: { let mut k: Vec<String> = vec!["hyperspectral".into(), "spectral".into()]; if let Some(sn) = analysis.sensor.clone() { k.push(sn); } k },
                 hotness_score: 0.0,
                 ..Default::default()
             });
