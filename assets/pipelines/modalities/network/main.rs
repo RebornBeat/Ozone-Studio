@@ -34,6 +34,7 @@ mod pcap;    // 2026-12-03: native pcap / pcapng reader
 mod files;     // 2026-12-14: Nmap XML, NetFlow / IPFIX, Zeek conn.log, `ip neigh`
 #[path = "../../shared/xml.rs"]
 mod xml;
+mod links; // 2026-12-17: LLDP / CDP / traceroute link readers and topology classification
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 mod mrt;      // 2026-12-03: native MRT (RFC 6396) routing-table reader
 #[path = "../../shared/not_stated.rs"]
@@ -156,6 +157,8 @@ pub enum NetworkModalityAction {
         judge: bool,
     },
     QueryGraph { graph_id: u64, query: NetworkGraphQuery },
+    /// 2026-12-17: neighbour tables (and traceroutes) of several devices read into ONE link graph, with the topology type computed from the physical links they state (links.rs). `files` = (path, format, device the table was taken on).
+    ReadLinks { files: Vec<LinkFile>, project_id: u64 },
     /// 2026-11-27 (EDITED, compiles, unit tests pass 2026-12-14): read a generic graph file (GML / JSON / text edge list) natively — nodes with degree and
     /// component, edges with multiplicity and self-loops kept (edgelist.rs). Read-only: no graph is stored by this action.
     ReadEdgeList { path: String },
@@ -207,6 +210,8 @@ pub enum NetworkDataSource {
     MultiSource { sources: Vec<NetworkDataSource>, merge_strategy: MergeStrategy },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkFile { pub path: String, pub format: String, #[serde(default)] pub device: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum LinkType { Ethernet, WiFi, Loopback, PPP, VLAN, Custom(String) }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3079,6 +3084,49 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
     NetworkModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
 }
 
+/// Several devices' link evidence → one graph: a node per device or hop, a link edge per stated adjacency (ports and source file on the edge), the topology type on the root and in the returned analysis.
+async fn read_links(executor: &PipelineExecutor, files: &[LinkFile], project_id: u64) -> NetworkModalityOutput {
+    let fail = |e: String| NetworkModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let mut all: Vec<(String, links::Link)> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for f in files {
+        let text = match std::fs::read_to_string(&f.path) { Ok(t) => t, Err(e) => { notes.push(format!("{}: {e}", f.path)); continue; } };
+        match links::read(&text, &f.format, f.device.as_deref()) {
+            Ok((ls, n)) => { notes.extend(n.into_iter().map(|x| format!("{}: {x}", f.path))); all.extend(ls.into_iter().map(|l| (f.path.clone(), l))); }
+            Err(e) => notes.push(format!("{}: {e}", f.path)),
+        }
+    }
+    if all.is_empty() { return fail(format!("no link was read from {} file(s): {}", files.len(), notes.join("; "))); }
+    let only: Vec<links::Link> = all.iter().map(|(_, l)| l.clone()).collect();
+    let (kind, basis) = links::classify(&only);
+    let topology = kind.and_then(|k| serde_json::from_value::<TopologyType>(serde_json::json!(k)).ok()).unwrap_or(TopologyType::Unknown);
+    let mut nodes: Vec<NetworkGraphNode> = vec![NetworkGraphNode { node_id: 1, node_type: NetworkNodeType::NetworkScene, content: format!("Link graph from {} file(s); topology: {} ({basis})", files.len(), kind.unwrap_or("not decided")), version: 1, ..Default::default() }];
+    let mut edges: Vec<NetworkGraphEdge> = Vec::new();
+    let mut ids: std::collections::BTreeMap<String, u64> = Default::default();
+    for (path, l) in &all {
+        for name in [&l.a, &l.b] {
+            if !ids.contains_key(name) {
+                let id = nodes.len() as u64 + 1;
+                nodes.push(NetworkGraphNode { node_id: id, node_type: if l.physical { NetworkNodeType::SwitchNode } else { NetworkNodeType::RouterNode }, content: name.clone(), version: 1, ..Default::default() });
+                edges.push(NetworkGraphEdge { edge_id: edges.len() as u64 + 1, from_node: 1, to_node: id, edge_type: NetworkEdgeType::Contains, weight: 1.0, version: 1, ..Default::default() });
+                ids.insert(name.clone(), id);
+            }
+        }
+        let mut properties = HashMap::new();
+        properties.insert("source_file".to_string(), serde_json::json!(path));
+        properties.insert("local_port".to_string(), serde_json::json!(l.a_port));
+        properties.insert("remote_port".to_string(), serde_json::json!(l.b_port));
+        properties.insert("evidence".to_string(), serde_json::json!(if l.physical { "neighbour table" } else { "consecutive traceroute hops" }));
+        edges.push(NetworkGraphEdge { edge_id: edges.len() as u64 + 1, from_node: ids[&l.a], to_node: ids[&l.b], edge_type: if l.physical { NetworkEdgeType::ConnectedViaSwitch } else { NetworkEdgeType::RoutedThrough }, weight: 1.0, version: 1, properties, ..Default::default() });
+    }
+    let mut graph = NetworkGraph { graph_id: executor.generate_id(), project_id, source_description: format!("links from {} file(s)", files.len()), nodes, edges, root_node_id: 1, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_network_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    let analysis = NetworkAnalysisResult { topology_type: topology, processing_notes: notes.clone(), ..Default::default() };
+    NetworkModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), analysis: Some(analysis), query_result: Some(serde_json::json!({ "topology_type": kind, "basis": basis, "notes": notes })), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
 async fn persist_network_graph(graph: &mut NetworkGraph) -> Result<(), String> {
     let keywords: Vec<String> = {
         let mut k: Vec<String> = graph.nodes.iter()
@@ -3518,6 +3566,8 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
 
             Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), anomalies: Some(anomalies), ..Default::default() })
         }
+
+        NetworkModalityAction::ReadLinks { files, project_id } => Ok(read_links(&executor, &files, project_id).await),
 
         NetworkModalityAction::SegmentNetwork { graph_id, method, judge } => {
             let graph = executor.load_graph(graph_id)?;
