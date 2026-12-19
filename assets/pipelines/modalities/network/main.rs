@@ -2071,7 +2071,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: NetworkAnalysi
     // 2026-12-17: these two lists have node types of their own
     supplied_records::typed(&[("as_paths", "ASPathNode"), ("network_segments", "NetworkSegmentNode")]);
     let supplied = supplied_records::records(&analysis, &["resilience_metrics", "processing_notes", "as_paths", "network_segments", "overlay_networks", "wireless_aps", "capture_timestamp", "capture_duration_sec", "total_bytes_captured"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<NetworkGraphNode> = Vec::new();
     let mut edges: Vec<NetworkGraphEdge> = Vec::new();
@@ -2199,7 +2205,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: NetworkAnalysi
         let primary_ip = host.ip_addresses.first().cloned().unwrap_or_default();
         nodes.push(NetworkGraphNode {
             node_id: hnid, node_type: NetworkNodeType::HostNode,
-            content: format!("Host {}/{}: {} [{}] ports={} os={:?}", not_stated::shown(&host.host_type), not_stated::shown(&host.criticality), primary_ip, host.hostname.as_deref().unwrap_or("?"), host.open_ports.len(), host.os_guess.as_ref().map(|o| o.os_family.as_str()).unwrap_or("?")),
+            content: format!("Host {}/{}: {} [{}] ports={} os={:?}", shown_type(&host.host_type, run_judge), not_stated::shown(&host.criticality), primary_ip, host.hostname.as_deref().unwrap_or("?"), host.open_ports.len(), host.os_guess.as_ref().map(|o| o.os_family.as_str()).unwrap_or("?")),
             ip_address: Some(primary_ip.clone()),
             host_type: (if not_stated::is_stated(&host.host_type) { Some(format!("{:?}",host.host_type)) } else { None }),
             criticality: (if not_stated::is_stated(&host.criticality) { Some(format!("{:?}",host.criticality)) } else { None }),
@@ -2696,6 +2702,10 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: NetworkAnalysi
             }
         }
     }
+    // 2026-12-19 (master prompt 0.13 B): the security-zone nodes the model proposes (each voted) are made in this block, as before (HOOK 2 below is shown them), but under
+    // shadow ids (`graph_enrich::SHADOW_BASE`). Numbered inside the build they would shift the ids of the supplied records in the judged build — the judged pass could then
+    // not line its nodes up with the stored graph. At the end of the build they are numbered after every structural node, and every edge that names one follows.
+    let mut judged_zones: Vec<NetworkGraphNode> = Vec::new();
     if run_judge && !analysis.subnets.is_empty() {
         let in_stated_zone: std::collections::HashSet<u64> = analysis.security_zones.iter().flat_map(|z| z.subnet_ids.iter().copied()).collect();
         let mut proposed_zone_nid: HashMap<String, u64> = HashMap::new();
@@ -2706,13 +2716,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: NetworkAnalysi
             let znid = match proposed_zone_nid.get(&key) {
                 Some(&z) => z,
                 None => {
-                    let z = node_id;
-                    node_id += 1;
-                    nodes.push(NetworkGraphNode {
+                    let index = judged_zones.len();
+                    let z = graph_enrich::SHADOW_BASE + index as u64;
+                    judged_zones.push(NetworkGraphNode {
                         node_id: z, node_type: NetworkNodeType::SecurityZoneNode,
                         content: format!("Zone: {} [{:?}] (model-proposed, voted)", zone_name.trim(), trust),
                         is_internal: Some(matches!(trust, TrustLevel::Internal | TrustLevel::Trusted)),
-                        materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Zone/proposed-{}", project_id, graph_id, proposed_zone_nid.len())),
+                        materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Zone/proposed-{}", project_id, graph_id, index)),
                         provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                         keywords: vec!["security-zone".into(), "model-proposed".into(), key.clone(), format!("{:?}", trust).to_lowercase()],
                         hotness_score: 0.0, ..Default::default()
@@ -2739,9 +2749,12 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: NetworkAnalysi
     // ── HOOK 2: OnInferRelationships ──
     // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
     // this block makes.
-    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
+    // 2026-12-19 (master prompt 0.13 B): the security-zone nodes made under shadow ids are part of what HOOK 2 is shown, as they were when they were numbered inside the build
+    let mut hook_nodes = nodes.clone();
+    hook_nodes.extend(judged_zones.iter().cloned());
+    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&hook_nodes).await } else { Default::default() };
     let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
-    let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+    let valid: std::collections::HashSet<u64> = hook_nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
         if valid.contains(&from) && valid.contains(&to) && from != to {
             edges.push(NetworkGraphEdge {
@@ -2764,24 +2777,43 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: NetworkAnalysi
         }
     }
 
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
     let mut final_graph = NetworkGraph {
         graph_id, project_id, source_description: analysis.source_description,
         nodes, edges, root_node_id: root_id,
-        state: GraphStateType::SemanticEnriched,
-        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+        state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
         created_at: now.clone(), updated_at: now.clone(), version: 1,
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
-        version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+        version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
+    }
+    // 2026-12-19 (master prompt 0.13 B): the security-zone nodes are numbered HERE, after every structural node (also the supplied records just drawn, which number theirs
+    // after the greatest id), so they never shift the id of a node the structural build makes and the judged pass lines its nodes up with the stored graph. Every edge end
+    // that named a shadow id follows its node.
+    if !judged_zones.is_empty() {
+        let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        let mut follows: HashMap<u64, u64> = HashMap::new();
+        for n in &mut judged_zones {
+            follows.insert(n.node_id, next_node);
+            n.node_id = next_node;
+            next_node += 1;
+        }
+        for e in &mut final_graph.edges {
+            if let Some(&id) = follows.get(&e.from_node) { e.from_node = id; }
+            if let Some(&id) = follows.get(&e.to_node) { e.to_node = id; }
+        }
+        final_graph.nodes.append(&mut judged_zones);
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("network create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
