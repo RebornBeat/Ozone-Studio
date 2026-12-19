@@ -1704,6 +1704,11 @@ async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -
 
 async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, run_judge: bool, into_graph_id: Option<u64>) -> GeoModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
     let mut analysis = analysis;
     if run_judge {
         let _ = judge::fill_unknown_field("geospatial:location_type_fill", &mut analysis.locations, "location_type", &["Building", "Intersection", "POI", "Airport", "Port", "RailStation", "BusStop", "Hospital", "School", "Government", "Emergency", "Industrial", "Residential", "Park", "Forest", "Beach", "Mountain", "Lake", "River", "Antenna", "Tower", "Sensor", "Vehicle", "Person", "Asset"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
@@ -1716,7 +1721,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("boundaries", "BoundaryNode"), ("raster_layers", "RasterLayerNode")]);
     let supplied = supplied_records::records(&analysis, &["netcdf", "acquisition_date", "boundaries", "connectivity_graph", "data_sources", "raster_layers", "feature_count", "processing_notes"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<GeoGraphNode> = Vec::new();
     let mut edges: Vec<GeoGraphEdge> = Vec::new();
@@ -1751,7 +1757,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         nodes.push(GeoGraphNode {
             node_id: rid, node_type: GeoNodeType::RegionNode,
             content: format!("Region [{}]: {} area={:.2}km² pop={:?}",
-                r.name.as_deref().unwrap_or("unnamed"), rtype.as_deref().unwrap_or("type not stated"), r.area_km2, r.population),
+                r.name.as_deref().unwrap_or("unnamed"), rtype.as_deref().unwrap_or(if run_judge { "type not stated" } else { graph_enrich::PENDING_LABEL }), r.area_km2, r.population),
             bounding_box: Some(GeoBoundingBox {
                 min_lon: r.polygon.exterior.iter().map(|p| p.lon).fold(f64::INFINITY, f64::min),
                 min_lat: r.polygon.exterior.iter().map(|p| p.lat).fold(f64::INFINITY, f64::min),
@@ -1768,7 +1774,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw: Vec<String> = vec!["region".into()]; if let Some(t) = &rtype { kw.push(t.to_lowercase()); } if let Some(ref name) = r.name { kw.push(name.to_lowercase()); } kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("geographic region:{} type: {}", r.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), rtype.as_deref().unwrap_or("not stated"))),   // 2026-12-16: an unnamed region is not named "unknown"
+            embedding_hint: Some(format!("geographic region:{} type: {}", r.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), rtype.as_deref().unwrap_or(if run_judge { "not stated" } else { graph_enrich::PENDING_LABEL }))),   // 2026-12-16: an unnamed region is not named "unknown"
             // 2026-11-27: the FULL polygon (exterior + holes, GeoJSON) is kept on the node — the graph used to keep only a bbox + centroid (geometry stripped)
             attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "Polygon", "coordinates": std::iter::once(&r.polygon.exterior).chain(r.polygon.holes.iter()).map(|ring| ring.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()).collect::<Vec<_>>()}))]),
             ..Default::default()
@@ -1856,7 +1862,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let rn_id = node_id;
         nodes.push(GeoGraphNode {
             node_id: rn_id, node_type: GeoNodeType::RouteNode,
-            content: format!("Route [{}]: {:?} len={:.0}m speed={:?}kmh class={:?}", not_stated::shown(&r.route_type), r.name.as_deref().unwrap_or("unnamed"), r.length_m, r.speed_kmh, r.road_class),
+            content: format!("Route [{}]: {:?} len={:.0}m speed={:?}kmh class={:?}", shown_type(&r.route_type, run_judge), r.name.as_deref().unwrap_or("unnamed"), r.length_m, r.speed_kmh, r.road_class),
             length_m: Some(r.length_m),
             route_type: (if not_stated::is_stated(&r.route_type) { Some(format!("{:?}",r.route_type)) } else { None }),
             name: r.name.clone(),
@@ -1895,7 +1901,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let lid = node_id;
         nodes.push(GeoGraphNode {
             node_id: lid, node_type: GeoNodeType::LocationNode,
-            content: format!("Location [{}]: {:?} ({:.5},{:.5}) acc={:?}m", not_stated::shown(&loc.location_type), loc.name.as_deref().unwrap_or("unnamed"), loc.point.lat, loc.point.lon, loc.accuracy_m),
+            content: format!("Location [{}]: {:?} ({:.5},{:.5}) acc={:?}m", shown_type(&loc.location_type, run_judge), loc.name.as_deref().unwrap_or("unnamed"), loc.point.lat, loc.point.lon, loc.accuracy_m),
             point: Some(loc.point.clone()),
             elevation_m: loc.elevation_m,
             name: loc.name.clone(),
@@ -1903,7 +1909,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw: Vec<String> = vec!["location".into()]; if not_stated::is_stated(&loc.location_type) { kw.push(format!("{:?}",loc.location_type).to_lowercase()); }; if let Some(ref n) = loc.name { kw.push(n.to_lowercase()); } kw },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("location:{} type: {} at ({:.4},{:.4})", loc.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), not_stated::shown(&loc.location_type), loc.point.lat, loc.point.lon)),   // 2026-12-16: an unnamed location is not named "unknown"
+            embedding_hint: Some(format!("location:{} type: {} at ({:.4},{:.4})", loc.name.as_deref().filter(|n| !not_stated::is_unknown_label(n)).map(|n| format!(" {n}")).unwrap_or_default(), shown_type(&loc.location_type, run_judge), loc.point.lat, loc.point.lon)),   // 2026-12-16: an unnamed location is not named "unknown"
             timestamp: loc.timestamp,
             ..Default::default()
         });
@@ -2122,7 +2128,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let fid = node_id;
         nodes.push(GeoGraphNode {
             node_id: fid, node_type: GeoNodeType::FloodZoneNode,
-            content: format!("FloodZone [{}]: risk={:?} return={:?}yr area={:.2}km²", not_stated::shown(&fz.zone_type), fz.risk_level, fz.return_period_years, fz.polygon.area_m2 / 1e6),
+            content: format!("FloodZone [{}]: risk={:?} return={:?}yr area={:.2}km²", shown_type(&fz.zone_type, run_judge), fz.risk_level, fz.return_period_years, fz.polygon.area_m2 / 1e6),
             area_km2: Some(fz.polygon.area_m2 / 1e6),
             materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/FloodZone/{}", project_id, graph_id, fz.zone_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2439,7 +2445,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
     for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
-    let mut final_graph = GeoGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
+    let mut final_graph = GeoGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
     }
@@ -2462,6 +2468,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         };
     } else if let Err(e) = persist_geo_graph(&mut final_graph).await {
         eprintln!("geospatial persist: graph built but ZSEI persistence failed: {e}");
+        // 2026-12-19 (master prompt 0.14: no fake success): the failure reaches the output's save_error, as every other crate's does (it was only printed)
+        save_errors.push(format!("persist: {e}"));
     }
     GeoModalityOutput { success: true, graph_id: Some(final_graph.graph_id), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
 }
