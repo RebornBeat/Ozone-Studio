@@ -19,6 +19,11 @@
 //! intent/branch capture lists (branches discovered mid-walk and not yet expanded ARE kept: `walk_expansion`) — steps reach the AMT through its container id and the
 //! span-out context, and `on_step_complete` alignment reviews degrade to the captured
 //! graph state. The checkpoint file is the record; nothing is capped or truncated.
+//!
+//! 2026-12-18 (master prompt 0.13 C): the BRANCH ARCHIVE IS RESTORED. A checkpoint now carries the branches a unanimous judge set aside, each with its
+//! details (`set_aside_branches`), and the branches already restored (`restored_branches`). A checkpoint written before they existed loads with none, and
+//! the archive is then rebuilt from the AMT root's own metadata, where `apply_branch_quality` keeps a copy. The intent / branch capture lists themselves
+//! are still not restored.
 
 use super::*;
 use std::path::PathBuf;
@@ -56,6 +61,14 @@ pub struct RunCheckpoint {
     /// AMT branches discovered mid-walk and not yet expanded into steps (`walk_expansion.rs`); older checkpoints default to empty
     #[serde(default)]
     pub walk_expansion: Vec<serde_json::Value>,
+    /// AMT branches set aside from the active plan, each whole with its details (2026-12-18, master prompt 0.13 C). A resumed walk still shows them to the planner as
+    /// set aside and restores them by itself when a later pass discovers them again. Private: the capture types are private to the orchestrator. Older checkpoints
+    /// default to empty; the resume then rebuilds the list from the AMT root's own metadata.
+    #[serde(default)]
+    set_aside_branches: Vec<(BranchCapture, Vec<DetailCapture>)>,
+    /// (branch, intent) keys that were set aside and then rediscovered in this walk: never nominated for setting aside again. Older checkpoints default to empty.
+    #[serde(default)]
+    restored_branches: std::collections::HashSet<(String, String)>,
     pub attached_file_contents: HashMap<String, String>,
     pub tokens_used_so_far: u32,
     pub completed_steps: Vec<CheckpointStep>,
@@ -105,6 +118,8 @@ impl PromptOrchestrator {
             tool_manifest: state.tool_manifest.clone(),
             missing_capabilities: state.missing_capabilities.clone(),
             walk_expansion: state.walk_expansion.clone(),
+            set_aside_branches: state.set_aside_branches.clone(),
+            restored_branches: state.restored_branches.clone(),
             attached_file_contents: state.attached_file_contents.clone(),
             tokens_used_so_far: state.tokens_used_so_far,
             completed_steps: state
@@ -293,6 +308,14 @@ impl PromptOrchestrator {
         state.tool_manifest = cp.tool_manifest.clone();
         state.missing_capabilities = cp.missing_capabilities.clone();
         state.walk_expansion = cp.walk_expansion.clone();
+        // 2026-12-18 (master prompt 0.13 C): the branches set aside from the plan and the keys that stop them being nominated again travel in the checkpoint. A checkpoint
+        // older than that has none, and the list is then rebuilt from the AMT root's own metadata (nothing is deleted from a plan).
+        state.set_aside_branches = cp.set_aside_branches.clone();
+        state.restored_branches = cp.restored_branches.clone();
+        let rebuilt = self.restore_set_aside_from_amt_root(&mut state).await;
+        if rebuilt > 0 {
+            tracing::info!(task_id, rebuilt, "resumed walk: set-aside AMT branches rebuilt from the AMT root's metadata");
+        }
         state.attached_file_contents = cp.attached_file_contents.clone();
         state.tokens_used_so_far = cp.tokens_used_so_far;
         for st in &cp.completed_steps {
@@ -448,5 +471,133 @@ impl PromptOrchestrator {
         super::amt::record_intent_event(state, "resume_resimulated", applied.clone());
         tracing::info!(failed_step, applied = %applied, "resume: failure-aware re-simulation applied");
         Ok(())
+    }
+}
+
+impl PromptOrchestrator {
+    /// 2026-12-18 (master prompt 0.13 C). A checkpoint written before set-aside branches were stored carries none. They are never deleted: the AMT root's own
+    /// metadata holds each one whole (`amt.rs`, `set_aside_branches`). This rebuilds the walk's list from it, so the planner is shown what was set aside and a
+    /// branch discovered again is restored with its details. Returns how many were rebuilt; 0 when there is nothing to rebuild.
+    pub(crate) async fn restore_set_aside_from_amt_root(&self, state: &mut OrchestrationState) -> usize {
+        if !state.set_aside_branches.is_empty() {
+            return 0;
+        }
+        let Some(container_id) = state.amt_container_id else { return 0 };
+        let Ok(Some(container)) = self.store.get_container(container_id).await else { return 0 };
+        let Some(path) = container["local_state"]["storage"]["object_store_path"].as_str().filter(|p| !p.is_empty()) else { return 0 };
+        let base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| self.data_dir.clone());
+        let Ok(text) = tokio::fs::read_to_string(std::path::Path::new(&base).join(path)).await else { return 0 };
+        let Ok(root) = serde_json::from_str::<AMTNode>(&text) else { return 0 };
+        let rebuilt = set_aside_from_root_metadata(root.metadata.get("set_aside_branches").map(String::as_str));
+        let n = rebuilt.len();
+        state.set_aside_branches = rebuilt;
+        n
+    }
+}
+
+/// The AMT root's `set_aside_branches` metadata (a JSON array `amt.rs` writes when the tree is built) back into whole captures with their details. Each entry states
+/// the branch, its intent, its sentences, chunks and methodology ids, and every detail it owns.
+pub(crate) fn set_aside_from_root_metadata(raw: Option<&str>) -> Vec<(BranchCapture, Vec<DetailCapture>)> {
+    let Some(raw) = raw else { return Vec::new() };
+    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else { return Vec::new() };
+    let u32s = |v: &serde_json::Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect::<Vec<u32>>()).unwrap_or_default();
+    let strs = |v: &serde_json::Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect::<Vec<String>>()).unwrap_or_default();
+    entries.into_iter().filter_map(|e| {
+        let branch = e["branch"].as_str()?.to_string();
+        let intent = e["intent"].as_str().unwrap_or_default().to_string();
+        let details = e["details"].as_array().map(|ds| ds.iter().map(|d| DetailCapture {
+            content: d["content"].as_str().unwrap_or_default().to_string(),
+            detail_type: d["type"].as_str().unwrap_or_default().to_string(),
+            parent_branch: branch.clone(),
+            parent_intent: intent.clone(),
+            source_chunk_indices: u32s(&d["chunks"]),
+            source_sentences: Vec::new(),
+            node_id: 0,
+        }).collect()).unwrap_or_default();
+        Some((BranchCapture {
+            source_methodology_ids: e["methodology_ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default(),
+            source_chunk_indices: u32s(&e["chunks"]),
+            source_sentences: strs(&e["sentences"]),
+            branch,
+            parent_intent: intent,
+            node_id: 0,
+        }, details))
+    }).collect()
+}
+
+#[cfg(test)]
+mod set_aside_checkpoint_tests {
+    use super::*;
+
+    /// The two fields `RunCheckpoint` carries for 0.13 C, declared here exactly as there, apart from the rest of a run (so the round trip needs no walk).
+    #[derive(Serialize, Deserialize)]
+    struct SetAsideFields {
+        #[serde(default)]
+        set_aside_branches: Vec<(BranchCapture, Vec<DetailCapture>)>,
+        #[serde(default)]
+        restored_branches: std::collections::HashSet<(String, String)>,
+    }
+
+    fn branch(name: &str) -> BranchCapture {
+        BranchCapture { branch: name.into(), parent_intent: "build the gearbox".into(), source_methodology_ids: vec![7, 9], source_chunk_indices: vec![0, 2], source_sentences: vec!["the gearbox needs a casing".into()], node_id: 41 }
+    }
+    fn detail(content: &str, parent: &str) -> DetailCapture {
+        DetailCapture { content: content.into(), detail_type: "constraint".into(), parent_branch: parent.into(), parent_intent: "build the gearbox".into(), source_chunk_indices: vec![2], source_sentences: vec![], node_id: 42 }
+    }
+
+    #[test]
+    fn a_checkpoint_written_before_set_asides_existed_loads_with_none() {
+        let f: SetAsideFields = serde_json::from_str("{}").unwrap();
+        assert!(f.set_aside_branches.is_empty());
+        assert!(f.restored_branches.is_empty());
+    }
+
+    /// pause → resume: the set-aside branches come back whole, each with its own details, and so do the keys that stop them being nominated again
+    #[test]
+    fn set_aside_branches_survive_a_checkpoint_whole_with_their_details() {
+        let before = SetAsideFields {
+            set_aside_branches: vec![(branch("casing"), vec![detail("must be aluminium", "casing"), detail("must clear the shaft", "casing")]), (branch("gasket"), vec![])],
+            restored_branches: [("gasket".to_string(), "build the gearbox".to_string())].into_iter().collect(),
+        };
+        let after: SetAsideFields = serde_json::from_str(&serde_json::to_string(&before).unwrap()).unwrap();
+        assert_eq!(after.set_aside_branches.len(), 2);
+        assert_eq!(after.set_aside_branches[0].0.branch, "casing");
+        assert_eq!(after.set_aside_branches[0].0.source_methodology_ids, vec![7, 9]);
+        let mut contents: Vec<&str> = after.set_aside_branches[0].1.iter().map(|d| d.content.as_str()).collect();
+        contents.sort();
+        assert_eq!(contents, vec!["must be aluminium", "must clear the shaft"]);
+        assert!(after.restored_branches.contains(&("gasket".to_string(), "build the gearbox".to_string())));
+    }
+
+    /// resume of a walk whose checkpoint predates the fields: the list is rebuilt from what the AMT root states
+    #[test]
+    fn an_older_checkpoint_is_rebuilt_from_the_amt_root_metadata() {
+        let archived = serde_json::json!([{ "branch": "casing", "intent": "build the gearbox", "sentences": ["the gearbox needs a casing"], "chunks": [0, 2], "methodology_ids": [7], "details": [{ "type": "constraint", "content": "must be aluminium", "chunks": [2] }] }]).to_string();
+        let rebuilt = set_aside_from_root_metadata(Some(&archived));
+        assert_eq!(rebuilt.len(), 1);
+        assert_eq!(rebuilt[0].0.branch, "casing");
+        assert_eq!(rebuilt[0].0.parent_intent, "build the gearbox");
+        assert_eq!(rebuilt[0].0.source_chunk_indices, vec![0, 2]);
+        assert_eq!(rebuilt[0].1.len(), 1);
+        assert_eq!(rebuilt[0].1[0].content, "must be aluminium");
+        assert_eq!(rebuilt[0].1[0].parent_branch, "casing");
+        assert!(set_aside_from_root_metadata(None).is_empty());
+        assert!(set_aside_from_root_metadata(Some("not json")).is_empty());
+    }
+
+    /// rediscover: a set-aside branch that is active again comes back with its details and is never nominated again; one that is not stays set aside, whole
+    #[test]
+    fn a_rediscovered_set_aside_branch_is_restored_with_its_details() {
+        let mut set_aside = vec![(branch("casing"), vec![detail("must be aluminium", "casing")]), (branch("gasket"), vec![detail("must seal", "gasket")])];
+        let mut restored = std::collections::HashSet::new();
+        let mut details = Vec::new();
+        let back = PromptOrchestrator::restore_set_asides_into(&[branch("casing")], &mut set_aside, &mut restored, &mut details);
+        assert_eq!(back.iter().map(|b| b.branch.as_str()).collect::<Vec<_>>(), vec!["casing"]);
+        assert_eq!(set_aside.len(), 1);
+        assert_eq!(set_aside[0].0.branch, "gasket");
+        assert_eq!(set_aside[0].1.len(), 1, "what stays set aside keeps its details");
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].content, "must be aluminium");
+        assert_eq!(restored.len(), 1);
     }
 }

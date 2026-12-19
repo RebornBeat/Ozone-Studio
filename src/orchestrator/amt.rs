@@ -4097,28 +4097,43 @@ Return ONLY valid JSON with a single one-word answer:
         }).collect()
     }
 
+    /// 2026-12-18 (master prompt 0.13 C): the restore half of `apply_branch_quality`, kept apart from the judging so it can be tested without a model. A branch
+    /// that was set aside and is active again is wanted after all: its details come back with it and it is never nominated for setting aside again in this walk.
+    /// Nothing is deleted either way: what is not active again stays set aside, whole. Returns the branches that came back.
+    pub(crate) fn restore_set_asides_into(
+        branch_captures: &[BranchCapture],
+        set_aside: &mut Vec<(BranchCapture, Vec<DetailCapture>)>,
+        restored: &mut HashSet<(String, String)>,
+        details: &mut Vec<DetailCapture>,
+    ) -> Vec<BranchCapture> {
+        let active: HashSet<(String, String)> = branch_captures
+            .iter()
+            .map(|bc| (norm_intent_key(&bc.branch), norm_intent_key(&bc.parent_intent)))
+            .collect();
+        let (rediscovered, still_aside): (Vec<_>, Vec<_>) = std::mem::take(set_aside)
+            .into_iter()
+            .partition(|(bc, _)| active.contains(&(norm_intent_key(&bc.branch), norm_intent_key(&bc.parent_intent))));
+        *set_aside = still_aside;
+        let mut back: Vec<BranchCapture> = Vec::new();
+        for (bc, mine) in rediscovered {
+            restored.insert((norm_intent_key(&bc.branch), norm_intent_key(&bc.parent_intent)));
+            for d in mine {
+                if !details.iter().any(|x| x.content == d.content && x.parent_branch == d.parent_branch && x.parent_intent == d.parent_intent) {
+                    details.push(d);
+                }
+            }
+            back.push(bc);
+        }
+        back
+    }
+
     async fn apply_branch_quality(
         &self,
         state: &mut OrchestrationState,
         qualities: &[BranchQuality],
     ) {
         // A branch that was set aside and has been discovered again is wanted after all: its details come back with it, and it is not nominated again.
-        let active: HashSet<(String, String)> = state
-            .branch_captures
-            .iter()
-            .map(|bc| (norm_intent_key(&bc.branch), norm_intent_key(&bc.parent_intent)))
-            .collect();
-        let (rediscovered, still_aside): (Vec<_>, Vec<_>) = std::mem::take(&mut state.set_aside_branches)
-            .into_iter()
-            .partition(|(bc, _)| active.contains(&(norm_intent_key(&bc.branch), norm_intent_key(&bc.parent_intent))));
-        state.set_aside_branches = still_aside;
-        for (bc, details) in rediscovered {
-            state.restored_branches.insert((norm_intent_key(&bc.branch), norm_intent_key(&bc.parent_intent)));
-            for d in details {
-                if !state.detail_captures.iter().any(|x| x.content == d.content && x.parent_branch == d.parent_branch && x.parent_intent == d.parent_intent) {
-                    state.detail_captures.push(d);
-                }
-            }
+        for bc in Self::restore_set_asides_into(&state.branch_captures, &mut state.set_aside_branches, &mut state.restored_branches, &mut state.detail_captures) {
             record_intent_event(state, "branch_restored", serde_json::json!({ "branch": bc.branch, "parent": bc.parent_intent }));
         }
 
