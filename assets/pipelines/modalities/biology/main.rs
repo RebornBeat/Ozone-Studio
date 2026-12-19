@@ -54,6 +54,8 @@ mod semantic_relations;
 mod k_validation; // E10: the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // E10: yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -92,6 +94,13 @@ pub enum BiologyModalityAction {
         analysis: BiologyAnalysisResult,
         project_id: u64,
         /// 2026-12-16: ask the model for pathway-pathway and disease-pathway relations (each voted on); default false: no model call is made
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass rebuilds the graph with the
+    /// judge on under the same id and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -2768,7 +2777,41 @@ async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// 2026-12-18 (master prompt 0.13 B, extended to every judged pipeline): `CreateGraph` in two passes. With the judge off this entry builds the STRUCTURAL graph (no model
+/// call) and keeps the creation's own input beside the graph, so the host's enrichment worker can ask for the judged pass (`EnrichGraph`). With the judge on nothing changes.
 async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResult, project_id: u64, run_judge: bool) -> BiologyModalityOutput {
+    let mut out = create_graph_into(executor, analysis, project_id, run_judge, None).await;
+    if let Some(e) = graph_enrich::after_creation("biology", out.success, out.graph_id, run_judge) {
+        out.save_error = Some(match out.save_error.take() { Some(s) => format!("{s}; {e}"), None => e });
+    }
+    out
+}
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. It reads the input the structural creation kept, runs this crate's own build with the judge on
+/// (nothing committed on the way), and `graph_enrich::finish` merges the rebuilt graph into the stored one under the same id. A vote that cannot be obtained is asked again
+/// by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
+async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<BiologyModalityOutput, String> {
+    let pending = graph_enrich::read_pending("biology", graph_id)?;
+    if !judge {
+        return Ok(BiologyModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
+    }
+    let BiologyModalityAction::CreateGraph { analysis, project_id, .. } = serde_json::from_value::<BiologyModalityAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a BiologyModalityAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    graph_enrich::set_replaying(true);
+    let out = create_graph_into(executor, analysis, project_id, true, Some(graph_id)).await;
+    graph_enrich::set_replaying(false);
+    if out.success {
+        if let Err(e) = graph_enrich::drop_pending("biology", graph_id) {
+            eprintln!("graph_enrich: {e}");
+        }
+    }
+    Ok(out)
+}
+
+async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysisResult, project_id: u64, run_judge: bool, into_graph_id: Option<u64>) -> BiologyModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
     if run_judge {
@@ -2847,7 +2890,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             let rid = root_id;
             tokio::spawn(async move {
                 let client = reqwest::Client::new();
-                let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                     .json(&serde_json::json!({
                         "project_id": pid_,
                         "modality": "biology",
@@ -3415,7 +3458,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
     }
 
     // ── HOOK 2: OnInferRelationships ──
-    let (inferred, zs_sem) = executor.infer_semantic_relationships_validated(&nodes).await;
+    // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
+    // this block makes.
+    let (inferred, zs_sem) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
     let zs_accepted = zs_sem.accepted;
     let zs_rejected = zs_sem.rejected;
     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
@@ -3443,7 +3488,20 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         eprintln!("biology save_graph failed: file=assets/pipelines/modalities/biology/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));
     }
-    if let Err(e) = persist_biology_graph(&mut final_graph).await {
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
+    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    if let Some(existing) = into_graph_id {
+        let built_as = final_graph.graph_id;
+        final_graph.graph_id = existing;
+        let judged = match serde_json::to_value(&final_graph) {
+            Ok(rebuilt) => graph_enrich::finish("biology", existing, built_as, &rebuilt, |q| async move { zsei_query(q).await }).await,
+            Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
+        };
+        return match judged {
+            Ok(_) => BiologyModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() },
+            Err(e) => BiologyModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
+        };
+    } else if let Err(e) = persist_biology_graph(&mut final_graph).await {
         eprintln!("biology persist: graph built but ZSEI persistence failed: {e}");
         save_errors.push(format!("persist: {e}"));
     }
@@ -3534,6 +3592,8 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
         BiologyModalityAction::CreateGraph { analysis, project_id, judge } => {
             Ok(create_graph(&executor, analysis, project_id, judge).await)
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        BiologyModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
         BiologyModalityAction::UpdateGraph { graph_id, updates, project_id } => {
             let mut graph = executor.load_graph(graph_id)?;
@@ -4061,6 +4121,7 @@ fn main() {
     // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: biology --input '<json>'"); std::process::exit(1); }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
     // PipelineInput envelope {"data": {...}, "context": {...}} — unwrap
     // `data` when present (the text/math contract), else parse the payload
