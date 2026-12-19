@@ -2092,15 +2092,31 @@ async fn create_graph_into(
         }
     }
 
-    // 2026-12-19 (master prompt 0.13 B): the species nodes a judged YES makes are collected here and made after every structural node (below, after the georeferenced
-    // locations). A node made inside this block would take an id before the supplied records and the locations, which number theirs after the greatest id, and so
-    // shift their ids in the judged build — the judged pass could then not line its nodes up with the stored graph.
-    let mut judged_species: Vec<(u64, String, serde_json::Value)> = Vec::new();
+    // 2026-12-19 (master prompt 0.13 B): the species nodes a judged YES makes. They are made in this block, as before (HOOK 2 below is shown them), but under shadow ids
+    // (`graph_enrich::SHADOW_BASE`). Numbered inside the build they would take ids before the supplied records and the georeferenced locations, which number theirs after
+    // the greatest id, and so shift their ids in the judged build — the judged pass could then not line its nodes up with the stored graph. At the end of the build
+    // they are numbered after every structural node, and every edge that names one follows.
+    let mut judged_species: Vec<SonarGraphNode> = Vec::new();
     // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
     {
         let by = |nodes: &Vec<SonarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
-        // (2026-12-19: the one-node-per-path helper and the link helper that stood here served only the species node; that node is now made after every structural
-        // node, with the same fields and the same edges)
+        // one node per path: an existing one is reused, a new one hangs under the root (2026-12-19: a new one is made under a shadow id and kept in `judged_species`)
+        let node = |nodes: &mut Vec<SonarGraphNode>, edges: &mut Vec<SonarGraphEdge>, _node_id: &mut u64, edge_id: &mut u64, node_type: SonarNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            if let Some(n) = judged_species.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = graph_enrich::SHADOW_BASE + judged_species.len() as u64;
+            judged_species.push(SonarGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<SonarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: SonarEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
         // SpeciesSignature: a biological detection that names both a target and a species is NOMINATED, a yes/no decides on its stated measurements
         if run_judge {
             for d in &analysis.biological_detections {
@@ -2111,8 +2127,8 @@ async fn create_graph_into(
                     let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                     let record = judge::verdict_record("sonar:species_signature", "the detection names a species for the target", &q, yes);
                 if yes {
-                    // 2026-12-19 (master prompt 0.13 B): the node is made after every structural node (see `judged_species` below), so a YES never shifts the id of a node the structural build makes
-                    judged_species.push((tn, species.clone(), record));
+                    let sn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SpeciesNode, format!("Species/{species}"), format!("Species {species}"));
+                    link(&mut edges, &mut edge_id, tn, sn, SonarEdgeType::SpeciesSignature, record);
                 }
             }
         }
@@ -2138,9 +2154,12 @@ async fn create_graph_into(
     // ── HOOK 2: OnInferRelationships ──
     // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
     // this block makes.
-    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
+    // 2026-12-19 (master prompt 0.13 B): the species nodes made under shadow ids are part of what HOOK 2 is shown, as they were when they were numbered inside the build
+    let mut hook_nodes = nodes.clone();
+    hook_nodes.extend(judged_species.iter().cloned());
+    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&hook_nodes).await } else { Default::default() };
     let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
-    let valid_ids: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+    let valid_ids: std::collections::HashSet<u64> = hook_nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
         if valid_ids.contains(&from) && valid_ids.contains(&to) {
             edges.push(SonarGraphEdge {
@@ -2207,32 +2226,22 @@ async fn create_graph_into(
             next_edge += 1;
         }
     }
-    // 2026-12-19 (master prompt 0.13 B): the species nodes a judged YES makes. They are made HERE, after every structural node (the supplied records and the locations above
-    // number theirs after the greatest id), so a YES never shifts the id of a node the structural build makes and the judged pass lines its nodes up with the stored
-    // graph. One node per species, hung under the root, with the fields the stated-links helper gave it; each YES links its target to that node, the verdict as the basis.
+    // 2026-12-19 (master prompt 0.13 B): the species nodes are numbered HERE, after every structural node (the supplied records and the locations above number theirs after
+    // the greatest id), so a YES never shifts the id of a node the structural build makes and the judged pass lines its nodes up with the stored graph. Every edge end
+    // that named a shadow id follows its node.
     if !judged_species.is_empty() {
         let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-        let mut species_nid: HashMap<String, u64> = HashMap::new();
-        for (tn, species, record) in judged_species {
-            let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/Species/{}", project_id, graph_id, species);
-            let sn = match final_graph.nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())).map(|n| n.node_id).or_else(|| species_nid.get(&full).copied()) {
-                Some(id) => id,
-                None => {
-                    let id = next_node;
-                    next_node += 1;
-                    final_graph.nodes.push(SonarGraphNode { node_id: id, node_type: SonarNodeType::SpeciesNode, content: format!("Species {species}"), materialized_path: Some(full.clone()), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
-                    final_graph.edges.push(SonarGraphEdge { edge_id: next_edge, from_node: root_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                    next_edge += 1;
-                    species_nid.insert(full, id);
-                    id
-                }
-            };
-            let mut properties = HashMap::new();
-            properties.insert("basis".to_string(), record);
-            final_graph.edges.push(SonarGraphEdge { edge_id: next_edge, from_node: tn, to_node: sn, edge_type: SonarEdgeType::SpeciesSignature, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
-            next_edge += 1;
+        let mut follows: HashMap<u64, u64> = HashMap::new();
+        for n in &mut judged_species {
+            follows.insert(n.node_id, next_node);
+            n.node_id = next_node;
+            next_node += 1;
         }
+        for e in &mut final_graph.edges {
+            if let Some(&id) = follows.get(&e.from_node) { e.from_node = id; }
+            if let Some(&id) = follows.get(&e.to_node) { e.to_node = id; }
+        }
+        final_graph.nodes.append(&mut judged_species);
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sonar create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
