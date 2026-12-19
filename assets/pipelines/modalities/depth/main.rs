@@ -1603,7 +1603,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: DepthAnalysisR
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("registrations", "RegistrationResultNode")]);
     let supplied = supplied_records::records(&analysis, &["has_rgb", "has_intensity", "has_normals", "has_classification", "mean_point_spacing_m", "height_min_m", "height_max_m", "classification_labels", "scene_understanding", "sensor_type", "point_density_per_m2", "registrations", "free_space_volume_m3", "scan_count", "frame_count", "registration_error_m", "height_mean_m", "intensity_min", "intensity_max", "processing_notes"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<DepthGraphNode> = Vec::new();
     let mut edges: Vec<DepthGraphEdge> = Vec::new();
@@ -1675,7 +1676,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: DepthAnalysisR
     let plane_node_ids: Vec<(u64, u64)> = analysis.extracted_planes.iter().map(|p| {
         // the voted label, else the type the source states; a plane with neither is ABSENT and the text says so (it was written as "Unknown")
         let plane_type_opt: Option<String> = plane_type_map.get(&p.plane_id).cloned().filter(|t| !not_stated::is_unknown_label(t)).or_else(|| if not_stated::is_stated(&p.plane_type) { Some(format!("{:?}", p.plane_type)) } else { None });
-        let plane_type_str = plane_type_opt.clone().unwrap_or_else(|| "not stated".to_string());
+        // 2026-12-19 (master prompt 0.13 B): in the structural pass a plane with no stated type waits for the judged pass; only a judged build that got no label says "not stated"
+        let plane_type_str = plane_type_opt.clone().unwrap_or_else(|| if run_judge { "not stated".to_string() } else { graph_enrich::PENDING_LABEL.to_string() });
         let pid = node_id;
         nodes.push(DepthGraphNode {
             node_id: pid, node_type: DepthNodeType::ExtractedPlaneNode,
@@ -1719,7 +1721,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: DepthAnalysisR
             Some((l, n)) if !not_stated::is_unknown_label(&l) => (Some(l), n),
             _ => (c.label.clone().filter(|l| !not_stated::is_unknown_label(l)), String::new()),
         };
-        let class_label = class_label_opt.clone().unwrap_or_else(|| "not stated".to_string());
+        // 2026-12-19 (master prompt 0.13 B): in the structural pass a cluster with no stated label waits for the judged pass; only a judged build that got no label says "not stated"
+        let class_label = class_label_opt.clone().unwrap_or_else(|| if run_judge { "not stated".to_string() } else { graph_enrich::PENDING_LABEL.to_string() });
         let cid = node_id;
         nodes.push(DepthGraphNode {
             node_id: cid, node_type: DepthNodeType::PointClusterNode,
@@ -2086,7 +2089,9 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: DepthAnalysisR
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
     for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
-    let mut final_graph = DepthGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
+    let mut final_graph = DepthGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
     }
@@ -2094,8 +2099,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: DepthAnalysisR
         eprintln!("depth save_graph failed: file=assets/pipelines/modalities/depth/main.rs container={graph_id} stage=enriched error={e}");
         save_errors.push(format!("enriched: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
