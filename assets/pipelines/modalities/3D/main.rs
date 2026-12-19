@@ -49,6 +49,8 @@ mod box_containment; // 2026-12-16: world-box containment between objects
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 #[path = "../../shared/window_batch.rs"]
@@ -98,6 +100,9 @@ pub enum ThreeDModalityAction {
     // ── GRAPH ──
     CreateGraph       { analysis: ThreeDAnalysisResult, project_id: u64, // 2026-12-03: judge nominated relationships; the host sets it
         #[serde(default)] judge: bool },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass rebuilds the graph with the
+    /// judge on under the same id and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph       { graph_id: u64, #[serde(default)] judge: bool },
     UpdateGraph       { graph_id: u64, updates: Vec<SceneUpdate>, project_id: u64 },
     QueryGraph        { graph_id: u64, query: ThreeDGraphQuery },
     GetGraph          { graph_id: u64 },
@@ -1931,11 +1936,68 @@ fn map_3d_edge_str(s: &str) -> ThreeDEdgeType {
 // GRAPH CREATION — FULL BLENDER HIERARCHY
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-18: the store query of the judged pass of a stored graph, written the way this crate's other store calls are (the answer's `result`).
+async fn enrich_zsei(query: serde_json::Value) -> Result<serde_json::Value, String> {
+    let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".into());
+    let resp = reqwest::Client::new().post(format!("{host}/zsei/query"))
+        .header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+        .header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default())
+        .header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
+        .json(&serde_json::json!({ "query": query, "session_token": "" }))
+        .timeout(std::time::Duration::from_secs(30))
+        .send().await.map_err(|e| e.to_string())?;
+    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !body.get("success").and_then(|s| s.as_bool()).unwrap_or(false) {
+        return Err(body.get("error").and_then(|e| e.as_str()).unwrap_or("zsei query failed").to_string());
+    }
+    Ok(body.get("result").cloned().unwrap_or(serde_json::Value::Null))
+}
+
+/// 2026-12-18 (master prompt 0.13 B, extended to every judged pipeline): `CreateGraph` in two passes. With the judge off this entry builds the STRUCTURAL graph (no model
+/// call) and keeps the creation's own input beside the graph, so the host's enrichment worker can ask for the judged pass (`EnrichGraph`). With the judge on nothing changes.
 async fn create_graph(
     executor: &PipelineExecutor,
     analysis: ThreeDAnalysisResult,
     project_id: u64,
     run_judge: bool,
+) -> ThreeDModalityOutput {
+    let mut out = create_graph_into(executor, analysis, project_id, run_judge, None).await;
+    if let Some(e) = graph_enrich::after_creation("3d_graph", out.success, out.graph_id, run_judge) {
+        out.save_error = Some(match out.save_error.take() { Some(s) => format!("{s}; {e}"), None => e });
+    }
+    out
+}
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. It reads the input the structural creation kept, runs this crate's own build with the judge on
+/// (nothing committed on the way), and `graph_enrich::finish` merges the rebuilt graph into the stored one under the same id. A vote that cannot be obtained is asked again
+/// by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
+async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<ThreeDModalityOutput, String> {
+    let pending = graph_enrich::read_pending("3d_graph", graph_id)?;
+    if !judge {
+        return Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
+    }
+    let ThreeDModalityAction::CreateGraph { analysis, project_id, .. } = serde_json::from_value::<ThreeDModalityAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a ThreeDModalityAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    graph_enrich::set_replaying(true);
+    let out = create_graph_into(executor, analysis, project_id, true, Some(graph_id)).await;
+    graph_enrich::set_replaying(false);
+    if out.success {
+        if let Err(e) = graph_enrich::drop_pending("3d_graph", graph_id) {
+            eprintln!("graph_enrich: {e}");
+        }
+    }
+    Ok(out)
+}
+
+async fn create_graph_into(
+    executor: &PipelineExecutor,
+    analysis: ThreeDAnalysisResult,
+    project_id: u64,
+    run_judge: bool,
+    into_graph_id: Option<u64>,
 ) -> ThreeDModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     // 2026-12-17: fourteen more lists that were drawn as untyped records have a declared node type of their own
@@ -1952,8 +2014,9 @@ async fn create_graph(
 
     // ── ROOT: SCENE ──
     let root_id = node_id;
-    let scene_function_opt = executor.classify_scene_function(&analysis).await;
-    let scene_function = scene_function_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
+    // 2026-12-18 (master prompt 0.13 B): the scene's function is a model label, so the structural pass asks for none. The judged pass (`EnrichGraph`) rebuilds the graph with it.
+    let scene_function_opt = if run_judge { executor.classify_scene_function(&analysis).await } else { None };
+    let scene_function = scene_function_opt.clone().unwrap_or_else(|| if run_judge { "unclassified (the model call failed; no label)".to_string() } else { graph_enrich::PENDING_LABEL.to_string() });
     nodes.push(ThreeDGraphNode {
         node_id: root_id, node_type: ThreeDNodeType::Scene,
         content: format!("3D Scene [{}]: {}objs {}meshes {}arms {}phys {}mats format={}",
@@ -2636,7 +2699,9 @@ async fn create_graph(
     }
 
     // ── HOOK 2: OnInferRelationships ──
-    let (inferred, zs_sem) = executor.infer_semantic_relationships_validated(&nodes).await;
+    // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
+    // this block makes.
+    let (inferred, zs_sem) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
     let mut zs_accepted = zs_sem.accepted;
     let mut zs_rejected = zs_sem.rejected;
     let valid_ids: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
@@ -2756,7 +2821,20 @@ async fn create_graph(
         eprintln!("3D save_graph failed: file=assets/pipelines/modalities/3D/main.rs container={graph_id} stage=enriched error={e}");
         save_errors.push(format!("enriched: {e}"));
     }
-    if let Err(e) = executor.persist_zsei(&final_graph, project_id).await {
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
+    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    if let Some(existing) = into_graph_id {
+        let built_as = final_graph.graph_id;
+        final_graph.graph_id = existing;
+        let judged = match serde_json::to_value(&final_graph) {
+            Ok(rebuilt) => graph_enrich::finish("3d_graph", existing, built_as, &rebuilt, |q| async move { enrich_zsei(q).await }).await,
+            Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
+        };
+        return match judged {
+            Ok(_) => ThreeDModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() },
+            Err(e) => ThreeDModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
+        };
+    } else if let Err(e) = executor.persist_zsei(&final_graph, project_id).await {
         eprintln!("3D CreateGraph: ZSEI container persistence failed: {e}");
         save_errors.push(format!("persist: {e}"));
     }
@@ -3196,6 +3274,8 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         ThreeDModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
             Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        ThreeDModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
         ThreeDModalityAction::UpdateGraph { graph_id, updates, project_id } => {
             // 2026-12-06 (register: an echo). The batch was counted, not applied. Of the eight kinds of update four fell to a
@@ -4136,7 +4216,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                                 let node_type_name = format!("{:?}", etype);
                                 tokio::spawn(async move {
                                     let client = reqwest::Client::new();
-                                    let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                                    if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                                         .json(&serde_json::json!({
                                             "project_id": project_id,
                                             "modality": "3d",
@@ -4179,6 +4259,7 @@ fn main() {
     // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: 3d_engine --input '<json>'"); std::process::exit(1); }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
     // PipelineInput envelope {"data": {...}, "context": {...}} — unwrap
     // `data` when present (the text/math contract), else parse the payload
