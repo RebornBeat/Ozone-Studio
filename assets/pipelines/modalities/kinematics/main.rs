@@ -94,6 +94,10 @@ pub enum KinematicsModalityAction {
     // ── GRAPH ──
     CreateGraph         { analysis: KinematicsAnalysisResult, project_id: u64, #[serde(default)] judge: bool },
     UpdateGraph         { graph_id: u64, updates: Vec<KinematicsUpdate>, project_id: u64 },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED parts of a graph, run on the graph `CreateGraph` committed. The structural pass makes no model
+    /// call and leaves its analysis beside the graph; this pass reads it, votes the link lengths and the robot type, writes both into the stored
+    /// graph, adds the validated relations, saves, and removes that file. `judge: false` votes nothing and leaves the file for the judged pass.
+    EnrichGraph         { graph_id: u64, #[serde(default)] judge: bool },
     QueryGraph          { graph_id: u64, query: KinematicsGraphQuery },
     GetGraph            { graph_id: u64 },
     // ── CROSS-MODAL ──
@@ -1805,6 +1809,83 @@ async fn judge_link_lengths(executor: &PipelineExecutor, joints: &[Joint], links
     }
 }
 
+/// The mark the root of a structurally built graph carries where its robot type belongs, until `enrich_graph` has voted on it.
+const PENDING_ROBOT_CLASS: &str = "unclassified (the judged pass has not run yet)";
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. `CreateGraph` commits the structural graph and, when it ran without the judge,
+/// leaves the analysis beside it (`graphs/kinematics_pending_<graph id>.json`). This pass reads that file, votes the link lengths and the robot type,
+/// writes both into the stored graph, adds the validated relations the `OnGraphCreated` hook adds, saves, and removes the file. A vote that cannot be
+/// obtained leaves its part as it was and is recorded by the judge (it is never read as a NO). With `judge: false` nothing is voted and the file stays.
+async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<KinematicsModalityOutput, String> {
+    let dir = std::path::Path::new(&env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("graphs");
+    let sidecar = dir.join(format!("kinematics_pending_{graph_id}.json"));
+    let Ok(bytes) = std::fs::read(&sidecar) else {
+        return Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), query_result: Some(serde_json::json!({
+            "enrichment": "nothing is waiting for this graph",
+            "why": "its structural pass ran with the judge, or its judged pass already ran" })), ..Default::default() });
+    };
+    let Ok(mut analysis) = serde_json::from_slice::<KinematicsAnalysisResult>(&bytes) else {
+        return Err(format!("the analysis left for graph {graph_id} cannot be read; it stays at {} for a retry", sidecar.display()));
+    };
+    if !judge {
+        return Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), query_result: Some(serde_json::json!({
+            "enrichment": "not run", "why": "this call did not ask for the judge; the analysis stays beside the graph" })), ..Default::default() });
+    }
+    let mut graph = executor.load_graph(graph_id)?;
+    let mut lengths_written = 0usize;
+    let mut relation_edges_added = 0usize;
+    // 1. link lengths: one stated distance per link with several child joints, each confirmed by the judge (call-site row 161)
+    let KinematicsAnalysisResult { joints, links, .. } = &mut analysis;
+    judge_link_lengths(executor, joints, links).await;
+    for link in links.iter() {
+        let Some(node) = graph.nodes.iter_mut().find(|n| matches!(n.node_type, KinematicsNodeType::LinkNode)
+            && n.materialized_path.as_deref().is_some_and(|p| p.ends_with(&format!("/Link/{}", link.link_id)))) else { continue; };
+        let length = Some(link.length_mm).filter(|v| v.is_finite());
+        if node.length_mm != length {
+            node.length_mm = length;
+            node.content = format!("Link: {} [{:?}] mass={} len={} material={} base={}", link.name, link.segment_type, stated(link.mass_kg, "kg"),
+                stated(link.length_mm, "mm"), link.material.as_deref().unwrap_or("not stated"), link.is_base);
+            lengths_written += 1;
+        }
+    }
+    // 2. robot type: one of the declared classes, chosen by the judge (`kinematics:robot_type`)
+    let mut robot_type_written = false;
+    if let Some(class) = executor.classify_robot_type(&analysis).await {
+        if let Some(root) = graph.nodes.iter_mut().find(|n| matches!(n.node_type, KinematicsNodeType::KinematicsSystem)) {
+            if root.content.contains(PENDING_ROBOT_CLASS) { root.content = root.content.replacen(PENDING_ROBOT_CLASS, &class, 1); robot_type_written = true; }
+            if !root.keywords.contains(&class.to_lowercase()) { root.keywords.push(class.to_lowercase()); }
+        }
+    }
+    // 3. proposed relations, each voted on with its evidence (`kinematics:proposed_relation`): the pass the `OnGraphCreated` hook runs on a new graph
+    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
+    let relations_accepted = zs.accepted.len();
+    let relations_rejected = zs.rejected.len();
+    for r in zs.accepted { if !graph.zero_shot_relations.contains(&r) { graph.zero_shot_relations.push(r); } }
+    for r in zs.rejected { if !graph.zero_shot_rejected.contains(&r) { graph.zero_shot_rejected.push(r); } }
+    let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+    let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+    for (from, to, etype, reason) in new_edges {
+        if valid.contains(&from) && valid.contains(&to) && from != to && !graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && format!("{:?}", e.edge_type) == format!("{:?}", etype)) {
+            graph.edges.push(KinematicsGraphEdge {
+                edge_id: next_eid, from_node: from, to_node: to,
+                edge_type: etype, weight: 1.0,
+                provenance: EdgeProvenance::DerivedFromHook, version: 1,
+                properties: { let mut p = HashMap::new(); p.insert("reason".into(), serde_json::json!(reason)); p },
+                ..Default::default()
+            });
+            next_eid += 1;
+            relation_edges_added += 1;
+        }
+    }
+    graph.updated_at = executor.now_iso8601();
+    executor.save_graph(&graph)?;
+    let removed = std::fs::remove_file(&sidecar).is_ok();
+    Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), query_result: Some(serde_json::json!({ "enrichment": {
+        "link_lengths_written": lengths_written, "robot_type_written": robot_type_written, "relation_edges_added": relation_edges_added,
+        "relations_accepted": relations_accepted, "relations_rejected": relations_rejected, "graph_state": "left as it was (the hook sets SemanticEnriched on its own graphs)",
+        "analysis_file_removed": removed } })), ..Default::default() })
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64, run_judge: bool) -> KinematicsModalityOutput {
     let mut analysis = analysis;
     if run_judge { let KinematicsAnalysisResult { joints, links, .. } = &mut analysis; judge_link_lengths(executor, joints, links).await; }
@@ -1822,8 +1903,10 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     let mut node_id: u64 = 1;
     let mut edge_id: u64 = 1;
 
-    let robot_class_opt = executor.classify_robot_type(&analysis).await;
-    let robot_class = robot_class_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
+    // 2026-12-18 (master prompt 0.13 B): the robot type is a judged label (`kinematics:robot_type`), so the structural pass asks for none. It is voted on
+    // the stored graph by `EnrichGraph`, which replaces the pending mark in the root's content.
+    let robot_class_opt = if run_judge { executor.classify_robot_type(&analysis).await } else { None };
+    let robot_class = robot_class_opt.clone().unwrap_or_else(|| if run_judge { "unclassified (the model call failed; no label)".to_string() } else { PENDING_ROBOT_CLASS.to_string() });
 
     // ── ROOT ──
     let root_id = node_id;
@@ -2373,8 +2456,23 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         save_error.get_or_insert(format!("initial save_graph: {e}"));
     }
 
+    // 2026-12-18 (master prompt 0.13 B): the structural pass makes no model call, so its judged parts wait beside the graph: the analysis is written next
+    // to it and `EnrichGraph` (asked for by the host's enrichment worker) reads it, votes, writes the results into this graph and removes the file.
+    if !run_judge {
+        let dir = std::path::Path::new(&env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("graphs");
+        let pending = dir.join(format!("kinematics_pending_{graph_id}.json"));
+        let queued = serde_json::to_vec(&analysis).map_err(|e| e.to_string())
+            .and_then(|bytes| std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| std::fs::write(&pending, bytes).map_err(|e| e.to_string())));
+        if let Err(e) = queued {
+            eprintln!("kinematics create_graph: the judged parts of graph {graph_id} cannot be queued ({e}); they need EnrichGraph with the analysis");
+            save_error.get_or_insert(format!("judged parts not queued: {e}"));
+        }
+    }
+
     // ── HOOK 2: OnInferRelationships ──
-    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
+    // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on with its evidence (`kinematics:proposed_relation`), so the structural pass
+    // proposes none. The judged pass adds them to the stored graph (`EnrichGraph`), as the edge this block makes.
+    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { (Vec::new(), semantic_relations::Validated::default()) };
     let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
@@ -3450,6 +3548,9 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
             if let Err(e) = std::fs::write(&path, body.to_string()) { return fail(format!("cannot write {}: {e}", path.display())); }
             Ok(KinematicsModalityOutput { success: true, export_path: Some(path.to_string_lossy().to_string()), ..Default::default() })
         }
+
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        KinematicsModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
         KinematicsModalityAction::TriggerSemanticHook { graph_id, hook } => {
             let mut graph = executor.load_graph(graph_id)?;
