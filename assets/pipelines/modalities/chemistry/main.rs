@@ -973,6 +973,9 @@ pub struct GraphMetadata {
     pub total_bonds: usize,
     pub semantic_enriched: bool,
     pub cross_modal_links: usize,
+    /// 2026-12-19 (master prompt 0.14, no fake success): a creation whose ZSEI persistence failed. The graph still returns, and the failure is recorded here (it was only printed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persist_error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1225,6 +1228,8 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             let stored = persist_chemistry_graph(&mut graph).await;
             if let Err(e) = stored.as_ref() {
                 eprintln!("chemistry CreateGraph: ZSEI persistence failed: {e}");
+                // 2026-12-19 (master prompt 0.14, no fake success): the failure is recorded on the graph that still returns (it was only printed, so the creation reported none)
+                graph.metadata.persist_error = Some(format!("ZSEI persistence failed: {e}"));
             }
             // 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass (`EnrichGraph`)
             if stored.is_ok() {
@@ -2038,7 +2043,9 @@ async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, Chemi
     graph_enrich::set_replaying(false);
     let graph = built?;
     let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
-    graph_enrich::finish("chemistry", graph_id, graph.graph_id, &rebuilt, |q| async move { zsei_query(q).await }).await?;
+    // 2026-12-19: this build writes no file of its own, so there is no provisional file to remove. (`finish` would remove `graphs/chemistry_<the build's fresh id>.json` when one
+    // exists, and this crate's ids fall in the same range as container ids: another graph's stored file.) The nodes carry no path, so they line up by id under any build id.
+    graph_enrich::finish_at(&graph_enrich::graph_path("chemistry", graph_id), graph_id, None, &rebuilt, |q| async move { zsei_query(q).await }).await?;
     if let Err(e) = graph_enrich::drop_pending("chemistry", graph_id) {
         eprintln!("graph_enrich: {e}");
     }
@@ -2343,9 +2350,16 @@ async fn create_graph(
                     aromatic = yes;
                 } else { basis = format!("rule nominated {}aromatic; contested (charged or hypervalent ring atom), not judged", if ring.is_aromatic { "" } else { "non-" }); }
             }
+            // 2026-12-19 (master prompt 0.13 B): a contested ring's aromaticity is a judged one. The structural pass says it waits for that pass (no label, `aromatic` absent);
+            // the rule's nomination stays in the basis. Only a judged build states aromatic or not.
+            let waiting = contested && !judge_rings;
             let mut props = HashMap::new();
-            props.insert("size".to_string(), Value::from(ring.size)); props.insert("aromatic".to_string(), Value::from(aromatic)); props.insert("aromatic_basis".to_string(), Value::from(basis.clone())); props.insert("contested".to_string(), Value::from(contested));
-            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Ring, format!("{}-membered {}ring", ring.size, if aromatic { "aromatic " } else { "" }), format!("Ring {} of {} atoms, {}; {}", ring.ring_id, ring.size, if aromatic { "aromatic" } else { "not aromatic" }, basis), props);
+            props.insert("size".to_string(), Value::from(ring.size));
+            props.insert("aromatic".to_string(), if waiting { Value::Null } else { Value::from(aromatic) });
+            props.insert("aromatic_basis".to_string(), Value::from(basis.clone())); props.insert("contested".to_string(), Value::from(contested));
+            let label = if waiting { format!("{}-membered ring, aromaticity {}", ring.size, graph_enrich::PENDING_LABEL) } else { format!("{}-membered {}ring", ring.size, if aromatic { "aromatic " } else { "" }) };
+            let said = if waiting { graph_enrich::PENDING_LABEL } else if aromatic { "aromatic" } else { "not aromatic" };
+            let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Ring, label, format!("Ring {} of {} atoms, {}; {}", ring.ring_id, ring.size, said, basis), props);
             add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "smallest set of smallest rings");
             for &a in &ring.atoms { if a < n_atoms { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the ring"); } }
             ring_nodes.push((id, ring.atoms.clone()));
@@ -2528,8 +2542,10 @@ async fn create_graph(
             reaction_count: analysis.reactions.len(),
             total_atoms,
             total_bonds,
-            semantic_enriched: false,
+            // 2026-12-19 (master prompt 0.13 B): true only of a build that judged (the structural pass says of itself that no judgement was asked; the judged pass's merge writes its value)
+            semantic_enriched: judge_rings,
             cross_modal_links: 0,
+            persist_error: None,
         },
         created_at: now.clone(),
         updated_at: now,
