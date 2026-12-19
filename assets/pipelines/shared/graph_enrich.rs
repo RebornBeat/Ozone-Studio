@@ -17,6 +17,12 @@
 //! supplementary judged label (one that goes beside what the source states) is covered by the graph's note. The judged pass's merge then takes the rebuilt
 //! graph's state and keeps both passes' history lines and notes.
 //!
+//! A CRATE THAT STORES ITS FILE UNDER ITS BUILD'S OWN ID (3D, 2026-12-19): there the id the host knows the graph by IS the id the creation built under, and the
+//! build's own saves rewrite that file. Built under a fresh id, every path would differ and the pass would be refused; built under the creation's id with its saves
+//! unshielded, it would write over the stored graph before the merge read it. So its judged pass builds under the graph's id (`set_build_id` after `read_pending`),
+//! its own `save_graph` writes elsewhere while `replaying()`, and it merges through `finish_stored`: the container it updates is the one the stored graph names
+//! (`zsei_container_id`, which is not the id the host knows the graph by), by the crate's own keyword rule.
+//!
 //! THE MERGE (`merge_into_stored`, on the two graphs as JSON):
 //! - every node of the rebuilt graph is paired with ONE node of the stored graph, or is new. It is paired by its id when the two line up (same node type and same
 //!   materialized path), else by its identity (same type and same path under another id). A node without a path can only be paired by its id.
@@ -660,9 +666,20 @@ where
     F: Fn(Value) -> Fut,
     Fut: std::future::Future<Output = Result<Value, String>>,
 {
+    finish_stored(path, container_id, provisional, rebuilt, None, zsei).await
+}
+
+/// `finish_at` for a crate whose stored graph is not the common case (2026-12-19, for 3D): the container whose keywords follow is the one the stored graph names
+/// (`zsei_container_id`), else `container_id`; and `keywords` is the crate's own rule for them (None: every keyword of every node, `keywords_of`).
+pub async fn finish_stored<F, Fut>(path: &Path, container_id: u64, provisional: Option<PathBuf>, rebuilt: &Value, keywords: Option<fn(&Value) -> Vec<String>>, zsei: F) -> Result<Value, String>
+where
+    F: Fn(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, String>>,
+{
     let graph_id = container_id;
     let text = std::fs::read_to_string(path).map_err(|e| format!("the stored graph {graph_id} cannot be read ({}): {e}; the judged pass is NOT written", path.display()))?;
     let mut stored: Value = serde_json::from_str(&text).map_err(|e| format!("the stored graph {graph_id} ({}) does not match the graph schema: {e}; the judged pass is NOT written", path.display()))?;
+    let container = stored.get("zsei_container_id").and_then(Value::as_u64).unwrap_or(container_id);
     let mut rebuilt = rebuilt.clone();
     if let Some(o) = rebuilt.as_object_mut() {
         o.insert("graph_id".to_string(), json!(graph_id));
@@ -672,8 +689,8 @@ where
     if let Some(provisional) = provisional {
         let _ = std::fs::remove_file(provisional);
     }
-    let keywords = keywords_of(&stored);
-    match refresh_keywords(zsei, container_id, &keywords).await {
+    let keywords = match keywords { Some(rule) => rule(&stored), None => keywords_of(&stored) };
+    match refresh_keywords(zsei, container, &keywords).await {
         Ok(()) => report["container_keywords"] = json!(true),
         Err(e) => {
             eprintln!("graph_enrich ({graph_id}): the graph was written; {e}");
@@ -682,6 +699,9 @@ where
         }
     }
     report["graph_id"] = json!(graph_id);
+    if container != container_id {
+        report["container_id"] = json!(container);
+    }
     record(&path.display().to_string(), &report);
     Ok(report)
 }
@@ -820,6 +840,52 @@ mod tests {
         assert_eq!(keywords_of(&written), vec!["k".to_string()]);
         let rows = std::fs::read_to_string(dir.join("model_calls").join("graph_enrichment.jsonl")).unwrap();
         assert!(rows.contains("\"graph_id\":5"), "{rows}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_stored_follows_the_container_the_stored_graph_names_and_the_crate_s_own_keyword_rule() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("finish-stored");
+        let stored_path = graph_path("3d_graph", 9);
+        std::fs::create_dir_all(stored_path.parent().unwrap()).unwrap();
+        // a stored file of the kind 3D writes: its own container id beside the graph, which is not the id the host knows the graph by
+        std::fs::write(&stored_path, json!({ "graph_id": 9, "zsei_container_id": 4101, "registered_project_id": 3, "nodes": [
+            json!({ "node_id": 1, "node_type": "Object", "materialized_path": "/Graph_9/Object/1", "content": "chair", "keywords": ["object", "chair"] }),
+            json!({ "node_id": 2, "node_type": "Mesh", "materialized_path": "/Graph_9/Mesh/1", "content": "cube", "keywords": ["mesh", "cube"] })
+        ], "edges": [] }).to_string()).unwrap();
+        let rebuilt = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 1, "node_type": "Object", "materialized_path": "/Graph_9/Object/1", "content": "chair (a seat)", "keywords": ["object", "chair"] })], "edges": [] });
+        type Seen = (String, u64, Option<Vec<String>>);
+        let asked: std::sync::Arc<std::sync::Mutex<Vec<Seen>>> = Default::default();
+        let seen = asked.clone();
+        let zsei = move |q: Value| {
+            let seen = seen.clone();
+            async move {
+                if let Some(c) = q.get("GetContainer").and_then(|g| g.get("container_id")).and_then(Value::as_u64) {
+                    seen.lock().unwrap_or_else(|e| e.into_inner()).push(("get".into(), c, None));
+                    Ok(json!({ "Container": { "local_state": { "context": { "keywords": ["object"], "topics": ["3d"] } } } }))
+                } else if let Some(u) = q.get("UpdateContainer") {
+                    let keywords = u["updates"]["context"]["keywords"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect());
+                    seen.lock().unwrap_or_else(|e| e.into_inner()).push(("update".into(), u["container_id"].as_u64().unwrap_or(0), keywords));
+                    Ok(json!({ "Success": true }))
+                } else {
+                    Ok(json!({ "Success": true }))
+                }
+            }
+        };
+        // the crate's own rule (persist_zsei): the first keyword of each Object node
+        let first_of_objects = |g: &Value| g["nodes"].as_array().unwrap().iter().filter(|n| n["node_type"] == "Object").filter_map(|n| n["keywords"][0].as_str().map(String::from)).collect::<Vec<String>>();
+        let report = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+            .block_on(finish_stored(&stored_path, 9, None, &rebuilt, Some(first_of_objects), zsei)).unwrap();
+        let seen = asked.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(seen[0], ("get".into(), 4101, None), "the container the stored graph names, not the id the host knows the graph by");
+        assert_eq!(seen[1], ("update".into(), 4101, Some(vec!["object".to_string()])), "by the crate's own rule: no mesh keyword is added");
+        assert_eq!(report["container_id"], 4101);
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&stored_path).unwrap()).unwrap();
+        assert_eq!(written["zsei_container_id"], 4101, "the keys only the stored file had stay");
+        assert_eq!(written["registered_project_id"], 3);
+        assert_eq!(written["nodes"][0]["content"], "chair (a seat)", "the fill reached the stored node");
+        assert_eq!(written["nodes"].as_array().unwrap().len(), 2, "a node the rebuild does not make is kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
