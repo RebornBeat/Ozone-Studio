@@ -1697,7 +1697,13 @@ async fn create_graph_into(
     // 2026-12-16: declared node types whose data this analysis already carries
     if let Some(t) = analysis.recorded_at.as_ref().filter(|t| !t.trim().is_empty()) { supplied.push(("temporal_context".to_string(), serde_json::json!({ "recorded_at": t }))); }
     if let Some(p) = analysis.recording_position { supplied.push(("recording_position_record".to_string(), serde_json::json!({ "latitude": p[0], "longitude": p[1] }))); }
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<SoundGraphNode> = Vec::new();
     let mut edges: Vec<SoundGraphEdge> = Vec::new();
@@ -1924,7 +1930,7 @@ async fn create_graph_into(
         let vid = node_id;
         nodes.push(SoundGraphNode {
             node_id: vid, node_type: SoundNodeType::VocalizationNode,
-            content: format!("Voc {}: {:.1}–{:.1}s dur={:.0}ms freq={:.0}–{:.0}Hz snr={:.1}dB units={}", not_stated::shown(&voc.call_type), voc.start_sec, voc.end_sec, voc.duration_ms, voc.freq_min_hz, voc.freq_max_hz, voc.snr_db, voc.unit_ids.len()),
+            content: format!("Voc {}: {:.1}–{:.1}s dur={:.0}ms freq={:.0}–{:.0}Hz snr={:.1}dB units={}", shown_type(&voc.call_type, run_judge), voc.start_sec, voc.end_sec, voc.duration_ms, voc.freq_min_hz, voc.freq_max_hz, voc.snr_db, voc.unit_ids.len()),
             start_sec: Some(voc.start_sec), end_sec: Some(voc.end_sec),
             duration_ms: Some(voc.duration_ms),
             freq_min_hz: Some(voc.freq_min_hz), freq_max_hz: Some(voc.freq_max_hz),
@@ -2030,7 +2036,7 @@ async fn create_graph_into(
         let uid = node_id;
         nodes.push(SoundGraphNode {
             node_id: uid, node_type: SoundNodeType::VocalizationUnitNode,
-            content: format!("Unit {} #{}: {:.0}ms {:.0}–{:.0}Hz sweep={:?}kHz/ms", not_stated::shown(&unit.unit_type), unit.unit_index, unit.duration_ms, unit.freq_start_hz, unit.freq_end_hz, unit.freq_modulation_hz_per_ms.map(|r| r / 1000.0)),
+            content: format!("Unit {} #{}: {:.0}ms {:.0}–{:.0}Hz sweep={:?}kHz/ms", shown_type(&unit.unit_type, run_judge), unit.unit_index, unit.duration_ms, unit.freq_start_hz, unit.freq_end_hz, unit.freq_modulation_hz_per_ms.map(|r| r / 1000.0)),
             start_sec: Some(unit.start_sec), end_sec: Some(unit.end_sec),
             duration_ms: Some(unit.duration_ms),
             freq_min_hz: Some(unit.freq_start_hz), freq_max_hz: Some(unit.freq_end_hz),
@@ -2133,7 +2139,7 @@ async fn create_graph_into(
         let pid = node_id;
         nodes.push(SoundGraphNode {
             node_id: pid, node_type: SoundNodeType::EcholocationPulseNode,
-            content: format!("EchoPulse {}: {:.1}ms {:.0}–{:.0}kHz peak={:.0}kHz ippi={:?}ms", not_stated::shown(&pulse.pulse_type), pulse.duration_ms, pulse.freq_start_hz / 1000.0, pulse.freq_end_hz / 1000.0, pulse.peak_freq_hz / 1000.0, pulse.pulse_interval_ms),
+            content: format!("EchoPulse {}: {:.1}ms {:.0}–{:.0}kHz peak={:.0}kHz ippi={:?}ms", shown_type(&pulse.pulse_type, run_judge), pulse.duration_ms, pulse.freq_start_hz / 1000.0, pulse.freq_end_hz / 1000.0, pulse.peak_freq_hz / 1000.0, pulse.pulse_interval_ms),
             start_sec: Some(pulse.start_sec), duration_ms: Some(pulse.duration_ms),
             freq_min_hz: Some(pulse.freq_start_hz), freq_max_hz: Some(pulse.freq_end_hz),
             peak_freq_hz: Some(pulse.peak_freq_hz), amplitude_db: Some(pulse.amplitude_db),
@@ -2212,7 +2218,7 @@ async fn create_graph_into(
         let eid = node_id;
         nodes.push(SoundGraphNode {
             node_id: eid, node_type: SoundNodeType::SoundEventNode,
-            content: format!("SoundEvent {}: {:.1}–{:.1}s {:.0}–{:.0}Hz peak={:.1}dB biotic={:?}", not_stated::shown(&ev.event_type), ev.start_sec, ev.end_sec, ev.freq_min_hz, ev.freq_max_hz, ev.peak_amplitude_db, ev.biotic),
+            content: format!("SoundEvent {}: {:.1}–{:.1}s {:.0}–{:.0}Hz peak={:.1}dB biotic={:?}", shown_type(&ev.event_type, run_judge), ev.start_sec, ev.end_sec, ev.freq_min_hz, ev.freq_max_hz, ev.peak_amplitude_db, ev.biotic),
             start_sec: Some(ev.start_sec), end_sec: Some(ev.end_sec),
             duration_ms: Some(ev.duration_ms), freq_min_hz: Some(ev.freq_min_hz),
             freq_max_hz: Some(ev.freq_max_hz), amplitude_db: Some(ev.peak_amplitude_db),
@@ -2272,6 +2278,9 @@ async fn create_graph_into(
         }
     }
 
+    // 2026-12-19 (master prompt 0.13 B): the modulation nodes a judged YES makes are collected here and made after every structural node (below, after the supplied
+    // records are drawn). Each entry: the event's node, the verdict, the node's content, its path.
+    let mut judged_modulations: Vec<(u64, serde_json::Value, String, String)> = Vec::new();
     // AmplitudeModulatedBy (2026-12-03, JUDGED): a measured modulation only nominates; the event gets the edge on a strength-N yes
     if run_judge {
         for md in &analysis.modulations {
@@ -2286,15 +2295,9 @@ async fn create_graph_into(
             let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
             let record = judge::verdict_record("sound:amplitude_modulated", "measured envelope periodicity", &q, yes);
             if !yes { continue; }
-            let mn = node_id;
-            node_id += 1;
-            nodes.push(SoundGraphNode { node_id: mn, node_type: SoundNodeType::ModulationNode, content: format!("Amplitude modulation {:.1} Hz depth {:.3}", md.rate_hz, md.depth), materialized_path: Some(format!("/Modalities/Sound/Project_{}/Graph_{}/Modulation/{}", project_id, graph_id, md.event_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["modulation".into()], hotness_score: 0.0, ..Default::default() });
-            edges.push(SoundGraphEdge { edge_id, from_node: root_id, to_node: mn, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-            edge_id += 1;
-            let mut properties = HashMap::new();
-            properties.insert("judgement".to_string(), record);
-            edges.push(SoundGraphEdge { edge_id, from_node: en, to_node: mn, edge_type: SoundEdgeType::AmplitudeModulatedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
-            edge_id += 1;
+            // 2026-12-19 (master prompt 0.13 B): the node is made after every structural node (see `judged_modulations` below). Made here it would take an id before the
+            // waveform and stated-link nodes, and so shift their ids in the judged build — the judged pass could then not line its nodes up with the stored graph.
+            judged_modulations.push((en, record, format!("Amplitude modulation {:.1} Hz depth {:.3}", md.rate_hz, md.depth), format!("/Modalities/Sound/Project_{}/Graph_{}/Modulation/{}", project_id, graph_id, md.event_id)));
         }
     }
 
@@ -2379,24 +2382,44 @@ async fn create_graph_into(
         matches!(e.edge_type, SoundEdgeType::LinksToSpeciesBiology | SoundEdgeType::PlottedOnGeoMap | SoundEdgeType::MarineVocalizationToSonar | SoundEdgeType::CorrelatesWithThermal)
     );
 
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
     let mut final_graph = SoundGraph {
         zero_shot_relations: zs_accepted,
         zero_shot_rejected: zs_rejected,
         graph_id, project_id, source_description: analysis.source_description,
-        nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
-        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+        nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
         created_at: now.clone(), updated_at: now.clone(), version: 1,
-        version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+        version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
+    }
+    // 2026-12-19 (master prompt 0.13 B): the modulation nodes a judged YES makes. They are made HERE, after every structural node (also the supplied records just drawn,
+    // which number theirs after the greatest id), so a YES never shifts the id of a node the structural build makes and the judged pass lines its nodes up with the
+    // stored graph. Each hangs under the root and its event is linked to it with the verdict, in the same fields the build gave it before.
+    if !judged_modulations.is_empty() {
+        let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        for (en, record, content, path) in judged_modulations {
+            let mn = next_node;
+            next_node += 1;
+            final_graph.nodes.push(SoundGraphNode { node_id: mn, node_type: SoundNodeType::ModulationNode, content, materialized_path: Some(path), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["modulation".into()], hotness_score: 0.0, ..Default::default() });
+            final_graph.edges.push(SoundGraphEdge { edge_id: next_edge, from_node: root_id, to_node: mn, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            next_edge += 1;
+            let mut properties = HashMap::new();
+            properties.insert("judgement".to_string(), record);
+            final_graph.edges.push(SoundGraphEdge { edge_id: next_edge, from_node: en, to_node: mn, edge_type: SoundEdgeType::AmplitudeModulatedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            next_edge += 1;
+        }
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sound create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
