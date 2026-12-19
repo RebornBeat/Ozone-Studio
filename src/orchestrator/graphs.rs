@@ -287,6 +287,9 @@ impl PromptOrchestrator {
                     "action": {
                         "type": "CreateGraph",
                         "analysis_result": analysis.get("analysis").cloned().unwrap_or_default(),
+                        // 2026-12-18 (master prompt 0.13 A): the chunks this same `Analyze` returned go with its analysis, so the prompt's graph holds its sentences, grammar tree,
+                        // paragraphs and coreference chains (the same pass-through the file reader and the chat store use)
+                        "chunks": super::file_reader::text_chunks_of(&analysis),
                         "project_id": project_id,
                         // INTENTIONALLY false (2026-11-01): stage-4b graphs are built from
                         // aggregated prompt-span text of THIS request; their edges come from

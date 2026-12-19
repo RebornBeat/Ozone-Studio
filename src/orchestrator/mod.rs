@@ -41,6 +41,7 @@ pub(crate) fn node_edges_from(base: &std::path::Path, graph_id: u64) -> Vec<(u64
     cross_modal_nodes::edges_from(base, graph_id)
 }
 mod cross_modal_nominate; // evidence for cross-modal link judgements (nominators add evidence, the judge decides)
+mod graph_enrichment; // the judged pass of a two-pass graph (text 100, kinematics 121), queued at creation and run by its own worker
 pub mod adapters;
 mod amt;
 mod response;
@@ -1198,8 +1199,8 @@ struct IntentCapture {
     node_id: u64,                  // assigned when AMT node is created
 }
 
-/// Tracks a discovered branch with methodology provenance
-#[derive(Debug, Clone)]
+/// Tracks a discovered branch with methodology provenance. Serialized into the run checkpoint with the branches set aside from the active plan (2026-12-18, master prompt 0.13 C).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(dead_code)] // parent_intent captured for movement-graph/Hearth consumers
 struct BranchCapture {
     branch: String,
@@ -1210,8 +1211,8 @@ struct BranchCapture {
     node_id: u64,
 }
 
-/// Tracks a discovered detail/sub-task
-#[derive(Debug, Clone)]
+/// Tracks a discovered detail/sub-task. Serialized into the run checkpoint beside its set-aside branch (2026-12-18, master prompt 0.13 C).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct DetailCapture {
     content: String,
     detail_type: String, // "detail", "requirement", "constraint"
@@ -2498,17 +2499,33 @@ impl PromptOrchestrator {
             .and_then(|p| p.as_array())
         {
             for processed_val in processed_arr {
-                if let Ok(processed) =
-                    serde_json::from_value::<ProcessedChunk>(processed_val.clone())
-                {
-                    for kw in &processed.keywords {
-                        all_keywords.insert(kw.clone());
+                match serde_json::from_value::<ProcessedChunk>(processed_val.clone()) {
+                    Ok(processed) => {
+                        for kw in &processed.keywords {
+                            all_keywords.insert(kw.clone());
+                        }
+                        all_entities.extend(processed.entities.clone());
+                        for topic in &processed.topics {
+                            all_topics.insert(topic.clone());
+                        }
+                        state.processed_chunks.push(processed);
                     }
-                    all_entities.extend(processed.entities.clone());
-                    for topic in &processed.topics {
-                        all_topics.insert(topic.clone());
+                    // 2026-12-18 (ZCode): a chunk the host's smaller struct cannot read used to vanish here without a trace (its sentences, grammar and modality
+                    // detections silently left the AMT's inputs). It is recorded with its index and the reason. The graph pass is not affected: it receives the
+                    // pipeline's own chunks unchanged (file_reader::text_chunks_of).
+                    Err(e) => {
+                        let index = processed_val.get("index").and_then(|i| i.as_u64()).unwrap_or(u64::MAX);
+                        tracing::error!(error = %e, index, "text normalization: a processed chunk the pipeline returned could not be read by the host and is NOT in the walk's chunk list");
+                        state.thinking_log.push(ThinkingEntry {
+                            stage: "2.chunk_unread".to_string(),
+                            raw_response: format!("a processed chunk the text pipeline returned could not be read by the host (chunk index {index}: {e}); it is left out of the walk's chunk list and named here"),
+                            tokens_used: None,
+                            model_used: None,
+                            eval_tokens_per_sec: None,
+                            prompt_eval_tokens_per_sec: None,
+                            load_time_ms: None,
+                        });
                     }
-                    state.processed_chunks.push(processed);
                 }
             }
         }

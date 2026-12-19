@@ -40,6 +40,23 @@ fn json_to_types_value(v: serde_json::Value) -> crate::types::Value {
     }
 }
 
+/// The pipelines whose graph is built in two passes: a structural `CreateGraph` with no vote, then a judged pass on the stored graph (`EnrichGraph`, run by
+/// `graph_enrichment.rs`). 100 = text, 121 = kinematics.
+pub(crate) const TWO_PASS_GRAPH_PIPELINES: [u64; 2] = [100, 121];
+
+/// Whether this call created a graph whose judged pass is still owed: a two-pass pipeline's `CreateGraph` that did not state `judge: true` (an action that
+/// asked for the judge ran its judged parts itself). The action is read wrapped or bare, as the pipeline takes it.
+pub(crate) fn two_pass_graph_created(pipeline_id: u64, input: &serde_json::Value) -> Option<u64> {
+    if !TWO_PASS_GRAPH_PIPELINES.contains(&pipeline_id) {
+        return None;
+    }
+    let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
+    let action = if wrapped { input.get("action") } else { Some(input) };
+    action
+        .filter(|a| a.get("type").and_then(|t| t.as_str()) == Some("CreateGraph") && a.get("judge").and_then(|j| j.as_bool()) != Some(true))
+        .map(|_| pipeline_id)
+}
+
 #[async_trait::async_trait]
 impl super::PipelineExecutor for RegistryExecutorAdapter {
     async fn execute(
@@ -69,7 +86,7 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
             let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
             if let Some(a) = target {
-                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && (pipeline_id == 108 || pipeline_id == 103 || pipeline_id == 104)) || (t == "DetectAnomalies" && pipeline_id == 114) || (t == "Cinema" && pipeline_id == 104) || (t == "CreateGraph" && [100, 101, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 125, 126].contains(&pipeline_id))).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types; math / dna / 3D / sound / proteomics / haptic / thermal / depth / geospatial / electromagnetic / CAD / radar / sonar / hyperspectral judge relationships at CreateGraph
+                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && (pipeline_id == 108 || pipeline_id == 103 || pipeline_id == 104)) || (t == "DetectAnomalies" && pipeline_id == 114) || (t == "Cinema" && pipeline_id == 104) || (t == "CreateGraph" && [101, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 123, 124, 125, 126].contains(&pipeline_id))).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types; math / dna / 3D / sound / proteomics / haptic / thermal / depth / geospatial / electromagnetic / CAD / radar / sonar / hyperspectral judge relationships at CreateGraph. 100 (text) and 121 (kinematics) are NOT in the list since 2026-12-18: they build a graph in two passes, and the flag is not forced on a creation that did not ask for it (the judged pass is queued below)
                 if is_judged && a.get("judge").is_none() {
                     a["judge"] = serde_json::json!(true);
                 }
@@ -81,6 +98,9 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             let a = input.get("action").filter(|a| a.get("type").and_then(|t| t.as_str()) == Some("CreateGraph"));
             (a.and_then(|a| a.get("project_id").and_then(|p| p.as_u64())), a.and_then(|a| a.pointer("/analysis_result/file_path").and_then(|p| p.as_str()).map(String::from)))
         } else { (None, None) };
+        // JUDGED PARTS OF A NEW GRAPH (2026-12-18, master prompt 0.13 B): text (100) and kinematics (121) build a graph in two passes. A `CreateGraph` that did
+        // not state `judge: true` returned only the structural graph; after it succeeds its judged pass is queued (src/orchestrator/graph_enrichment.rs).
+        let two_pass_create = two_pass_graph_created(pipeline_id, &input);
         // LOCK-SCOPE FIX (found live 2026-10-02 via 6-thread all-futex dump):
         // this fn used to hold `self.registry.read()` across the ENTIRE
         // pipeline execution. A queued writer (a boot-time self-registration)
@@ -241,7 +261,14 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             crate::orchestrator::code_relations::note_code_graph(self.registry.clone(), pid);
             if let Some(f) = code_graph_file { crate::orchestrator::code_relations::note_code_file(self.registry.clone(), pid, f); }
         }
-        serde_json::to_value(&output.data).map_err(|e| e.to_string())
+        let result = serde_json::to_value(&output.data).map_err(|e| e.to_string())?;
+        if let Some(pid) = two_pass_create {
+            match result.get("graph_id").and_then(|g| g.as_u64()) {
+                Some(graph) => super::graph_enrichment::request(&super::tool_creation::data_dir(), pid, graph),
+                None => tracing::error!(pipeline_id, "graph enrichment: the graph was created without an id, so its judged pass cannot be queued; it stays owed"),
+            }
+        }
+        Ok(result)
     }
 
     async fn pipeline_exists(&self, pipeline_id: u64) -> bool {
@@ -623,5 +650,40 @@ mod normalize_tests {
     fn full_shape_passes_through_untouched() {
         let full = serde_json::json!({ "global_state": {}, "local_state": {} });
         assert_eq!(normalize_container_json(5, full.clone()).unwrap(), full);
+    }
+}
+
+#[cfg(test)]
+mod two_pass_graph_tests {
+    use super::two_pass_graph_created;
+
+    /// 2026-12-18 (master prompt 0.13 B): exactly the creations whose judged pass is owed are queued.
+    #[test]
+    fn a_structural_creation_of_a_two_pass_pipeline_owes_its_judged_pass() {
+        let wrapped = serde_json::json!({ "action": { "type": "CreateGraph", "analysis_result": {}, "judge": false } });
+        assert_eq!(two_pass_graph_created(100, &wrapped), Some(100));
+        assert_eq!(two_pass_graph_created(121, &wrapped), Some(121));
+        // the flag not stated at all: structural on these two pipelines (the judge is not forced on them any more)
+        let unstated = serde_json::json!({ "action": { "type": "CreateGraph", "analysis": {} } });
+        assert_eq!(two_pass_graph_created(100, &unstated), Some(100));
+        // a bare action, as the registry passes some pipelines' input
+        let bare = serde_json::json!({ "type": "CreateGraph", "analysis": {} });
+        assert_eq!(two_pass_graph_created(121, &bare), Some(121));
+    }
+
+    #[test]
+    fn nothing_else_owes_a_judged_pass() {
+        // the action asked for the judge: it ran its judged parts itself
+        let judged = serde_json::json!({ "action": { "type": "CreateGraph", "analysis_result": {}, "judge": true } });
+        assert_eq!(two_pass_graph_created(100, &judged), None);
+        assert_eq!(two_pass_graph_created(121, &judged), None);
+        // another action of the same pipelines
+        let analyse = serde_json::json!({ "action": { "type": "Analyze", "text": "x" } });
+        assert_eq!(two_pass_graph_created(100, &analyse), None);
+        // a single-pass pipeline's creation is judged inside itself
+        let other = serde_json::json!({ "action": { "type": "CreateGraph", "analysis": {} } });
+        assert_eq!(two_pass_graph_created(105, &other), None);
+        assert_eq!(two_pass_graph_created(101, &other), None);
+        assert_eq!(two_pass_graph_created(9, &serde_json::json!({ "prompt": "x" })), None);
     }
 }

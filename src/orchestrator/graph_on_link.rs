@@ -443,6 +443,8 @@ pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, t
     // cross-modal judging and node-to-node linking have their own workers (they serve walks too, so they start whether or not link-time graph creation is on)
     super::cross_modal_nominate::spawn_worker(store.clone(), executor.clone(), data_dir());
     super::cross_modal_nodes::spawn_worker(store.clone(), executor.clone(), data_dir());
+    // the judged pass of every graph built in two passes (2026-12-18, master prompt 0.13 B); its queue survives a restart
+    super::graph_enrichment::spawn_worker(executor.clone(), data_dir());
     if !enabled() {
         tracing::info!("graph-on-link: OFF (OZONE_GRAPH_ON_LINK) — file links will not create graphs on their own");
         return;

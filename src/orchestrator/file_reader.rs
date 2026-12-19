@@ -128,14 +128,30 @@ pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id:
         }
         Shape::TextLike => json!({"action": {"type": "CreateGraph",
             "analysis_result": analysis_output.get("analysis").cloned().unwrap_or_default(),
-            // `judge` (2026-12-01): the code pipeline's CreateGraph runs its architecture judgement sites (file layer, class design patterns) only when set; the text
-            // pipeline's CreateGraph has no such field and ignores it (no deny_unknown_fields).
-            "project_id": project_id, "link_to_existing": true, "judge": true}}),
+            // 2026-12-18 (master prompt 0.13 A): the text pipeline's OWN chunks go with their analysis, exactly as it returned them. `CreateGraph` builds its Sentence, Paragraph,
+            // grammar, coreference, Chunk and TrueTextSpan nodes from them; the host used to forward only `analysis`, so none of those reached a stored graph.
+            "chunks": text_chunks_of(analysis_output),
+            // `judge` (2026-12-18, master prompt 0.13 B): text (100) builds its graph in two passes. This payload states `judge: false`, so `CreateGraph` returns the structural
+            // graph with no vote and the judged pass is queued by the adapter for the enrichment worker (`EnrichGraph`). The code pipeline (101, the same shape) runs its
+            // architecture judgement sites only when the flag is set, so it keeps `true`.
+            "project_id": project_id, "link_to_existing": true, "judge": pipeline_id != 100}}),
         Shape::Wrapped => json!({"action": {"type": "CreateGraph",
             "analysis": analysis_output.get("analysis").filter(|a| !a.is_null()).or_else(|| analysis_output.get("result")).cloned().unwrap_or_default(), "project_id": project_id, "judge": true}}),
         Shape::Bare => json!({"type": "CreateGraph",
             "analysis": analysis_output.get("analysis").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}),
     }
+}
+
+/// The text pipeline's processed chunks as it returned them beside its own analysis (`updated_chunks`, else `processed_chunks`), never re-read through a smaller struct: the sentence
+/// nodes carry the positions and grammar trees the graph builder reads. An empty array when the output carries none (code 101; an analysis with no sentences), which `CreateGraph` treats
+/// exactly as a call without chunks. Used by every place the host builds a text `CreateGraph`: the file reader, the walk's prompt graph and the chat store.
+pub fn text_chunks_of(analysis_output: &Value) -> Value {
+    analysis_output
+        .get("updated_chunks")
+        .or_else(|| analysis_output.get("processed_chunks"))
+        .filter(|c| c.is_array())
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()))
 }
 
 /// A text CreateGraph is told which file its text came from (the graph's FileReference node). Other pipelines' payloads are returned as they are.
@@ -375,6 +391,31 @@ mod tests {
         assert_eq!(analysis_failure(&json!({"success": true, "analysis": {}})), None);
         assert_eq!(analysis_failure(&json!({"result": {"width": 3}})), None);
         assert_eq!(graph_id_of(109, &json!({})), None);
+    }
+
+    /// 2026-12-18 (master prompt 0.13 A / 0.14 W1.1): the chunks the text pipeline returns beside its analysis reach its `CreateGraph` unchanged, through the HOST
+    /// payload builder. Before this, every text graph the host made carried no sentences, paragraphs, grammar or coreference.
+    #[test]
+    fn text_create_graph_carries_the_pipelines_own_chunks() {
+        let chunk = json!({"index": 0, "cleaned_text": "Ada built the engine.",
+            "sentence_nodes": [{"node_id": 7, "content": "Ada built the engine.", "position": {"start_offset": 0, "end_offset": 23}, "grammar_nodes": []}]});
+        let output = json!({"success": true, "analysis": {"word_count": 4}, "updated_chunks": [chunk.clone()], "processed_chunks": [json!({"index": 0})]});
+        let input = create_graph_input(100, &output, 5);
+        assert_eq!(input["action"]["chunks"], json!([chunk.clone()]), "the pipeline's own updated chunks, unchanged");
+        assert_eq!(input["action"]["chunks"][0]["sentence_nodes"][0]["grammar_nodes"], json!([]), "nothing is re-read through a smaller struct");
+        assert_eq!(input["action"]["analysis_result"]["word_count"], 4);
+        // `updated_chunks` is preferred; `processed_chunks` serves a call that returns only those; none gives an empty array (a CreateGraph without chunks, as before)
+        assert_eq!(text_chunks_of(&json!({"processed_chunks": [chunk.clone()]})), json!([chunk.clone()]));
+        assert_eq!(text_chunks_of(&json!({"analysis": {}})), json!([]));
+        assert_eq!(text_chunks_of(&json!({"updated_chunks": null, "processed_chunks": null})), json!([]));
+        assert_eq!(text_chunks_of(&json!({"updated_chunks": "not a list"})), json!([]));
+        // code (101) shares the shape: its output carries no chunks, so its payload carries an empty list; the other shapes are untouched
+        assert_eq!(create_graph_input(101, &json!({"analysis": {"files": 1}}), 5)["action"]["chunks"], json!([]));
+        // 2026-12-18 (master prompt 0.13 B): text's creation states `judge: false` (the structural graph; its judged pass is queued once that graph exists); code's still states `true`
+        assert_eq!(input["action"]["judge"], json!(false));
+        assert_eq!(create_graph_input(101, &json!({"analysis": {"files": 1}}), 5)["action"]["judge"], json!(true));
+        assert!(create_graph_input(102, &json!({"result": {"width": 3}}), 5)["action"].get("chunks").is_none());
+        assert!(chunk.is_object());
     }
 
     #[test]
