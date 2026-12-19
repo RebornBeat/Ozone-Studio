@@ -1581,7 +1581,13 @@ async fn create_graph_into(
     supplied.extend(analysis.seismic_traces.iter().map(|v| ("seismic_traces".to_string(), v.clone())));
     for img in &analysis.sas_images { if let Ok(v) = serde_json::to_value(img) { supplied.push(("sas_patches".to_string(), v)); } }
     if let Some(p) = analysis.platform_data.as_ref().filter(|p| p.position != (0.0, 0.0, 0.0)) { supplied.push(("platform_position".to_string(), serde_json::json!({ "position_as_stated": p.position, "platform_type": p.platform_type }))); }
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<SonarGraphNode> = Vec::new();
     let mut edges: Vec<SonarGraphEdge> = Vec::new();
@@ -1669,7 +1675,7 @@ async fn create_graph_into(
         nodes.push(SonarGraphNode {
             node_id: tid,
             node_type: SonarNodeType::SonarTarget,
-            content: format!("Sonar target {}: range={:.0}m depth={:.1}m ts={:.1}dB vel={:.1}m/s", not_stated::shown(&t.classification), t.range_m, t.depth_m, t.target_strength_db, t.radial_velocity_ms),
+            content: format!("Sonar target {}: range={:.0}m depth={:.1}m ts={:.1}dB vel={:.1}m/s", shown_type(&t.classification, run_judge), t.range_m, t.depth_m, t.target_strength_db, t.radial_velocity_ms),
             range_m: Some(t.range_m), bearing_deg: Some(t.bearing_deg),
             depth_m: Some(t.depth_m), echo_strength_db: Some(t.target_strength_db),
             radial_velocity_ms: Some(t.radial_velocity_ms),
@@ -2086,26 +2092,15 @@ async fn create_graph_into(
         }
     }
 
+    // 2026-12-19 (master prompt 0.13 B): the species nodes a judged YES makes are collected here and made after every structural node (below, after the georeferenced
+    // locations). A node made inside this block would take an id before the supplied records and the locations, which number theirs after the greatest id, and so
+    // shift their ids in the judged build — the judged pass could then not line its nodes up with the stored graph.
+    let mut judged_species: Vec<(u64, String, serde_json::Value)> = Vec::new();
     // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
     {
         let by = |nodes: &Vec<SonarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
-        // one node per path: an existing one is reused, a new one hangs under the root
-        let node = |nodes: &mut Vec<SonarGraphNode>, edges: &mut Vec<SonarGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: SonarNodeType, path: String, content: String| -> u64 {
-            let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/{}", project_id, graph_id, path);
-            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
-            let id = *node_id;
-            *node_id += 1;
-            nodes.push(SonarGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
-            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-            *edge_id += 1;
-            id
-        };
-        let link = |edges: &mut Vec<SonarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: SonarEdgeType, basis: serde_json::Value| {
-            let mut properties = HashMap::new();
-            properties.insert("basis".to_string(), basis);
-            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
-            *edge_id += 1;
-        };
+        // (2026-12-19: the one-node-per-path helper and the link helper that stood here served only the species node; that node is now made after every structural
+        // node, with the same fields and the same edges)
         // SpeciesSignature: a biological detection that names both a target and a species is NOMINATED, a yes/no decides on its stated measurements
         if run_judge {
             for d in &analysis.biological_detections {
@@ -2116,8 +2111,8 @@ async fn create_graph_into(
                     let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                     let record = judge::verdict_record("sonar:species_signature", "the detection names a species for the target", &q, yes);
                 if yes {
-                    let sn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SpeciesNode, format!("Species/{species}"), format!("Species {species}"));
-                    link(&mut edges, &mut edge_id, tn, sn, SonarEdgeType::SpeciesSignature, record);
+                    // 2026-12-19 (master prompt 0.13 B): the node is made after every structural node (see `judged_species` below), so a YES never shifts the id of a node the structural build makes
+                    judged_species.push((tn, species.clone(), record));
                 }
             }
         }
@@ -2168,14 +2163,16 @@ async fn create_graph_into(
         }
     }
 
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
     let mut final_graph = SonarGraph {
         zero_shot_relations: zs_accepted,
         zero_shot_rejected: zs_rejected,
         graph_id, project_id, source_description: analysis.source_description,
-        nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
-        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+        nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
         created_at: now.clone(), updated_at: now.clone(), version: 1,
-        version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+        version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
@@ -2210,13 +2207,41 @@ async fn create_graph_into(
             next_edge += 1;
         }
     }
+    // 2026-12-19 (master prompt 0.13 B): the species nodes a judged YES makes. They are made HERE, after every structural node (the supplied records and the locations above
+    // number theirs after the greatest id), so a YES never shifts the id of a node the structural build makes and the judged pass lines its nodes up with the stored
+    // graph. One node per species, hung under the root, with the fields the stated-links helper gave it; each YES links its target to that node, the verdict as the basis.
+    if !judged_species.is_empty() {
+        let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        let mut species_nid: HashMap<String, u64> = HashMap::new();
+        for (tn, species, record) in judged_species {
+            let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/Species/{}", project_id, graph_id, species);
+            let sn = match final_graph.nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())).map(|n| n.node_id).or_else(|| species_nid.get(&full).copied()) {
+                Some(id) => id,
+                None => {
+                    let id = next_node;
+                    next_node += 1;
+                    final_graph.nodes.push(SonarGraphNode { node_id: id, node_type: SonarNodeType::SpeciesNode, content: format!("Species {species}"), materialized_path: Some(full.clone()), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+                    final_graph.edges.push(SonarGraphEdge { edge_id: next_edge, from_node: root_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    next_edge += 1;
+                    species_nid.insert(full, id);
+                    id
+                }
+            };
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), record);
+            final_graph.edges.push(SonarGraphEdge { edge_id: next_edge, from_node: tn, to_node: sn, edge_type: SonarEdgeType::SpeciesSignature, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            next_edge += 1;
+        }
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sonar create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
+        drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
