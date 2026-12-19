@@ -1727,7 +1727,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BCIAnalysisRes
 
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["electrode_labels", "impedances_kohm", "session_date", "subject_id", "command_accuracy", "information_transfer_rate_bpm", "closed_loop_latency_ms", "processing_notes", "sample_rate_hz"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a region the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged
+    // build that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<BCIGraphNode> = Vec::new();
     let mut edges: Vec<BCIGraphEdge> = Vec::new();
@@ -1875,7 +1881,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BCIAnalysisRes
         nodes.push(BCIGraphNode {
             node_id: uid, node_type: BCINodeType::SpikeUnitNode,
             content: format!("SpikeUnit {:?}: ch={} region={} rate={:.1}Hz ISI_cv={:.2} qual={:?}",
-                unit.unit_type, unit.channel_id, not_stated::shown(&unit.brain_region),
+                unit.unit_type, unit.channel_id, shown_type(&unit.brain_region, run_judge),
                 unit.mean_firing_rate_hz, unit.interspike_interval_cv, unit.isolation_quality),
             channel_id: Some(unit.channel_id.clone()),
             brain_region: if not_stated::is_stated(&unit.brain_region) { Some(format!("{:?}", unit.brain_region)) } else { None },
@@ -2316,12 +2322,14 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BCIAnalysisRes
         matches!(e.edge_type, BCIEdgeType::CommandsKinematicJoint | BCIEdgeType::FeedsControlSystem | BCIEdgeType::Controls3DAvatar | BCIEdgeType::ExtendedFromEEGGraph | BCIEdgeType::FiredIn)
     );
 
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
     let mut final_graph = BCIGraph {
         graph_id, project_id, source_description: analysis.source_description,
-        nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
-        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+        nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
         created_at: now.clone(), updated_at: now.clone(), version: 1,
-        version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+        version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
@@ -2331,8 +2339,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BCIAnalysisRes
         eprintln!("bci save_graph failed: file=assets/pipelines/modalities/BCI/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
