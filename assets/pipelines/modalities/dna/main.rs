@@ -40,6 +40,8 @@ use std::env;
 mod k_validation; // the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 #[path = "../../shared/similarity.rs"]
@@ -169,6 +171,13 @@ pub enum DNAAction {
         #[serde(default)]
         graph_name: Option<String>,
         /// 2026-12-03: judge Regulates / RegulatedBy / SimilarTo nominations (strength-N yes/no); the host sets it
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass builds the graph again
+    /// with the judge on and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1185,11 +1194,18 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             judge: run_judge,
         } => {
             let mut graph = create_graph(analysis, project_id, graph_name, run_judge).await?;
-            if let Err(e) = persist_dna_graph(&mut graph).await {
+            let stored = persist_dna_graph(&mut graph).await;
+            if let Err(e) = stored.as_ref() {
                 eprintln!("dna CreateGraph: ZSEI persistence failed: {e}");
+            }
+            // 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass (`EnrichGraph`)
+            if stored.is_ok() {
+                let _ = graph_enrich::after_creation("dna", true, Some(graph.graph_id), run_judge);
             }
             ("CreateGraph", DNAResult::Graph(graph))
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        DNAAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await,
 
         DNAAction::UpdateGraph { graph_id, updates } => {
             let graph = update_graph(graph_id, updates).await?;
@@ -2935,6 +2951,28 @@ async fn ask_model(prompt: String) -> Result<String, String> {
     value.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string())
 }
 
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored DNA graph. The structural `CreateGraph` committed the graph without its judged relations and kept its
+/// own input beside the graph (shared/graph_enrich.rs). This pass reads that input, builds the graph again with the judge on, and merges it into the stored one under the
+/// same id. Nothing is committed on the way; the kept input leaves only when the pass was written. With `judge: false` the stored graph is returned as it is.
+async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, DNAResult), String> {
+    let pending = graph_enrich::read_pending("dna", graph_id)?;
+    if !judge {
+        return Ok(("EnrichGraph", DNAResult::Graph(get_graph(graph_id).await?)));
+    }
+    let DNAAction::CreateGraph { analysis, project_id, graph_name, .. } = serde_json::from_value::<DNAAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a DNAAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    let graph = create_graph(analysis, project_id, graph_name, true).await?;
+    let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+    graph_enrich::finish("dna", graph_id, graph.graph_id, &rebuilt, |q| async move { zsei_query(q).await }).await?;
+    if let Err(e) = graph_enrich::drop_pending("dna", graph_id) {
+        eprintln!("graph_enrich: {e}");
+    }
+    Ok(("EnrichGraph", DNAResult::Graph(get_graph(graph_id).await?)))
+}
+
 async fn create_graph(
     analysis: DNAAnalysisResult,
     project_id: u64,
@@ -3016,7 +3054,7 @@ async fn create_graph(
             let rid = seq_node_id;
             tokio::spawn(async move {
                 let client = reqwest::Client::new();
-                let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                     .json(&serde_json::json!({
                         "project_id": pid,
                         "modality": "dna",
@@ -3550,6 +3588,7 @@ async fn main() {
         eprintln!("Usage: dna --input '<json>' (or JSON on stdin)");
         std::process::exit(1);
     }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     let input: Value = match serde_json::from_str::<Value>(&input_json) {
         Ok(v) => match v.get("data") { Some(d) => d.clone(), None => v },
         Err(e) => {
