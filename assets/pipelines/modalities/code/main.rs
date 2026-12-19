@@ -49,6 +49,8 @@ mod capture;
 mod k_validation;
 #[path = "../../shared/judge.rs"]
 mod judge;
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 
 /// PACKAGE MANIFEST CLASSIFICATION (spec §8 `PackageRelationType`, 2026-12-01). Walks up from the analysed file to the nearest manifest and reads what
 /// IT states: Cargo.toml (`[dependencies]` = direct, `[dev-dependencies]` = dev, `[build-dependencies]` = build, incl. `[dependencies.NAME]` tables),
@@ -1774,6 +1776,13 @@ pub enum CodeModalityAction {
         #[serde(default)]
         judge: bool,
     },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass builds the graph again
+    /// with the judge on and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
+        #[serde(default)]
+        judge: bool,
+    },
     
     /// Update existing graph with code changes
     UpdateGraph {
@@ -2600,8 +2609,10 @@ impl CodeModalityPipeline {
             }
             
             CodeModalityAction::CreateGraph { analysis_result, project_id, link_to_existing, judge } => {
-                self.create_graph(analysis_result, project_id, link_to_existing, judge).await
+                self.create_graph(analysis_result, project_id, link_to_existing, judge, None).await
             }
+            // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+            CodeModalityAction::EnrichGraph { graph_id, judge } => self.enrich_graph(graph_id, judge).await,
             
             CodeModalityAction::UpdateGraph { graph_id, delta } => {
                 self.update_graph(graph_id, delta).await
@@ -3548,7 +3559,51 @@ impl CodeModalityPipeline {
         lines.len()
     }
 
-    async fn create_graph(&self, analysis: CodeAnalysisResult, project_id: u64, link_to_existing: bool, judge: bool) -> CodeModalityOutput {
+    /// 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass. This crate's graph file is
+    /// named by the id the build minted (`file_id`), while the host knows the container's id, so the file id travels inside the kept input.
+    fn keep_for_judged_pass(container_id: u64, file_id: u64) {
+        let Some(mut input) = graph_enrich::creation_input() else {
+            eprintln!("graph_enrich (code): graph {container_id} was built without the judge and its input was not handed over (the creation did not enter through main), so its judged pass is not queued");
+            return;
+        };
+        input["file_id"] = serde_json::json!(file_id);
+        if let Some(e) = graph_enrich::keep_pending("code", container_id, &input) {
+            eprintln!("graph_enrich: {e}; the judged pass stays owed");
+        }
+    }
+
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored code graph. The structural `CreateGraph` committed the graph without its architecture judgements
+    /// and kept its own input beside the graph (shared/graph_enrich.rs). This pass reads that input, builds the graph again with the judge on (nothing committed, no
+    /// container created, the cross-file index and the cross-container linking not repeated), and merges it into the stored one under the same id. The kept input leaves
+    /// only when the pass was written.
+    async fn enrich_graph(&self, graph_id: u64, judge: bool) -> CodeModalityOutput {
+        if !judge {
+            return CodeModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() };
+        }
+        let pending = match graph_enrich::read_pending("code", graph_id) {
+            Ok(p) => p,
+            Err(e) => return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() },
+        };
+        let file_id = pending["input"]["file_id"].as_u64().unwrap_or(graph_id);
+        let action: CodeModalityAction = match serde_json::from_value(pending["input"].clone()) {
+            Ok(a) => a,
+            Err(e) => return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("the input kept for graph {graph_id} does not read back as a CodeModalityAction: {e}")), ..Default::default() },
+        };
+        let CodeModalityAction::CreateGraph { analysis_result, project_id, .. } = action else {
+            return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("the input kept for graph {graph_id} is not a CreateGraph")), ..Default::default() };
+        };
+        graph_enrich::set_replaying(true);
+        let out = self.create_graph(analysis_result, project_id, false, true, Some((graph_id, file_id))).await;
+        graph_enrich::set_replaying(false);
+        if out.success {
+            if let Err(e) = graph_enrich::drop_pending("code", graph_id) {
+                eprintln!("graph_enrich: {e}");
+            }
+        }
+        out
+    }
+
+    async fn create_graph(&self, analysis: CodeAnalysisResult, project_id: u64, link_to_existing: bool, judge: bool, into_graph_id: Option<(u64, u64)>) -> CodeModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("exports", "Export")]);
     let supplied = supplied_records::records(&analysis, &["call_sequence", "entry_points", "comments", "complexity_metrics", "exports"]);
@@ -3585,9 +3640,28 @@ impl CodeModalityPipeline {
         // identical call.
         let mut link_metrics: Option<Value> = None;
         let mut cross_file: Option<Value> = None;
+        // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph (`Some((the id the host knows, the id the stored file is named by))`). The build above
+        // committed nothing; the rebuilt graph is merged into the stored one (shared/graph_enrich.rs), no container is created, the cross-file index and the
+        // cross-container linking are not repeated, and this returns. A creation persists as before.
+        if let Some((existing, file_id)) = into_graph_id {
+            let rebuilt = match serde_json::to_value(&graph) {
+                Ok(v) => v,
+                Err(e) => return CodeModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the rebuilt graph cannot be serialized: {e}")), ..Default::default() },
+            };
+            if let Err(e) = graph_enrich::finish_at(&graph_enrich::graph_path("code", file_id), existing, None, &rebuilt, |q| async move { zsei_query(q).await }).await {
+                return CodeModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() };
+            }
+            graph.graph_id = existing;
+            return CodeModalityOutput { success: true, graph_id: Some(existing), graph: Some(graph), ..Default::default() };
+        }
         match persist_graph_container(&graph.nodes, &graph.edges, &analysis, graph.graph_id, project_id).await {
             Ok((container_id, keywords, topics)) => {
+                let file_id = graph.graph_id;
                 graph.graph_id = container_id;
+                // 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass
+                if !judge {
+                    Self::keep_for_judged_pass(container_id, file_id);
+                }
                 // STRUCTURAL cross-file layer: index this file and re-resolve the project's calls (own sidecar; never touches the graph
                 // file, the container, or any semantic layer). Best effort — a failure is reported, never fails graph creation.
                 if project_id != 0 {
@@ -4332,6 +4406,7 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     };
     let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let inner = v.get("data").cloned().unwrap_or(v);
+    graph_enrich::remember_input(&inner.to_string()); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     serde_json::from_value(inner).map_err(|e| e.to_string())
 }
 
