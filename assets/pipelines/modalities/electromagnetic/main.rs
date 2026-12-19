@@ -1782,7 +1782,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
     { let mut by: std::collections::BTreeMap<String, Vec<u64>> = std::collections::BTreeMap::new();
       for b in &analysis.frequency_occupancy { if let Some(a) = b.allocation.as_ref().filter(|a| !a.trim().is_empty()) { by.entry(a.clone()).or_default().push(b.band_id); } }
       for (allocation, bands) in by { supplied.push(("frequency_allocations".to_string(), serde_json::json!({ "allocation": allocation, "stated_on_band_ids": bands }))); } }
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<EMGraphNode> = Vec::new();
     let mut edges: Vec<EMGraphEdge> = Vec::new();
@@ -1852,7 +1858,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
             node_id: sid, node_type: EMNodeType::DetectedSignalNode,
             content: format!("Signal: {:.2}MHz bw={:.0}kHz pwr={:.1}dBm snr={:.1}dB mod={} proto={}{}{}{}{}{}",
                 sig.center_freq_hz / 1e6, sig.bandwidth_hz / 1e3, sig.power_dbm,
-                sig.snr_db, not_stated::shown(&sig.modulation), sig.protocol_hint.as_deref().filter(|p| !not_stated::is_unknown_label(p)).map(|p| format!("{p:?}")).unwrap_or_else(|| "not stated".to_string()),
+                sig.snr_db, shown_type(&sig.modulation, run_judge), sig.protocol_hint.as_deref().filter(|p| !not_stated::is_unknown_label(p)).map(|p| format!("{p:?}")).unwrap_or_else(|| "not stated".to_string()),
                 sig.duration_sec.map(|d| format!(" duration={d:.4}s")).unwrap_or_default(),
                 sig.features.spectral_flatness.map(|v| format!(" flatness={v:.3}")).unwrap_or_default(),
                 sig.features.am_index.map(|v| format!(" am_index={v:.3}")).unwrap_or_default(),
@@ -1918,7 +1924,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
         nodes.push(EMGraphNode {
             node_id: eid, node_type: EMNodeType::SignalEmitterNode,
             content: format!("Emitter {}: signals={} mobility={} id={}",
-                not_stated::shown(&em.emitter_class), em.signal_ids.len(), not_stated::shown(&em.mobility), em.identifier.as_deref().filter(|i| !not_stated::is_unknown_label(i)).map(|i| format!("{i:?}")).unwrap_or_else(|| "not stated".to_string())),
+                shown_type(&em.emitter_class, run_judge), em.signal_ids.len(), shown_type(&em.mobility, run_judge), em.identifier.as_deref().filter(|i| !not_stated::is_unknown_label(i)).map(|i| format!("{i:?}")).unwrap_or_else(|| "not stated".to_string())),
             location: em.location,
             emitter_class: if not_stated::is_stated(&em.emitter_class) { Some(format!("{:?}", em.emitter_class)) } else { None },
             mobility: if not_stated::is_stated(&em.mobility) { Some(format!("{:?}", em.mobility)) } else { None },
@@ -2005,7 +2011,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
         nodes.push(EMGraphNode {
             node_id: aid, node_type: EMNodeType::AntennaPatternNode,
             content: format!("Antenna {}: gain={:.1}dBi E-bw={:.0}° H-bw={:?}° steer={:?} ({})",
-                not_stated::shown(&ant.antenna_type), ant.gain_dbi, ant.beamwidth_e_deg, ant.beamwidth_h_deg, ant.steering_angle, ant.pattern_basis),
+                shown_type(&ant.antenna_type, run_judge), ant.gain_dbi, ant.beamwidth_e_deg, ant.beamwidth_h_deg, ant.steering_angle, ant.pattern_basis),
             freq_hz: Some(ant.frequency_hz),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Antenna/{}", project_id, graph_id, ant.pattern_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2022,7 +2028,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
         nodes.push(EMGraphNode {
             node_id: eid, node_type: EMNodeType::InterferenceEventNode,
             content: format!("Interference [{}]: sir={:.1}dB overlap={:.0}kHz impact={:?}",
-                not_stated::shown(&ev.interference_type), ev.sir_db, ev.frequency_overlap_hz / 1e3, ev.impact),
+                shown_type(&ev.interference_type, run_judge), ev.sir_db, ev.frequency_overlap_hz / 1e3, ev.impact),
             power_dbm: Some(ev.sir_db), timestamp_utc: Some(ev.timestamp_utc),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Interference/{}", project_id, graph_id, ev.event_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2267,7 +2273,9 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
     for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
-    let mut final_graph = EMGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
+    let mut final_graph = EMGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
     }
@@ -2275,9 +2283,10 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: EMAnalysisResu
         eprintln!("electromagnetic save_graph failed: file=assets/pipelines/modalities/electromagnetic/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
+        drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
