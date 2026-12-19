@@ -914,6 +914,9 @@ pub struct GraphMetadata {
     pub sequence_length: usize,
     pub semantic_enriched: bool,
     pub cross_modal_links: usize,
+    /// 2026-12-19 (master prompt 0.14, no fake success): a creation whose ZSEI persistence failed. The graph still returns, and the failure is recorded here (it was only printed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persist_error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1197,6 +1200,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let stored = persist_dna_graph(&mut graph).await;
             if let Err(e) = stored.as_ref() {
                 eprintln!("dna CreateGraph: ZSEI persistence failed: {e}");
+                // 2026-12-19 (master prompt 0.14, no fake success): the failure is recorded on the graph that still returns (it was only printed, so the creation reported none)
+                graph.metadata.persist_error = Some(format!("ZSEI persistence failed: {e}"));
             }
             // 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass (`EnrichGraph`)
             if stored.is_ok() {
@@ -2969,7 +2974,9 @@ async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, DNARe
     graph_enrich::set_replaying(false);
     let graph = built?;
     let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
-    graph_enrich::finish("dna", graph_id, graph.graph_id, &rebuilt, |q| async move { zsei_query(q).await }).await?;
+    // 2026-12-19: this build writes no file of its own, so there is no provisional file to remove. (`finish` would remove `graphs/dna_<the build's fresh id>.json` when one exists,
+    // and this crate's ids fall in the same range as container ids: another graph's stored file.) The nodes carry no path, so they line up by id under any build id.
+    graph_enrich::finish_at(&graph_enrich::graph_path("dna", graph_id), graph_id, None, &rebuilt, |q| async move { zsei_query(q).await }).await?;
     if let Err(e) = graph_enrich::drop_pending("dna", graph_id) {
         eprintln!("graph_enrich: {e}");
     }
@@ -3302,8 +3309,10 @@ async fn create_graph(
             feature_count: analysis.features.len(),
             variant_count: analysis.variants.len(),
             sequence_length: analysis.length,
-            semantic_enriched: false,
+            // 2026-12-19 (master prompt 0.13 B): true only of a build that judged (the structural pass says of itself that no judgement was asked; the judged pass's merge writes its value)
+            semantic_enriched: run_judge,
             cross_modal_links: 0,
+            persist_error: None,
         },
         created_at: now.clone(),
         updated_at: now,
