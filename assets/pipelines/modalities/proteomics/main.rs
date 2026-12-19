@@ -2014,6 +2014,8 @@ async fn create_graph_into(
 ) -> ProteomicsModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
+    // 2026-12-19: the interactions whose type the source does not state, as the analysis arrives (before any judged fill). Their edge is the one the judged pass may type.
+    let ppi_unstated: std::collections::HashSet<u64> = analysis.protein_protein_interactions.iter().filter(|ppi| matches!(ppi.interaction_type, PPIType::Unknown)).map(|ppi| ppi.interaction_id).collect();
     if run_judge {
         let _ = judge::fill_unknown_field("proteomics:site_type_fill", &mut analysis.binding_sites, "site_type", &["SmallMolecule", "Peptide", "DNA", "RNA", "Metal", "Cofactor", "Allosteric", "Orthosteric", "Cryptic", "PPI_Interface"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
         let _ = judge::fill_unknown_field("proteomics:modification_type_fill", &mut analysis.ptms, "modification_type", &["Phosphorylation", "Ubiquitination", "SUMOylation", "Acetylation", "Methylation", "N_Glycosylation", "O_Glycosylation", "Palmitoylation", "Myristoylation", "Prenylation", "GPI_Anchor", "Hydroxylation", "Nitrosylation", "Sulfation", "Crotonylation", "Citrullination", "Propionylation", "Butyrylation", "Malonylation", "Succinylation", "ADP_Ribosylation", "Neddylation", "Deamidation", "Oxidation", "Carbamidomethylation", "Disulfide_Bond", "Carbamylation"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
@@ -2331,7 +2333,18 @@ async fn create_graph_into(
             edges.push(ProteomicsGraphEdge {
                 edge_id, from_node: a_nid, to_node: iid, edge_type: directed_edge_type.clone(),
                 weight: ppi.combined_score, provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
-                properties: { let mut p = HashMap::new(); p.insert("db".into(), serde_json::json!(&ppi.source_db)); if let Some(kd) = ppi.kd_nm { p.insert("kd_nm".into(), serde_json::json!(kd)); } p },
+                properties: {
+                    let mut p = HashMap::new(); p.insert("db".into(), serde_json::json!(&ppi.source_db)); if let Some(kd) = ppi.kd_nm { p.insert("kd_nm".into(), serde_json::json!(kd)); }
+                    // 2026-12-19 (master prompt 0.13 B): when the source states no type for the interaction, the edge is drawn with the fallback type and says that its type
+                    // waits for the judged pass; the judged pass draws it typed and says the type was judged (the merge hands the waiting edge the typed one, so the
+                    // fallback does not stay beside it). Judged, with no pick, the type is not stated and the edge says nothing.
+                    if matches!(ppi.interaction_type, PPIType::Unknown) {
+                        if !run_judge { p.insert(graph_enrich::EDGE_TYPE_PENDING.to_string(), serde_json::json!("proteomics:interaction_type_fill")); }
+                    } else if ppi_unstated.contains(&ppi.interaction_id) {
+                        p.insert(graph_enrich::EDGE_TYPE_JUDGED.to_string(), serde_json::json!("proteomics:interaction_type_fill"));
+                    }
+                    p
+                },
                 ..Default::default()
             });
             edge_id += 1;
