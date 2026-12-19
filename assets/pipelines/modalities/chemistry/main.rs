@@ -2033,7 +2033,10 @@ async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, Chemi
     else {
         return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
     };
-    let graph = create_graph(analysis, project_id, graph_name, true).await?;
+    graph_enrich::set_replaying(true);
+    let built = create_graph(analysis, project_id, graph_name, true).await;
+    graph_enrich::set_replaying(false);
+    let graph = built?;
     let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
     graph_enrich::finish("chemistry", graph_id, graph.graph_id, &rebuilt, |q| async move { zsei_query(q).await }).await?;
     if let Err(e) = graph_enrich::drop_pending("chemistry", graph_id) {
