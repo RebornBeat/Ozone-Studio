@@ -1588,13 +1588,22 @@ impl PipelineExecutor {
         r["response"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.to_string()).ok_or_else(|| "prompt pipeline returned no response (not substituting an empty object)".to_string())
     }
 
+    /// The file the judged pass of graph `id` saves its build to (2026-12-19): never the stored graph, which is named by the same id.
+    fn judged_pass_file(&self, id: u64) -> std::path::PathBuf {
+        std::path::PathBuf::from(format!("{}/local/3d_graph_{id}_judged_pass.json", self.zsei_path))
+    }
+
     // 2026-11-27 (G-EDIT fix): once registered (graphs/3d_graph_<id>.json exists) every save rewrites THAT file — the one the host indexes —
     // keeping its zsei_container_id; before registration, local/ as before. Durable replace.
     fn save_graph(&self, g: &ThreeDGraph) -> Result<(), String> {
         let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
         let registered = std::path::Path::new(&data_dir).join(format!("graphs/3d_graph_{}.json", g.graph_id));
         let mut v = serde_json::to_value(g).map_err(|e| e.to_string())?;
-        let path = if registered.exists() {
+        let path = if graph_enrich::replaying() {
+            // 2026-12-19 (master prompt 0.13 B): the JUDGED pass builds under the creation's own id, which is this stored file's id. Its saves go to a file of their
+            // own, never over the stored graph (the merge reads that as it is); the file goes once the pass is written.
+            self.judged_pass_file(g.graph_id)
+        } else if registered.exists() {
             if let Ok(old) = std::fs::read_to_string(&registered).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) {
                 for k in ["zsei_container_id", "registered_project_id"] { if let Some(x) = old.get(k) { v[k] = x.clone(); } }
             }
@@ -1937,6 +1946,18 @@ fn map_3d_edge_str(s: &str) -> ThreeDEdgeType {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// 2026-12-18: the store query of the judged pass of a stored graph, written the way this crate's other store calls are (the answer's `result`).
+/// The container's keywords by this crate's own rule (`persist_zsei`): the first keyword of each Object node, each once, in order; `3d` when there is none.
+fn container_keywords(graph: &serde_json::Value) -> Vec<String> {
+    let object = serde_json::to_value(ThreeDNodeType::Object).ok();
+    let mut k: Vec<String> = graph.get("nodes").and_then(|n| n.as_array()).map(|ns| {
+        ns.iter().filter(|n| Some(&n["node_type"]) == object.as_ref()).filter_map(|n| n.get("keywords").and_then(|kw| kw.as_array()).and_then(|kw| kw.first()).and_then(|x| x.as_str()).map(String::from)).collect()
+    }).unwrap_or_default();
+    k.sort(); k.dedup();
+    if k.is_empty() { k.push("3d".to_string()); }
+    // container keyword set kept WHOLE (no 12-keyword cut — doctrine audit #33, 2026-11-04)
+    k
+}
+
 async fn enrich_zsei(query: serde_json::Value) -> Result<serde_json::Value, String> {
     let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".into());
     let resp = reqwest::Client::new().post(format!("{host}/zsei/query"))
@@ -1973,6 +1994,10 @@ async fn create_graph(
 /// by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
 async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<ThreeDModalityOutput, String> {
     let pending = graph_enrich::read_pending("3d_graph", graph_id)?;
+    // 2026-12-19 (master prompt 0.13 B): this crate stores the graph file under the id its build ran with, and that is the id the host knows the graph by (there is no
+    // separate id the creation built under). The judged pass builds under it too, so every node path is the creation's own; while it runs, this crate's `save_graph`
+    // keeps off the stored file (it writes a file of its own, removed once the pass is written).
+    graph_enrich::set_build_id(Some(graph_id));
     if !judge {
         return Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
     }
@@ -2005,7 +2030,8 @@ async fn create_graph_into(
         ("surfaces", "Surface"), ("volumes", "Volume"), ("metaballs", "Metaball"), ("grease_pencil_layers", "GreasePencilLayer"), ("geometry_node_trees", "GeometryNodes"), ("hair_systems", "Hair"), ("dynamic_paint_surfaces", "DynamicPaint"),
         ("render_layers", "RenderLayer"), ("motion_tracks", "MotionTrack"), ("tracking_markers", "TrackingMarker"), ("solved_cameras", "SolvedCamera"), ("libraries", "Library"), ("custom_attributes", "CustomAttribute"), ("bounding_boxes", "BoundingBoxNode")]);
     let supplied = supplied_records::records(&analysis, &["processing_notes", "compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "surfaces", "tracking_markers", "volumes", "unit_system", "bvh_motion", "bounding_boxes", "fps"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThreeDGraphNode> = Vec::new();
     let mut edges: Vec<ThreeDGraphEdge> = Vec::new();
@@ -2770,10 +2796,10 @@ async fn create_graph_into(
     let mut final_graph = ThreeDGraph {
         graph_id, project_id,
         source_description: format!("{} {}", analysis.source_format, analysis.source_path.unwrap_or_default()),
-        nodes, edges, root_node_id: root_id, up_axis: Some(glue::up_name(&graph_up).to_string()), state: GraphStateType::SemanticEnriched,
-        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+        nodes, edges, root_node_id: root_id, up_axis: Some(glue::up_name(&graph_up).to_string()), state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
         created_at: now.clone(), updated_at: now.clone(), version: 1,
-        version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+        version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
@@ -2824,10 +2850,11 @@ async fn create_graph_into(
     // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
     // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
-        let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
-            Ok(rebuilt) => graph_enrich::finish("3d_graph", existing, built_as, &rebuilt, |q| async move { enrich_zsei(q).await }).await,
+            // 2026-12-19 (master prompt 0.13 B): the stored file keeps its own container id (`zsei_container_id`, which is not the id the host knows this graph by) and
+            // its own keyword rule (`container_keywords`); the file this pass saved its build to goes once the pass is written
+            Ok(rebuilt) => graph_enrich::finish_stored(&graph_enrich::graph_path("3d_graph", existing), existing, Some(executor.judged_pass_file(existing)), &rebuilt, Some(container_keywords), |q| async move { enrich_zsei(q).await }).await,
             Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
         };
         return match judged {
