@@ -371,29 +371,40 @@ where
     F: Fn(Value) -> Fut,
     Fut: std::future::Future<Output = Result<Value, String>>,
 {
-    let path = graph_path(file_prefix, graph_id);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("the stored graph {graph_id} cannot be read ({}): {e}; the judged pass is NOT written", path.display()))?;
+    let provisional = if built_as == graph_id { None } else { Some(graph_path(file_prefix, built_as)) };
+    finish_at(&graph_path(file_prefix, graph_id), graph_id, provisional, rebuilt, zsei).await
+}
+
+/// `finish` for a graph whose file is not named by the id the host knows (a crate that stores the file under the id its build minted and reports the container's id):
+/// `path` is the stored file, `container_id` the id the host queued, `provisional` the file the build wrote and that can go once the pass is written (None when it wrote none).
+pub async fn finish_at<F, Fut>(path: &Path, container_id: u64, provisional: Option<PathBuf>, rebuilt: &Value, zsei: F) -> Result<Value, String>
+where
+    F: Fn(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, String>>,
+{
+    let graph_id = container_id;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("the stored graph {graph_id} cannot be read ({}): {e}; the judged pass is NOT written", path.display()))?;
     let mut stored: Value = serde_json::from_str(&text).map_err(|e| format!("the stored graph {graph_id} ({}) does not match the graph schema: {e}; the judged pass is NOT written", path.display()))?;
     let mut rebuilt = rebuilt.clone();
     if let Some(o) = rebuilt.as_object_mut() {
         o.insert("graph_id".to_string(), json!(graph_id));
     }
     let mut report = merge_into_stored(&mut stored, &rebuilt)?;
-    write_whole(&path, serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?)?;
-    if built_as != graph_id {
-        let _ = std::fs::remove_file(graph_path(file_prefix, built_as));
+    write_whole(path, serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?)?;
+    if let Some(provisional) = provisional {
+        let _ = std::fs::remove_file(provisional);
     }
     let keywords = keywords_of(&stored);
-    match refresh_keywords(zsei, graph_id, &keywords).await {
+    match refresh_keywords(zsei, container_id, &keywords).await {
         Ok(()) => report["container_keywords"] = json!(true),
         Err(e) => {
-            eprintln!("graph_enrich ({file_prefix}): graph {graph_id} was written; {e}");
+            eprintln!("graph_enrich ({graph_id}): the graph was written; {e}");
             report["container_keywords"] = json!(false);
             report["container_keywords_note"] = json!(e);
         }
     }
     report["graph_id"] = json!(graph_id);
-    record(file_prefix, &report);
+    record(&path.display().to_string(), &report);
     Ok(report)
 }
 

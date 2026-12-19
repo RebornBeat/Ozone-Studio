@@ -55,6 +55,8 @@ mod capture;
 mod k_validation; // the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 
 // Same real-ZSEI-over-HTTP pattern as text modality (100) and code modality
 // (101) — this pipeline had never actually been built/exercised before (see
@@ -420,6 +422,13 @@ pub enum MathAction {
         #[serde(default)]
         link_to_existing: bool,
         /// 2026-12-03: judge Derives / Implies / Generalizes / Specializes / Contradicts / SimilarTo between nominated steps (strength-N yes/no); the host sets it
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass builds the graph again
+    /// with the judge on and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1564,9 +1573,11 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             link_to_existing,
             judge: run_judge,
         } => {
-            let graph = create_graph(analysis, project_id, graph_name, link_to_existing, run_judge).await?;
+            let graph = create_graph(analysis, project_id, graph_name, link_to_existing, run_judge, None).await?;
             ("CreateGraph", MathResult::Graph(graph))
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        MathAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await,
 
         MathAction::UpdateGraph { graph_id, updates } => {
             let graph = update_graph(graph_id, updates).await?;
@@ -3262,12 +3273,52 @@ async fn simplify_expression(
     })
 }
 
+/// 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass. This crate's graph file is named
+/// by the id the build minted (`file_id`), while the host knows the container's id, so the file id travels inside the kept input.
+fn keep_for_judged_pass(container_id: u64, file_id: u64) {
+    let Some(mut input) = graph_enrich::creation_input() else {
+        eprintln!("graph_enrich (math): graph {container_id} was built without the judge and its input was not handed over (the creation did not enter through main), so its judged pass is not queued");
+        return;
+    };
+    input["file_id"] = serde_json::json!(file_id);
+    if let Some(e) = graph_enrich::keep_pending("math", container_id, &input) {
+        eprintln!("graph_enrich: {e}; the judged pass stays owed");
+    }
+}
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored math graph. The structural `CreateGraph` committed the graph without its judged step relations and kept
+/// its own input beside the graph (shared/graph_enrich.rs). This pass reads that input, builds the graph again with the judge on (nothing committed, no container created,
+/// no cross-container linking repeated), and merges it into the stored one under the same id. The kept input leaves only when the pass was written. With `judge: false`
+/// the stored graph is returned as it is.
+async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, MathResult), String> {
+    let pending = graph_enrich::read_pending("math", graph_id)?;
+    if !judge {
+        return Ok(("EnrichGraph", MathResult::Graph(get_graph(graph_id).await?)));
+    }
+    let file_id = pending["input"]["file_id"].as_u64().unwrap_or(graph_id);
+    let MathAction::CreateGraph { analysis, project_id, graph_name, .. } = serde_json::from_value::<MathAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a MathAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    graph_enrich::set_replaying(true);
+    let built = create_graph(analysis, project_id, graph_name, false, true, Some((graph_id, file_id))).await;
+    graph_enrich::set_replaying(false);
+    let graph = built?;
+    if let Err(e) = graph_enrich::drop_pending("math", graph_id) {
+        eprintln!("graph_enrich: {e}");
+    }
+    Ok(("EnrichGraph", MathResult::Graph(graph)))
+}
+
 async fn create_graph(
     analysis: MathAnalysisResult,
     project_id: u64,
     graph_name: Option<String>,
     link_to_existing: bool,
     run_judge: bool,
+    /// 2026-12-18: `Some((the id the host knows, the id the stored file is named by))` on the judged pass of a stored graph; `None` for a creation.
+    into_graph_id: Option<(u64, u64)>,
 ) -> Result<MathGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["dependencies", "scope_tree", "steps", "title"]);
@@ -3351,7 +3402,7 @@ async fn create_graph(
                 let ev_node_id = step_node_id;
                 tokio::spawn(async move {
                     let client = shared_http_client();
-                    let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                    if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                         .json(&serde_json::json!({
                             "project_id": ev_project_id,
                             "modality": "math",
@@ -3698,9 +3749,22 @@ async fn create_graph(
     // in-process run) rather than failing the whole analysis — same
     // graceful-degradation posture as code modality's identical call.
     let mut link_metrics: Option<Value> = None;
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build above committed nothing; the rebuilt graph is merged into the stored one under
+    // the id the host knows (shared/graph_enrich.rs), no container is created and no cross-container linking is repeated, and this returns.
+    if let Some((existing, file_id)) = into_graph_id {
+        let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+        graph_enrich::finish_at(&graph_enrich::graph_path("math", file_id), existing, None, &rebuilt, |q| async move { zsei_query(q).await }).await?;
+        graph.graph_id = existing;
+        return Ok(graph);
+    }
     match persist_graph_container(&graph, &analysis, graph.graph_id, project_id).await {
         Ok((container_id, keywords, topics)) => {
+            let file_id = graph.graph_id;
             graph.graph_id = container_id;
+            // 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass
+            if !run_judge {
+                keep_for_judged_pass(container_id, file_id);
+            }
             // Cross-relationship linking (task 57) — same gate and same
             // helper shape text/code use; linking failure never fails the
             // graph creation itself (non-fatal by design inside the helper).
@@ -4493,6 +4557,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    graph_enrich::remember_input(&input.to_string()); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
 
     match execute(input).await {
         Ok(output) => {
