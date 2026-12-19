@@ -34,6 +34,8 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -86,6 +88,13 @@ pub enum DepthModalityAction {
         analysis: DepthAnalysisResult,
         project_id: u64,
         /// judge nominated relationships (the host sets it)
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass rebuilds the graph with the
+    /// judge on under the same id and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1549,7 +1558,41 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-18 (master prompt 0.13 B, extended to every judged pipeline): `CreateGraph` in two passes. With the judge off this entry builds the STRUCTURAL graph (no model
+/// call) and keeps the creation's own input beside the graph, so the host's enrichment worker can ask for the judged pass (`EnrichGraph`). With the judge on nothing changes.
 async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
+    let mut out = create_graph_into(executor, analysis, project_id, run_judge, None).await;
+    if let Some(e) = graph_enrich::after_creation("depth", out.success, out.graph_id, run_judge) {
+        out.save_error = Some(match out.save_error.take() { Some(s) => format!("{s}; {e}"), None => e });
+    }
+    out
+}
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. It reads the input the structural creation kept, runs this crate's own build with the judge on
+/// (nothing committed on the way), and `graph_enrich::finish` merges the rebuilt graph into the stored one under the same id. A vote that cannot be obtained is asked again
+/// by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
+async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<DepthModalityOutput, String> {
+    let pending = graph_enrich::read_pending("depth", graph_id)?;
+    if !judge {
+        return Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
+    }
+    let DepthModalityAction::CreateGraph { analysis, project_id, .. } = serde_json::from_value::<DepthModalityAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a DepthModalityAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    graph_enrich::set_replaying(true);
+    let out = create_graph_into(executor, analysis, project_id, true, Some(graph_id)).await;
+    graph_enrich::set_replaying(false);
+    if out.success {
+        if let Err(e) = graph_enrich::drop_pending("depth", graph_id) {
+            eprintln!("graph_enrich: {e}");
+        }
+    }
+    Ok(out)
+}
+
+async fn create_graph_into(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool, into_graph_id: Option<u64>) -> DepthModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
     if run_judge {
@@ -1569,8 +1612,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
 
     // ── ROOT ──
     let root_id = node_id;
-    let scene_type_opt = executor.infer_scene_type_llm(&analysis).await;
-    let scene_type = scene_type_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
+    // 2026-12-18 (master prompt 0.13 B): the scene type is a model label, so the structural pass asks for none. The judged pass (`EnrichGraph`) rebuilds the graph with it.
+    let scene_type_opt = if run_judge { executor.infer_scene_type_llm(&analysis).await } else { None };
+    let scene_type = scene_type_opt.clone().unwrap_or_else(|| if run_judge { "unclassified (the model call failed; no label)".to_string() } else { graph_enrich::PENDING_LABEL.to_string() });
     nodes.push(DepthGraphNode {
         node_id: root_id, node_type: DepthNodeType::DepthScene,
         content: format!("Depth scene [{}]: {}pts {}clusters {}planes {}meshes {}objs coord={:?}",
@@ -1624,7 +1668,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
     }
 
     // ── EXTRACTED PLANES ──
-    let plane_type_classifications = executor.infer_plane_types_llm(&analysis.extracted_planes).await;
+    // 2026-12-18 (master prompt 0.13 B): plane types are model labels; the structural pass asks for none (each plane then keeps the type the source states, or "not stated")
+    let plane_type_classifications = if run_judge { executor.infer_plane_types_llm(&analysis.extracted_planes).await } else { Vec::new() };
     let plane_type_map: HashMap<u64, String> = plane_type_classifications.into_iter().collect();
 
     let plane_node_ids: Vec<(u64, u64)> = analysis.extracted_planes.iter().map(|p| {
@@ -1663,7 +1708,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
     }
 
     // ── POINT CLUSTERS ──
-    let cluster_classifications = executor.classify_clusters_llm(&analysis.point_clusters).await;
+    // 2026-12-18 (master prompt 0.13 B): cluster classes are model labels; the structural pass asks for none (each cluster then keeps the label the analysis states)
+    let cluster_classifications = if run_judge { executor.classify_clusters_llm(&analysis.point_clusters).await } else { Vec::new() };
     let cluster_class_map: HashMap<u64, (String, String)> = cluster_classifications.into_iter()
         .map(|(id, label, reason)| (id, (label, reason))).collect();
 
@@ -2021,7 +2067,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
     }
 
     // ── HOOK 2: OnInferRelationships ──
-    let (inferred, zs_sem) = executor.infer_semantic_relationships_validated(&nodes).await;
+    // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
+    // this block makes.
+    let (inferred, zs_sem) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
     let zs_accepted = zs_sem.accepted;
     let zs_rejected = zs_sem.rejected;
     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
@@ -2046,7 +2094,20 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         eprintln!("depth save_graph failed: file=assets/pipelines/modalities/depth/main.rs container={graph_id} stage=enriched error={e}");
         save_errors.push(format!("enriched: {e}"));
     }
-    if let Err(e) = persist_depth_graph(&mut final_graph).await {
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
+    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    if let Some(existing) = into_graph_id {
+        let built_as = final_graph.graph_id;
+        final_graph.graph_id = existing;
+        let judged = match serde_json::to_value(&final_graph) {
+            Ok(rebuilt) => graph_enrich::finish("depth", existing, built_as, &rebuilt, |q| async move { zsei_query(q).await }).await,
+            Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
+        };
+        return match judged {
+            Ok(_) => DepthModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() },
+            Err(e) => DepthModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
+        };
+    } else if let Err(e) = persist_depth_graph(&mut final_graph).await {
         eprintln!("depth persist: graph built but ZSEI Container persistence failed (depth previously bypassed this entirely — see 2026-10-12 audit): {e}");
         save_errors.push(format!("zsei persist: {e}"));
     }
@@ -2158,6 +2219,8 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
         DepthModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
             Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        DepthModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
         DepthModalityAction::UpdateGraph { graph_id, new_frames, project_id } => {
             let mut graph = executor.load_graph(graph_id)?;
@@ -2940,6 +3003,7 @@ fn main() {
     // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: depth_sensing --input '<json>'"); std::process::exit(1); }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
     // PipelineInput envelope {"data": {...}, "context": {...}} — unwrap
     // `data` when present (the text/math contract), else parse the payload

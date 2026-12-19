@@ -1,0 +1,530 @@
+//! The judged pass of a two-pass graph (2026-12-18, master prompt 0.13 B; extended to every judged pipeline by the operator's decision of that day).
+//!
+//! WHY: a vote is asked again until a model answers, so a `CreateGraph` that votes waits when no model is reachable — inside file processing or a walk's stage 4b.
+//! A crate that judges parts of its graph now builds it in two passes. `CreateGraph` without the judge builds the STRUCTURAL graph, commits it and returns
+//! (no model call), and keeps what the judged pass needs beside the graph: the creation's own input. The host queues the pass
+//! (`src/orchestrator/graph_enrichment.rs`) and asks the crate for `EnrichGraph`.
+//!
+//! HOW: the crate runs its own graph build again with the judge ON and commits nothing on the way (the build keeps a provisional id, so its own intermediate
+//! saves never touch the stored file), then hands the rebuilt graph to `finish`. `finish` reads the stored graph as it is at that moment, merges the rebuilt
+//! one into it and writes it back under the same graph id; the container keeps its id and gets the keywords of the merged graph. The result is what one
+//! judged creation would have stored, PLUS whatever another action added to the stored graph in the meantime (a cross-modal link, an entry concept, a
+//! hook's edge): those are kept, never overwritten.
+//!
+//! THE MERGE (`merge_into_stored`, on the two graphs as JSON):
+//! - a node of the rebuilt graph whose id the stored graph has: every field the rebuilt node states is written into the stored node (a judged fill: a type,
+//!   a label, a length); fields only the stored node has stay. Before any is written the two must line up (same node type and same materialized path). When
+//!   they do not, the node ids shifted and NOTHING is written: the pass is reported and the stored graph is as it was.
+//! - a node whose id the stored graph does not have is added (a judged node).
+//! - an edge is matched by its two ends and its type, never by its id (a judged edge shifts the ids of the edges after it). A rebuilt edge the stored graph
+//!   lacks is added with a free id; one both have gets the rebuilt edge's fields and keeps its own id.
+//! - whatever only the stored graph has is kept. A node or edge the judged build does NOT make (a placeholder the judged graph would not contain) is kept too.
+//! - every other field of the graph: a list is the union of both, `updated_at` the later, anything else takes the rebuilt graph's value (its final state is
+//!   the one a single judged creation reaches).
+//!
+//! NOT REPEATED on the judged pass: no container is created, and the live node events are not posted (`replaying()`). No vote is timed out here.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+static REPLAYING: AtomicBool = AtomicBool::new(false);
+static RAW_INPUT: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_replaying(on: bool) {
+    REPLAYING.store(on, Ordering::SeqCst);
+}
+
+/// Whether this process is rebuilding a stored graph with the judge on. The live node events are not posted then: the host saw those nodes when they were created.
+pub fn replaying() -> bool {
+    REPLAYING.load(Ordering::SeqCst)
+}
+
+/// What a node says where a model label belongs while its graph has had only the structural pass (never "the model call failed": no call was made).
+pub const PENDING_LABEL: &str = "not judged yet (the judged pass of this graph has not run)";
+
+pub fn data_dir() -> String {
+    std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// `main` hands over the input it was given, so the creation's own action can be kept for its judged pass exactly as it arrived.
+pub fn remember_input(raw: &str) {
+    if let Ok(mut slot) = RAW_INPUT.lock() {
+        if !raw.trim().is_empty() {
+            *slot = Some(raw.to_string());
+        }
+    }
+}
+
+/// The `CreateGraph` action this process was entered with, as JSON. It is found wrapped (`{"action": {…}}`), inside the host's envelope
+/// (`{"data": {"action": {…}}}`) or bare. None when the input was not a creation, or was not handed over.
+pub fn creation_input() -> Option<Value> {
+    let raw = RAW_INPUT.lock().ok().and_then(|s| s.clone())?;
+    let mut v: Value = serde_json::from_str(&raw).ok()?;
+    if v.get("data").map(|d| d.is_object()).unwrap_or(false) {
+        v = v["data"].clone();
+    }
+    if v.get("action").map(|a| a.is_object()).unwrap_or(false) {
+        v = v["action"].clone();
+    }
+    (v.get("type").and_then(Value::as_str) == Some("CreateGraph")).then_some(v)
+}
+
+/// Where the judged pass of graph `graph_id` finds what it needs: `<data>/graphs/<file prefix>_pending_<graph id>.json`.
+pub fn pending_path(file_prefix: &str, graph_id: u64) -> PathBuf {
+    Path::new(&data_dir()).join("graphs").join(format!("{file_prefix}_pending_{graph_id}.json"))
+}
+
+/// The file a graph is stored in: `<data>/graphs/<file prefix>_<graph id>.json` (the name each crate's own save and load use).
+pub fn graph_path(file_prefix: &str, graph_id: u64) -> PathBuf {
+    Path::new(&data_dir()).join("graphs").join(format!("{file_prefix}_{graph_id}.json"))
+}
+
+fn write_whole(path: &Path, text: String) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    // the temporary name carries this process's id: two processes never write the same temporary file
+    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A structural creation succeeded: keep its input beside the graph for the judged pass. A graph whose input is already kept is left as it is. The message of a
+/// failure to keep it, or None.
+pub fn keep_pending(file_prefix: &str, graph_id: u64, input: &Value) -> Option<String> {
+    let path = pending_path(file_prefix, graph_id);
+    if path.exists() {
+        return None;
+    }
+    let body = json!({ "modality_file_prefix": file_prefix, "graph_id": graph_id, "kept_at_unix": now_secs(), "input": input });
+    write_whole(&path, body.to_string()).err().map(|e| format!("the judged pass of graph {graph_id} cannot be queued ({e})"))
+}
+
+/// What a structural creation kept for graph `graph_id`. The error says why nothing is waiting, and a kept input that cannot be read is left where it is.
+pub fn read_pending(file_prefix: &str, graph_id: u64) -> Result<Value, String> {
+    let path = pending_path(file_prefix, graph_id);
+    match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("the kept creation of graph {graph_id} ({}) does not read back: {e}; it is left where it is", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("nothing is waiting for graph {graph_id}: its creation ran with the judge, or its judged pass already ran"))
+        }
+        Err(e) => Err(format!("the kept creation of graph {graph_id} cannot be read ({}): {e}", path.display())),
+    }
+}
+
+/// The judged pass ran: the kept input leaves. A file that is already gone is not an error.
+pub fn drop_pending(file_prefix: &str, graph_id: u64) -> Result<(), String> {
+    let path = pending_path(file_prefix, graph_id);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("the kept creation of graph {graph_id} could not be removed ({}): {e}", path.display())),
+    }
+}
+
+/// Called by a crate after its structural `CreateGraph` returned. When the creation did not run the judge and succeeded, its input is kept beside the graph.
+/// What it could not do is said here (and returned), never dropped: a creation that was not entered through `main` has no input to keep.
+pub fn after_creation(file_prefix: &str, success: bool, graph_id: Option<u64>, judge: bool) -> Option<String> {
+    if judge || !success {
+        return None;
+    }
+    let Some(graph_id) = graph_id else {
+        eprintln!("graph_enrich ({file_prefix}): the graph was created without an id, so its judged pass cannot be queued; it stays owed");
+        return Some(format!("{file_prefix}: the graph was created without an id, so its judged pass cannot be queued"));
+    };
+    let Some(input) = creation_input() else {
+        eprintln!("graph_enrich ({file_prefix}): graph {graph_id} was built without the judge and its input was not handed over (the creation did not enter through main), so its judged pass is not queued");
+        return Some(format!("{file_prefix}: the judged pass of graph {graph_id} is not queued: the creation's input was not handed over"));
+    };
+    if let Some(e) = keep_pending(file_prefix, graph_id, &input) {
+        eprintln!("graph_enrich ({e}); the judged pass stays owed");
+        return Some(e);
+    }
+    None
+}
+
+fn node_id(v: &Value) -> Option<u64> {
+    v.get("node_id").or_else(|| v.get("id")).and_then(Value::as_u64)
+}
+
+fn edge_id_of(v: &Value) -> Option<u64> {
+    v.get("edge_id").or_else(|| v.get("id")).and_then(Value::as_u64)
+}
+
+/// An edge's identity: its two ends and its type (the three field-name pairs the graph schemas use).
+fn edge_key(e: &Value) -> String {
+    let end = |names: &[&str]| names.iter().find_map(|n| e.get(*n)).cloned().unwrap_or(Value::Null);
+    serde_json::to_string(&(end(&["from_node", "from", "source"]), end(&["to_node", "to", "target"]), e.get("edge_type").or_else(|| e.get("type")).cloned().unwrap_or(Value::Null)))
+        .unwrap_or_default()
+}
+
+/// Writes every field `from` states into `into`; fields only `into` has stay. False when either is not an object.
+fn overlay(into: &mut Value, from: &Value) -> bool {
+    match (into.as_object_mut(), from.as_object()) {
+        (Some(a), Some(b)) => {
+            for (k, v) in b {
+                a.insert(k.clone(), v.clone());
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Every keyword of a graph's nodes, sorted, each once.
+pub fn keywords_of(graph: &Value) -> Vec<String> {
+    let mut k: Vec<String> = graph
+        .get("nodes")
+        .and_then(Value::as_array)
+        .map(|ns| {
+            ns.iter()
+                .filter_map(|n| n.get("keywords"))
+                .filter_map(Value::as_array)
+                .flat_map(|a| a.iter().filter_map(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    k.sort();
+    k.dedup();
+    k
+}
+
+/// The rebuilt graph, merged into the stored one (the rules are in the module doc). The stored graph is changed only when every common node lines up. The report
+/// counts what was added and what was filled.
+pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value) -> Result<Value, String> {
+    let (Some(s), Some(r)) = (stored.as_object_mut(), rebuilt.as_object()) else {
+        return Err("the stored graph and the rebuilt graph must both be objects".into());
+    };
+    let s_nodes: Vec<Value> = s.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let r_nodes: Vec<Value> = r.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let s_edges: Vec<Value> = s.get("edges").and_then(Value::as_array).cloned().unwrap_or_default();
+    let r_edges: Vec<Value> = r.get("edges").and_then(Value::as_array).cloned().unwrap_or_default();
+
+    // 1. every node both graphs have must line up before anything is written
+    for rn in &r_nodes {
+        let Some(id) = node_id(rn) else { continue };
+        if let Some(sn) = s_nodes.iter().find(|n| node_id(n) == Some(id)) {
+            let lined_up = ["node_type", "materialized_path"].iter().all(|f| rn.get(*f).unwrap_or(&Value::Null) == sn.get(*f).unwrap_or(&Value::Null));
+            if !lined_up {
+                return Err(format!(
+                    "node {id} of the graph built with the judge does not line up with node {id} of the stored graph (type {:?} at {:?} against type {:?} at {:?}): the node ids shifted, so nothing was written and the stored graph is as it was",
+                    rn.get("node_type"), rn.get("materialized_path"), sn.get("node_type"), sn.get("materialized_path")
+                ));
+            }
+        }
+    }
+
+    // 2. nodes: filled where both have the id, added where only the rebuilt graph has it
+    let mut nodes_added = 0usize;
+    let mut nodes_updated = 0usize;
+    if let Some(list) = s.get_mut("nodes").and_then(Value::as_array_mut) {
+        for rn in r_nodes {
+            let Some(id) = node_id(&rn) else { continue };
+            match list.iter_mut().find(|n| node_id(n) == Some(id)) {
+                Some(sn) => {
+                    if overlay(sn, &rn) {
+                        nodes_updated += 1;
+                    }
+                }
+                None => {
+                    list.push(rn);
+                    nodes_added += 1;
+                }
+            }
+        }
+    }
+
+    // 3. edges: matched by their ends and type; a stored edge keeps its own id
+    let mut edges_added = 0usize;
+    let mut edges_updated = 0usize;
+    if let Some(list) = s.get_mut("edges").and_then(Value::as_array_mut) {
+        let mut used: Vec<u64> = list.iter().filter_map(edge_id_of).collect();
+        for re in r_edges {
+            let key = edge_key(&re);
+            match list.iter_mut().find(|e| edge_key(e) == key) {
+                Some(se) => {
+                    let own_id = edge_id_of(se);
+                    let mut fields = re.clone();
+                    if let Some(o) = fields.as_object_mut() {
+                        o.remove("edge_id");
+                        o.remove("id");
+                    }
+                    if overlay(se, &fields) {
+                        edges_updated += 1;
+                    }
+                    // the rebuilt edge's other id fields never replace the stored edge's own id
+                    if let (Some(id), true) = (own_id, se.get("edge_id").is_some()) {
+                        se["edge_id"] = json!(id);
+                    }
+                }
+                None => {
+                    let mut e = re.clone();
+                    let mut id = edge_id_of(&e).unwrap_or(0);
+                    while used.contains(&id) {
+                        id += 1;
+                    }
+                    used.push(id);
+                    if let Some(o) = e.as_object_mut() {
+                        o.insert("edge_id".to_string(), json!(id));
+                    }
+                    list.push(e);
+                    edges_added += 1;
+                }
+            }
+        }
+    }
+
+    // 4. every other field of the graph
+    for (k, rv) in r {
+        if k == "nodes" || k == "edges" {
+            continue;
+        }
+        match s.get_mut(k) {
+            Some(Value::Array(sa)) => {
+                if let Value::Array(ra) = rv {
+                    for item in ra {
+                        if !sa.contains(item) {
+                            sa.push(item.clone());
+                        }
+                    }
+                }
+            }
+            Some(sv) if k == "updated_at" => {
+                let later = match (rv.as_str(), sv.as_str()) {
+                    (Some(a), Some(b)) => a > b,
+                    _ => true,
+                };
+                if later {
+                    *sv = rv.clone();
+                }
+            }
+            Some(sv) => *sv = rv.clone(),
+            None => {
+                s.insert(k.clone(), rv.clone());
+            }
+        }
+    }
+
+    Ok(json!({
+        "stored_nodes_before": s_nodes.len(), "stored_edges_before": s_edges.len(),
+        "rebuilt_nodes": r_nodes.len(), "rebuilt_edges": r_edges.len(),
+        "nodes_added": nodes_added, "nodes_filled": nodes_updated,
+        "edges_added": edges_added, "edges_filled": edges_updated,
+    }))
+}
+
+/// The container keeps its id; its keywords take the merged graph's (the container's other context is read back and sent unchanged). The read and the write are the
+/// host's own (`GetContainer`, then `UpdateContainer` with the whole context), the pattern of its `AddRelationship`.
+async fn refresh_keywords<F, Fut>(zsei: F, container_id: u64, keywords: &[String]) -> Result<(), String>
+where
+    F: Fn(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, String>>,
+{
+    let got = zsei(json!({ "GetContainer": { "container_id": container_id } })).await?;
+    let mut context = got
+        .get("Container")
+        .and_then(|c| c.get("local_state"))
+        .and_then(|l| l.get("context"))
+        .cloned()
+        .filter(|c| c.is_object())
+        .ok_or_else(|| "the graph's container could not be read back, so its keywords stay as they were".to_string())?;
+    let mut all: Vec<String> = context
+        .get("keywords")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    for k in keywords {
+        if !all.contains(k) {
+            all.push(k.clone());
+        }
+    }
+    all.sort();
+    all.dedup();
+    context["keywords"] = json!(all);
+    zsei(json!({ "UpdateContainer": { "container_id": container_id, "updates": { "metadata": null, "context": context, "storage": null, "hints": null } } })).await?;
+    Ok(())
+}
+
+fn record(file_prefix: &str, report: &Value) {
+    use std::io::Write;
+    let dir = Path::new(&data_dir()).join("model_calls");
+    let row = json!({ "ts_unix": now_secs(), "graph_file_prefix": file_prefix, "report": report });
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(dir.join("graph_enrichment.jsonl")))
+        .and_then(|mut f| writeln!(f, "{row}"));
+    if let Err(e) = written {
+        eprintln!("graph_enrich: the judged pass of graph {} was written but its record could not be: {e}", report["graph_id"]);
+    }
+}
+
+/// The judged pass of one graph, written. `rebuilt` is the graph the crate built with the judge on, under its provisional id `built_as`. The stored graph is read
+/// now, the rebuilt one is merged into it, the result is written under `graph_id` (through a temporary file), the container's keywords follow, and the
+/// provisional file the build wrote is removed. A failure before the write leaves the stored graph exactly as it was. `zsei` is the crate's own store query.
+pub async fn finish<F, Fut>(file_prefix: &str, graph_id: u64, built_as: u64, rebuilt: &Value, zsei: F) -> Result<Value, String>
+where
+    F: Fn(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, String>>,
+{
+    let path = graph_path(file_prefix, graph_id);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("the stored graph {graph_id} cannot be read ({}): {e}; the judged pass is NOT written", path.display()))?;
+    let mut stored: Value = serde_json::from_str(&text).map_err(|e| format!("the stored graph {graph_id} ({}) does not match the graph schema: {e}; the judged pass is NOT written", path.display()))?;
+    let mut rebuilt = rebuilt.clone();
+    if let Some(o) = rebuilt.as_object_mut() {
+        o.insert("graph_id".to_string(), json!(graph_id));
+    }
+    let mut report = merge_into_stored(&mut stored, &rebuilt)?;
+    write_whole(&path, serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?)?;
+    if built_as != graph_id {
+        let _ = std::fs::remove_file(graph_path(file_prefix, built_as));
+    }
+    let keywords = keywords_of(&stored);
+    match refresh_keywords(zsei, graph_id, &keywords).await {
+        Ok(()) => report["container_keywords"] = json!(true),
+        Err(e) => {
+            eprintln!("graph_enrich ({file_prefix}): graph {graph_id} was written; {e}");
+            report["container_keywords"] = json!(false);
+            report["container_keywords_note"] = json!(e);
+        }
+    }
+    report["graph_id"] = json!(graph_id);
+    record(file_prefix, &report);
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: u64, kind: &str, content: &str) -> Value {
+        json!({ "node_id": id, "node_type": kind, "content": content, "materialized_path": format!("/Graph_9/{kind}/{id}"), "keywords": ["k".into()] })
+    }
+    fn edge(id: u64, from: u64, to: u64, kind: &str) -> Value {
+        json!({ "edge_id": id, "from_node": from, "to_node": to, "edge_type": kind, "weight": 1.0 })
+    }
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oz-graph-enrich-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("OZONE_ZSEI_DATA_DIR", &dir);
+        dir
+    }
+
+    #[test]
+    fn a_judged_node_and_a_judged_edge_are_added_and_what_others_added_stays() {
+        // the stored graph: two structural nodes, plus a node and an edge a cross-modal link added after creation
+        let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b"), node(900, "CrossModalLink", "to graph 4")], "edges": [edge(1, 1, 2, "Contains"), edge(50, 1, 900, "LinksTo")], "state": "Created", "updated_at": "2026-12-18T10:00:00Z" });
+        // the judged build: the same two nodes, a judged relation edge between them (its id lands on one the stored graph uses), and a judged node
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b"), node(3, "JudgedConcept", "c")], "edges": [edge(50, 1, 2, "ScanCoverage"), edge(51, 1, 2, "Contains")], "state": "Finalized", "updated_at": "2026-12-18T10:05:00Z" });
+        let report = merge_into_stored(&mut stored, &rebuilt).unwrap();
+        let ids: Vec<u64> = stored["nodes"].as_array().unwrap().iter().map(|n| n["node_id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, vec![1, 2, 900, 3], "the other action's node stays, the judged node is added");
+        let edges = stored["edges"].as_array().unwrap();
+        assert_eq!(edges.len(), 3, "{edges}");
+        assert_eq!(edges[0], edge(1, 1, 2, "Contains"), "a stored edge keeps its own id and is not duplicated");
+        assert_eq!(edges[1], edge(50, 1, 900, "LinksTo"), "the other action's edge stays");
+        let judged = &edges[2];
+        assert_eq!((judged["from_node"].as_u64(), judged["to_node"].as_u64(), judged["edge_type"].as_str()), (Some(1), Some(2), Some("ScanCoverage")));
+        assert_ne!(judged["edge_id"].as_u64(), Some(50), "the judged edge does not take the id another edge uses");
+        assert_eq!((report["nodes_added"].as_u64(), report["edges_added"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(stored["state"], "Finalized", "the final state of a judged creation");
+        assert_eq!(stored["updated_at"], "2026-12-18T10:05:00Z", "the later time");
+        assert_eq!(stored["graph_id"], 9, "the stored graph keeps its id");
+    }
+
+    #[test]
+    fn a_judged_fill_reaches_the_stored_node_and_its_own_fields_stay() {
+        let mut stored = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 4, "node_type": "Plane", "content": "plane of Unknown type", "materialized_path": "/Graph_9/Plane/4", "added_by_a_hook": true })], "edges": [] });
+        let rebuilt = json!({ "graph_id": 77, "nodes": [json!({ "node_id": 4, "node_type": "Plane", "content": "plane of Wall type", "materialized_path": "/Graph_9/Plane/4", "keywords": ["wall"] })], "edges": [] });
+        let report = merge_into_stored(&mut stored, &rebuilt).unwrap();
+        assert_eq!(stored["nodes"][0]["content"], "plane of Wall type");
+        assert_eq!(stored["nodes"][0]["keywords"], json!(["wall"]));
+        assert_eq!(stored["nodes"][0]["added_by_a_hook"], true, "a field only the stored node had stays");
+        assert_eq!(report["nodes_filled"], 1);
+    }
+
+    #[test]
+    fn when_the_node_ids_do_not_line_up_nothing_is_written() {
+        let original = json!({ "graph_id": 9, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b")], "edges": [edge(1, 1, 2, "Contains")] });
+        let mut stored = original.clone();
+        // the judged build inserted a node in the middle: its node 2 is what the stored graph calls node 1's neighbour
+        let shifted = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "JudgedConcept", "inserted"), node(3, "Cluster", "b")], "edges": [] });
+        let err = merge_into_stored(&mut stored, &shifted).unwrap_err();
+        assert!(err.contains("does not line up"), "{err}");
+        assert_eq!(stored, original, "the stored graph is exactly as it was");
+    }
+
+    #[test]
+    fn lists_are_united_and_a_field_only_the_rebuilt_graph_has_is_taken() {
+        let mut stored = json!({ "graph_id": 9, "nodes": [], "edges": [], "zero_shot_rejected": ["x"], "notes": ["kept"] });
+        let rebuilt = json!({ "graph_id": 77, "nodes": [], "edges": [], "zero_shot_rejected": ["x", "y"], "judged_records": ["r"] });
+        merge_into_stored(&mut stored, &rebuilt).unwrap();
+        assert_eq!(stored["zero_shot_rejected"], json!(["x", "y"]), "each item once");
+        assert_eq!(stored["notes"], json!(["kept"]), "a list only the stored graph has stays");
+        assert_eq!(stored["judged_records"], json!(["r"]));
+    }
+
+    #[test]
+    fn the_creation_input_is_found_wrapped_in_an_envelope_or_bare() {
+        remember_input(r#"{"data": {"action": {"type": "CreateGraph", "project_id": 3}}}"#);
+        assert_eq!(creation_input().unwrap()["project_id"], 3);
+        remember_input(r#"{"action": {"type": "Analyze", "text": "x"}}"#);
+        assert!(creation_input().is_none());
+        remember_input(r#"{"type": "CreateGraph", "analysis": {"a": 1}, "judge": false}"#);
+        assert_eq!(creation_input().unwrap()["judge"], false);
+        remember_input("not json");
+        assert!(creation_input().is_none());
+    }
+
+    #[test]
+    fn a_kept_creation_is_read_back_and_dropped_and_nothing_is_kept_for_a_judged_or_failed_creation() {
+        let dir = temp_dir("pending");
+        assert!(after_creation("depth", true, Some(5), true).is_none(), "a judged creation owes nothing");
+        assert!(after_creation("depth", false, Some(5), false).is_none(), "a failed creation owes nothing");
+        assert!(keep_pending("depth", 5, &json!({ "type": "CreateGraph", "project_id": 3 })).is_none());
+        let kept = read_pending("depth", 5).unwrap();
+        assert_eq!(kept["input"]["project_id"], 3);
+        assert_eq!(kept["graph_id"], 5);
+        assert!(read_pending("depth", 6).unwrap_err().contains("nothing is waiting"));
+        drop_pending("depth", 5).unwrap();
+        drop_pending("depth", 5).unwrap();
+        assert!(!pending_path("depth", 5).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_writes_the_merged_graph_under_the_same_id_and_removes_the_provisional_file() {
+        let dir = temp_dir("finish");
+        let stored_path = graph_path("depth", 5);
+        std::fs::create_dir_all(stored_path.parent().unwrap()).unwrap();
+        std::fs::write(&stored_path, json!({ "graph_id": 5, "nodes": [node(1, "ScanPos", "a")], "edges": [], "updated_at": "1" }).to_string()).unwrap();
+        let provisional = graph_path("depth", 77);
+        std::fs::write(&provisional, "{}").unwrap();
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b")], "edges": [edge(1, 1, 2, "Contains")], "updated_at": "2" });
+        let zsei = |q: Value| async move {
+            if q.get("GetContainer").is_some() {
+                Ok(json!({ "Container": { "local_state": { "context": { "keywords": ["depth"], "topics": ["depth"] } } } }))
+            } else {
+                Ok(json!({ "Success": true }))
+            }
+        };
+        let report = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+            .block_on(finish("depth", 5, 77, &rebuilt, zsei)).unwrap();
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&stored_path).unwrap()).unwrap();
+        assert_eq!(written["graph_id"], 5);
+        assert_eq!(written["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(written["edges"].as_array().unwrap().len(), 1);
+        assert!(!provisional.exists(), "the build's provisional file is removed");
+        assert_eq!(report["nodes_added"], 1);
+        assert_eq!(report["container_keywords"], true);
+        assert_eq!(keywords_of(&written), vec!["k".to_string()]);
+        let rows = std::fs::read_to_string(dir.join("model_calls").join("graph_enrichment.jsonl")).unwrap();
+        assert!(rows.contains("\"graph_id\":5"), "{rows}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
