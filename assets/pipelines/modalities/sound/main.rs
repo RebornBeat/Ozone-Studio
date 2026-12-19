@@ -2278,9 +2278,11 @@ async fn create_graph_into(
         }
     }
 
-    // 2026-12-19 (master prompt 0.13 B): the modulation nodes a judged YES makes are collected here and made after every structural node (below, after the supplied
-    // records are drawn). Each entry: the event's node, the verdict, the node's content, its path.
-    let mut judged_modulations: Vec<(u64, serde_json::Value, String, String)> = Vec::new();
+    // 2026-12-19 (master prompt 0.13 B): the modulation nodes a judged YES makes. They are made in this block, as before (HOOK 2 below is shown them), but under shadow ids
+    // (`graph_enrich::SHADOW_BASE`). Numbered inside the build they would take ids before the waveform and stated-link nodes and the supplied records, and so shift their
+    // ids in the judged build — the judged pass could then not line its nodes up with the stored graph. At the end of the build they are numbered after every structural
+    // node, and every edge that names one follows.
+    let mut judged_modulations: Vec<SoundGraphNode> = Vec::new();
     // AmplitudeModulatedBy (2026-12-03, JUDGED): a measured modulation only nominates; the event gets the edge on a strength-N yes
     if run_judge {
         for md in &analysis.modulations {
@@ -2295,9 +2297,16 @@ async fn create_graph_into(
             let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
             let record = judge::verdict_record("sound:amplitude_modulated", "measured envelope periodicity", &q, yes);
             if !yes { continue; }
-            // 2026-12-19 (master prompt 0.13 B): the node is made after every structural node (see `judged_modulations` below). Made here it would take an id before the
-            // waveform and stated-link nodes, and so shift their ids in the judged build — the judged pass could then not line its nodes up with the stored graph.
-            judged_modulations.push((en, record, format!("Amplitude modulation {:.1} Hz depth {:.3}", md.rate_hz, md.depth), format!("/Modalities/Sound/Project_{}/Graph_{}/Modulation/{}", project_id, graph_id, md.event_id)));
+            // 2026-12-19 (master prompt 0.13 B): the node is made under a shadow id (numbered after every structural node at the end of the build), so a YES never shifts
+            // the id of a node the structural build makes; its two edges are made here as before and follow it.
+            let mn = graph_enrich::SHADOW_BASE + judged_modulations.len() as u64;
+            judged_modulations.push(SoundGraphNode { node_id: mn, node_type: SoundNodeType::ModulationNode, content: format!("Amplitude modulation {:.1} Hz depth {:.3}", md.rate_hz, md.depth), materialized_path: Some(format!("/Modalities/Sound/Project_{}/Graph_{}/Modulation/{}", project_id, graph_id, md.event_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["modulation".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(SoundGraphEdge { edge_id, from_node: root_id, to_node: mn, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            let mut properties = HashMap::new();
+            properties.insert("judgement".to_string(), record);
+            edges.push(SoundGraphEdge { edge_id, from_node: en, to_node: mn, edge_type: SoundEdgeType::AmplitudeModulatedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
         }
     }
 
@@ -2353,9 +2362,12 @@ async fn create_graph_into(
     // ── HOOK 2: OnInferRelationships ──
     // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
     // this block makes.
-    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
+    // 2026-12-19 (master prompt 0.13 B): the modulation nodes made under shadow ids are part of what HOOK 2 is shown, as they were when they were numbered inside the build
+    let mut hook_nodes = nodes.clone();
+    hook_nodes.extend(judged_modulations.iter().cloned());
+    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&hook_nodes).await } else { Default::default() };
     let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
-    let valid_ids: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+    let valid_ids: std::collections::HashSet<u64> = hook_nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
         if valid_ids.contains(&from) && valid_ids.contains(&to) && from != to {
             edges.push(SoundGraphEdge {
@@ -2396,23 +2408,22 @@ async fn create_graph_into(
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
-    // 2026-12-19 (master prompt 0.13 B): the modulation nodes a judged YES makes. They are made HERE, after every structural node (also the supplied records just drawn,
-    // which number theirs after the greatest id), so a YES never shifts the id of a node the structural build makes and the judged pass lines its nodes up with the
-    // stored graph. Each hangs under the root and its event is linked to it with the verdict, in the same fields the build gave it before.
+    // 2026-12-19 (master prompt 0.13 B): the modulation nodes are numbered HERE, after every structural node (also the supplied records just drawn, which number theirs
+    // after the greatest id), so a YES never shifts the id of a node the structural build makes and the judged pass lines its nodes up with the stored graph. Every edge
+    // end that named a shadow id follows its node.
     if !judged_modulations.is_empty() {
         let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-        for (en, record, content, path) in judged_modulations {
-            let mn = next_node;
+        let mut follows: HashMap<u64, u64> = HashMap::new();
+        for n in &mut judged_modulations {
+            follows.insert(n.node_id, next_node);
+            n.node_id = next_node;
             next_node += 1;
-            final_graph.nodes.push(SoundGraphNode { node_id: mn, node_type: SoundNodeType::ModulationNode, content, materialized_path: Some(path), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["modulation".into()], hotness_score: 0.0, ..Default::default() });
-            final_graph.edges.push(SoundGraphEdge { edge_id: next_edge, from_node: root_id, to_node: mn, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-            next_edge += 1;
-            let mut properties = HashMap::new();
-            properties.insert("judgement".to_string(), record);
-            final_graph.edges.push(SoundGraphEdge { edge_id: next_edge, from_node: en, to_node: mn, edge_type: SoundEdgeType::AmplitudeModulatedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
-            next_edge += 1;
         }
+        for e in &mut final_graph.edges {
+            if let Some(&id) = follows.get(&e.from_node) { e.from_node = id; }
+            if let Some(&id) = follows.get(&e.to_node) { e.to_node = id; }
+        }
+        final_graph.nodes.append(&mut judged_modulations);
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sound create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
