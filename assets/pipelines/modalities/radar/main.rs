@@ -1629,7 +1629,13 @@ async fn create_graph_into(
     for sar in &analysis.sar_images { for f in &sar.detected_features { supplied.push(("sar_patches".to_string(), serde_json::json!({ "image_id": sar.image_id, "feature": f }))); } }
     supplied.extend(analysis.beam_patterns.iter().map(|v| ("beam_patterns".to_string(), v.clone())));
     supplied.extend(analysis.interference_sources.iter().map(|v| ("interference_sources".to_string(), v.clone())));
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<RadarGraphNode> = Vec::new();
     let mut edges: Vec<RadarGraphEdge> = Vec::new();
@@ -2122,7 +2128,7 @@ async fn create_graph_into(
             node_type: RadarNodeType::WeatherCell,
             content: format!(
                 "Weather {}: Z={:.1}dBZ vel={}m/s",
-                not_stated::shown(&weather.precipitation_type), weather.reflectivity_dbz, weather.radial_velocity_ms.map_or("not stated".to_string(), |v| v.to_string())
+                shown_type(&weather.precipitation_type, run_judge), weather.reflectivity_dbz, weather.radial_velocity_ms.map_or("not stated".to_string(), |v| v.to_string())
             ),
             radial_velocity_ms: weather.radial_velocity_ms,
             // 2026-12-06: the measured reflectivity is kept as data, not only in the content text (WeatherCellsAbove reads it)
@@ -2510,6 +2516,8 @@ async fn create_graph_into(
     }
 
     // Save final graph
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
     let mut final_graph = RadarGraph {
         zero_shot_relations: zs_accepted,
         zero_shot_rejected: zs_rejected,
@@ -2519,10 +2527,10 @@ async fn create_graph_into(
         nodes: nodes.clone(),
         edges: edges.clone(),
         root_node_id: root_id,
-        state: GraphStateType::SemanticEnriched,
+        state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
         state_history: vec![GraphStateTransition {
             from: GraphStateType::Created,
-            to: GraphStateType::SemanticEnriched,
+            to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
             timestamp: now.clone(),
             triggered_by_step: None,
         }],
@@ -2531,14 +2539,14 @@ async fn create_graph_into(
         version: 1,
         version_notes: vec![VersionNote {
             version: 1,
-            note: format!(
-                "Semantic enrichment complete: {} nodes, {} edges",
-                nodes.len(),
-                edges.len()
-            ),
+            note: if run_judge {
+                format!("Semantic enrichment complete: {} nodes, {} edges", nodes.len(), edges.len())
+            } else {
+                format!("{}: {} nodes, {} edges", graph_enrich::STRUCTURAL_NOTE, nodes.len(), edges.len())
+            },
             step_index: None,
             timestamp: now.clone(),
-            change_type: ChangeType::EnrichedBySemantic,
+            change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created },
         }],
     };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
@@ -2549,9 +2557,10 @@ async fn create_graph_into(
         eprintln!("radar create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
+        drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
