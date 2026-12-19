@@ -46,6 +46,8 @@ mod model_call; // E10: pipeline-9 call for the judgement sites
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/judge.rs"]
 mod judge; // E10: yes/no strength-N judgement sites   // 2026-11-26: shared SimilarTo nominator (set Jaccard neighbours)
 
@@ -131,6 +133,13 @@ pub enum ChemistryAction {
         #[serde(default)]
         graph_name: Option<String>,
         /// judge the rings whose aromaticity the rule only nominates (a charged or hypervalent ring atom): strength-N yes/no; the host sets it
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass builds the graph again
+    /// with the judge on and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1213,11 +1222,18 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             judge,
         } => {
             let mut graph = create_graph(analysis, project_id, graph_name, judge).await?;
-            if let Err(e) = persist_chemistry_graph(&mut graph).await {
+            let stored = persist_chemistry_graph(&mut graph).await;
+            if let Err(e) = stored.as_ref() {
                 eprintln!("chemistry CreateGraph: ZSEI persistence failed: {e}");
+            }
+            // 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass (`EnrichGraph`)
+            if stored.is_ok() {
+                let _ = graph_enrich::after_creation("chemistry", true, Some(graph.graph_id), judge);
             }
             ("CreateGraph", ChemistryResult::Graph(graph))
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        ChemistryAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await,
 
         ChemistryAction::UpdateGraph { graph_id, updates } => {
             let graph = update_graph(graph_id, updates).await?;
@@ -2004,6 +2020,28 @@ async fn persist_chemistry_graph(graph: &mut ChemistryGraph) -> Result<(), Strin
     Ok(())
 }
 
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored chemistry graph. The structural `CreateGraph` committed the graph with its contested rings undecided and kept
+/// its own input beside the graph (shared/graph_enrich.rs). This pass reads that input, builds the graph again with the ring votes, and merges it into the stored one under the
+/// same id. Nothing is committed on the way; the kept input leaves only when the pass was written. With `judge: false` the stored graph is returned as it is.
+async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, ChemistryResult), String> {
+    let pending = graph_enrich::read_pending("chemistry", graph_id)?;
+    if !judge {
+        return Ok(("EnrichGraph", ChemistryResult::Graph(get_graph(graph_id).await?)));
+    }
+    let ChemistryAction::CreateGraph { analysis, project_id, graph_name, .. } = serde_json::from_value::<ChemistryAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a ChemistryAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    let graph = create_graph(analysis, project_id, graph_name, true).await?;
+    let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+    graph_enrich::finish("chemistry", graph_id, graph.graph_id, &rebuilt, |q| async move { zsei_query(q).await }).await?;
+    if let Err(e) = graph_enrich::drop_pending("chemistry", graph_id) {
+        eprintln!("graph_enrich: {e}");
+    }
+    Ok(("EnrichGraph", ChemistryResult::Graph(get_graph(graph_id).await?)))
+}
+
 async fn create_graph(
     analysis: ChemistryAnalysisResult,
     project_id: u64,
@@ -2069,7 +2107,7 @@ async fn create_graph(
             let nid = mol_node_id;
             tokio::spawn(async move {
                 let client = reqwest::Client::new();
-                let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                     .json(&serde_json::json!({
                         "project_id": pid,
                         "modality": "chemistry",
@@ -2729,6 +2767,7 @@ async fn main() {
         eprintln!("Usage: chemistry --input '<json>' (or JSON on stdin)");
         std::process::exit(1);
     }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     let input: Value = match serde_json::from_str::<Value>(&input_json) {
         Ok(v) => match v.get("data") { Some(d) => d.clone(), None => v },
         Err(e) => {
