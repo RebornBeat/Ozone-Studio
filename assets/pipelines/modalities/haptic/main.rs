@@ -2011,6 +2011,9 @@ async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -
 async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool, into_graph_id: Option<u64>) -> HapticModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
+    // 2026-12-19: the vibrations whose trigger the source does not state, as the analysis arrives (before any judged fill). A trigger the judged pass picks turns the rule
+    // CAUSES VIBRATION (below) on for them, so the edge it writes must say the trigger was judged, never stated.
+    let trigger_unstated: std::collections::HashSet<u64> = analysis.vibration_events.iter().filter(|v| matches!(v.trigger, VibrationTrigger::Unknown)).map(|v| v.event_id).collect();
     if run_judge {
         if let Some(r) = analysis.texture_classification.as_mut() { let _ = judge::fill_unknown_field("haptic:roughness_class_fill", std::slice::from_mut(r), "roughness_class", &["VerySmooth", "Smooth", "MediumSmooth", "Medium", "MediumRough", "Rough", "VeryRough", "Sandpaper"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await; }
         if let Some(r) = analysis.grip_analysis.as_mut() { let _ = judge::fill_unknown_field("haptic:grasp_type_fill", std::slice::from_mut(r), "grasp_type", &["Pinch", "Power", "Tripod", "Palmar", "Lateral", "Tip", "Hook", "Spherical", "Cylindrical", "Enveloping", "Bimanual"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await; }
@@ -2545,20 +2548,34 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
     // A vibration event that STATES its trigger as slip onset (`VibrationTrigger::SlipOnset`) and whose start falls inside the span of exactly ONE slip event is that slip's vibration: the trigger is stated, the time containment is
     // measured, so the edge is written without a judge (`judged: false`, the basis on the edge). When several slips cover the start, which of them caused it is a judgement (site haptic:causes_vibration), asked only when judging is
     // on; with no judging an ambiguous vibration gets no edge. A vibration that does not state a slip trigger is never linked here.
+    // 2026-12-19 (master prompt 0.13 B): a trigger the SOURCE does not state can be picked as slip onset by the judged pass (site haptic:trigger_fill). Such a vibration
+    // enters this rule in the judged pass only; its edge is a judged one (`judged: true`, the basis on the edge says the trigger was picked, the containment measured).
     {
         let mut ambiguous: Vec<(u64, u64, HapticEdgeType, String)> = Vec::new();
         for ve in analysis.vibration_events.iter().filter(|v| matches!(v.trigger, VibrationTrigger::SlipOnset)) {
             let Some(&(_, vid)) = vib_node_ids.iter().find(|(id, _)| *id == ve.event_id) else { continue };
             let cands: Vec<&(u64, u64)> = analysis.slip_events.iter().filter(|s| ve.start_time_sec >= s.start_time_sec && ve.start_time_sec <= s.start_time_sec + s.duration_sec as f64)
                 .filter_map(|s| slip_node_ids.iter().find(|(id, _)| *id == s.slip_id)).collect();
+            let trigger_judged = trigger_unstated.contains(&ve.event_id);
+            let stated = if trigger_judged { "the source states no trigger for the vibration; slip onset was picked and voted by the model (site haptic:trigger_fill)" } else { "the vibration states a slip-onset trigger" };
             if cands.len() == 1 {
                 let mut properties = HashMap::new();
-                properties.insert("basis".to_string(), serde_json::json!("the vibration states a slip-onset trigger and starts inside this slip's span (the only slip that covers its start)"));
-                properties.insert("judged".to_string(), serde_json::json!(false));
-                edges.push(HapticGraphEdge { edge_id, from_node: cands[0].1, to_node: vid, edge_type: HapticEdgeType::CausesVibration, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                properties.insert("basis".to_string(), serde_json::json!(if trigger_judged {
+                    format!("{stated}, and the vibration starts inside this slip's span (the only slip that covers its start)")
+                } else {
+                    "the vibration states a slip-onset trigger and starts inside this slip's span (the only slip that covers its start)".to_string()
+                }));
+                properties.insert("judged".to_string(), serde_json::json!(trigger_judged));
+                edges.push(HapticGraphEdge { edge_id, from_node: cands[0].1, to_node: vid, edge_type: HapticEdgeType::CausesVibration, weight: 1.0, provenance: if trigger_judged { EdgeProvenance::DerivedFromHook } else { EdgeProvenance::DerivedFromPrompt }, version: 1, properties, ..Default::default() });
                 edge_id += 1;
             } else if cands.len() > 1 && run_judge {
-                for c in cands { ambiguous.push((c.1, vid, HapticEdgeType::CausesVibration, format!("the vibration states a slip-onset trigger and starts at {:.4} s; {} slips cover that instant", ve.start_time_sec, analysis.slip_events.iter().filter(|s| ve.start_time_sec >= s.start_time_sec && ve.start_time_sec <= s.start_time_sec + s.duration_sec as f64).count()))); }
+                let covering = analysis.slip_events.iter().filter(|s| ve.start_time_sec >= s.start_time_sec && ve.start_time_sec <= s.start_time_sec + s.duration_sec as f64).count();
+                let question = if trigger_judged {
+                    format!("{stated}; the vibration starts at {:.4} s; {covering} slips cover that instant", ve.start_time_sec)
+                } else {
+                    format!("the vibration states a slip-onset trigger and starts at {:.4} s; {covering} slips cover that instant", ve.start_time_sec)
+                };
+                for c in cands { ambiguous.push((c.1, vid, HapticEdgeType::CausesVibration, question.clone())); }
             }
         }
         if !ambiguous.is_empty() {
