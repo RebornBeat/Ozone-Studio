@@ -63,6 +63,8 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 mod k_validation; // E10: the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // E10: yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -106,6 +108,13 @@ pub enum BCIModalityAction {
         analysis: BCIAnalysisResult,
         project_id: u64,
         /// 2026-12-16: run the labellers that propose a brain region or a decoded class (model proposals, strength-N voted); default false (no model call)
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass rebuilds the graph with the
+    /// judge on under the same id and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1675,7 +1684,41 @@ fn map_bci_edge_str(s: &str) -> BCIEdgeType {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-18 (master prompt 0.13 B, extended to every judged pipeline): `CreateGraph` in two passes. With the judge off this entry builds the STRUCTURAL graph (no model
+/// call) and keeps the creation's own input beside the graph, so the host's enrichment worker can ask for the judged pass (`EnrichGraph`). With the judge on nothing changes.
 async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64, run_judge: bool) -> BCIModalityOutput {
+    let mut out = create_graph_into(executor, analysis, project_id, run_judge, None).await;
+    if let Some(e) = graph_enrich::after_creation("bci", out.success, out.graph_id, run_judge) {
+        out.save_error = Some(match out.save_error.take() { Some(s) => format!("{s}; {e}"), None => e });
+    }
+    out
+}
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. It reads the input the structural creation kept, runs this crate's own build with the judge on
+/// (nothing committed on the way), and `graph_enrich::finish` merges the rebuilt graph into the stored one under the same id. A vote that cannot be obtained is asked again
+/// by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
+async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<BCIModalityOutput, String> {
+    let pending = graph_enrich::read_pending("bci", graph_id)?;
+    if !judge {
+        return Ok(BCIModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
+    }
+    let BCIModalityAction::CreateGraph { analysis, project_id, .. } = serde_json::from_value::<BCIModalityAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a BCIModalityAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    graph_enrich::set_replaying(true);
+    let out = create_graph_into(executor, analysis, project_id, true, Some(graph_id)).await;
+    graph_enrich::set_replaying(false);
+    if out.success {
+        if let Err(e) = graph_enrich::drop_pending("bci", graph_id) {
+            eprintln!("graph_enrich: {e}");
+        }
+    }
+    Ok(out)
+}
+
+async fn create_graph_into(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64, run_judge: bool, into_graph_id: Option<u64>) -> BCIModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
     if run_judge {
@@ -1755,7 +1798,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
             let ev_node_id = sid;
             tokio::spawn(async move {
                 let client = reqwest::Client::new();
-                let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                     .json(&serde_json::json!({
                         "project_id": ev_project_id,
                         "modality": "bci",
@@ -2188,7 +2231,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
     }
 
     // ── HOOK 2: OnInferRelationships ──
-    let (inferred, zs_sem) = executor.infer_semantic_relationships_validated(&nodes).await;
+    // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
+    // this block makes.
+    let (inferred, zs_sem) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
     let zs_accepted = zs_sem.accepted;
     let zs_rejected = zs_sem.rejected;
     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
@@ -2286,7 +2331,20 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         eprintln!("bci save_graph failed: file=assets/pipelines/modalities/BCI/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));
     }
-    if let Err(e) = persist_bci_graph(&mut final_graph).await {
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
+    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    if let Some(existing) = into_graph_id {
+        let built_as = final_graph.graph_id;
+        final_graph.graph_id = existing;
+        let judged = match serde_json::to_value(&final_graph) {
+            Ok(rebuilt) => graph_enrich::finish("bci", existing, built_as, &rebuilt, |q| async move { zsei_query(q).await }).await,
+            Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
+        };
+        return match judged {
+            Ok(_) => BCIModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() },
+            Err(e) => BCIModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
+        };
+    } else if let Err(e) = persist_bci_graph(&mut final_graph).await {
         eprintln!("bci persist: graph built but ZSEI persistence failed: {e}");
         save_errors.push(format!("persist: {e}"));
     }
@@ -2479,6 +2537,8 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
         BCIModalityAction::CreateGraph { analysis, project_id, judge } => {
             Ok(create_graph(&executor, analysis, project_id, judge).await)
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        BCIModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
         BCIModalityAction::UpdateGraph { graph_id, new_commands, project_id } => {
             let mut graph = executor.load_graph(graph_id)?;
@@ -3354,6 +3414,7 @@ fn main() {
         eprintln!("Usage: bci_pipeline --input '<json>'");
         std::process::exit(1);
     }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
     // PipelineInput envelope {"data": {...}, "context": {...}} — unwrap
     // `data` when present (the text/math contract), else parse the payload
