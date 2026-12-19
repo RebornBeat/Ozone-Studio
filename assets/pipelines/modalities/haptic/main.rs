@@ -2343,16 +2343,18 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
 
     // MATERIAL CANDIDATES the model proposes (2026-12-16): each already confirmed by a strength-N yes/no inside `identify_material_llm`; a candidate named like a stated one is not made twice.
     // Gated on the judge flag. They are MaterialCandidateNodes whose content says they are model-proposed and voted; the stated list above is untouched.
-    // 2026-12-19 (master prompt 0.13 B): the nodes are collected here and numbered after every structural node (below, after the supplied records are drawn). Numbered here
-    // they would shift the ids of the compliance, geometry, grip and force-profile nodes and of the supplied records in the judged build — the judged pass could then not
-    // line its nodes up with the stored graph.
+    // 2026-12-19 (master prompt 0.13 B): the nodes are made in this block, as before (HOOK 2 below is shown them), but under shadow ids (`graph_enrich::SHADOW_BASE`).
+    // Numbered inside the build they would shift the ids of the compliance, geometry, grip and force-profile nodes and of the supplied records in the judged build — the
+    // judged pass could then not line its nodes up with the stored graph. At the end of the build they are numbered after every structural node, and every edge that
+    // names one follows.
     let mut judged_materials: Vec<HapticGraphNode> = Vec::new();
     if run_judge {
         let stated_names: std::collections::HashSet<String> = analysis.material_identification.iter().map(|m| m.material_name.to_lowercase()).collect();
         for (k, mc) in executor.identify_material_llm(&analysis).await.into_iter().enumerate() {
             if mc.material_name.trim().is_empty() || stated_names.contains(&mc.material_name.to_lowercase()) { continue; }
+            let mcid = graph_enrich::SHADOW_BASE + judged_materials.len() as u64;
             judged_materials.push(HapticGraphNode {
-                node_id: 0, node_type: HapticNodeType::MaterialCandidateNode,
+                node_id: mcid, node_type: HapticNodeType::MaterialCandidateNode,
                 content: format!("Material [{}]: {} (model-proposed, voted) E={:?}Pa", not_stated::shown(&mc.category), mc.material_name, mc.youngs_modulus_estimate_pa),
                 material_name: Some(mc.material_name.clone()),
                 stiffness_n_per_mm: mc.youngs_modulus_estimate_pa.map(|e| (e / 1e6) as f32),
@@ -2362,6 +2364,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
                 keywords: { let mut __kw: Vec<String> = vec!["material".into(), "model-proposed".into(), mc.material_name.to_lowercase()]; if not_stated::is_stated(&mc.category) { __kw.push(format!("{:?}",mc.category).to_lowercase()); } __kw },
                 hotness_score: 0.0, ..Default::default()
             });
+            edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: mcid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+            edge_id += 1;
         }
     }
 
@@ -2637,9 +2641,12 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
     // ── HOOK 2: OnInferRelationships ──
     // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
     // this block makes.
-    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
+    // 2026-12-19 (master prompt 0.13 B): the material nodes made under shadow ids are part of what HOOK 2 is shown, as they were when they were numbered inside the build
+    let mut hook_nodes = nodes.clone();
+    hook_nodes.extend(judged_materials.iter().cloned());
+    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&hook_nodes).await } else { Default::default() };
     let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
-    let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+    let valid: std::collections::HashSet<u64> = hook_nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
         if valid.contains(&from) && valid.contains(&to) && from != to {
             edges.push(HapticGraphEdge { edge_id, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties: { let mut p = HashMap::new(); p.insert("reason".into(), serde_json::json!(reason)); p }, ..Default::default() });
@@ -2661,16 +2668,20 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
     }
-    // 2026-12-19 (master prompt 0.13 B): the material nodes the model proposes (each voted) are numbered HERE, after every structural node and the supplied records, so
-    // they never shift the id of a node the structural build makes and the judged pass lines its nodes up with the stored graph. Each hangs under the root, as before.
+    // 2026-12-19 (master prompt 0.13 B): the material nodes are numbered HERE, after every structural node (also the supplied records just drawn, which number theirs after
+    // the greatest id), so they never shift the id of a node the structural build makes and the judged pass lines its nodes up with the stored graph. Every edge end that
+    // named a shadow id follows its node.
     if !judged_materials.is_empty() {
         let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        let mut follows: HashMap<u64, u64> = HashMap::new();
         for n in &mut judged_materials {
+            follows.insert(n.node_id, next_node);
             n.node_id = next_node;
             next_node += 1;
-            final_graph.edges.push(HapticGraphEdge { edge_id: next_edge, from_node: root_id, to_node: n.node_id, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
-            next_edge += 1;
+        }
+        for e in &mut final_graph.edges {
+            if let Some(&id) = follows.get(&e.from_node) { e.from_node = id; }
+            if let Some(&id) = follows.get(&e.to_node) { e.to_node = id; }
         }
         final_graph.nodes.append(&mut judged_materials);
     }
