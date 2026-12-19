@@ -44,6 +44,38 @@ pub fn verdict_record(site: &str, nominated_by: &str, question: &str, confirmed:
     })
 }
 
+// ── 2026-12-19: EVERY NOMINATION IS JUDGED, WITH ITS CONTEXT ─────────────────────────────────────────────────────────────────
+// Operator, this day: "I find it weird it is only there for aromatics when there are so many"; "cost is not a factor; accuracy is the most important
+// factor"; the model CAN verify a claim code derived, "with the right context". A build's rule-derived claims (a definition match, a pattern, a
+// calculation, a derived substructure) are each a nomination: each is put to the strength-N yes/no with the evidence beside it. The nomination STAYS
+// in the graph whatever the verdict (a signal-derived value is never dropped); the verdict goes beside it, so a reader tells a claim the judge
+// confirmed from one it disputed. Before this, a crate that never had the executor template judged one property and wrote every other as settled.
+
+/// One claim a build derived by a rule, to be judged. `id` is the node or edge the claim is written on. `question` carries the claim AND its
+/// context: what the claim is about, in the source's own terms (the atoms, the bonds, the text, the neighbours, the references).
+pub struct Nomination {
+    pub id: u64,
+    pub site: &'static str,
+    pub nominated_by: String,
+    pub question: String,
+}
+
+/// Judge every nomination, one by one: none is skipped and no count is capped. Returns `(id, the verdict record, the verdict)` in the order given.
+/// `ask` is the crate's own model call, given the site's name and the full prompt. A vote that no model answers waits and is re-asked (the vote
+/// core's rule), so this belongs in the judged pass, which runs off the creation's path.
+pub async fn judge_nominations<F, Fut>(nominations: &[Nomination], ask: F) -> Vec<(u64, serde_json::Value, bool)>
+where
+    F: Fn(&str, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let mut judged = Vec::with_capacity(nominations.len());
+    for n in nominations {
+        let yes = confirm(|p: String| ask(n.site, p), &n.question, true).await;
+        judged.push((n.id, verdict_record(n.site, &n.nominated_by, &n.question, yes), yes));
+    }
+    judged
+}
+
 // ── 2026-12-16: MODEL PROPOSALS ARE NOMINATIONS ──────────────────────────────────────────────────────────────────────────────
 // The typed pipelines asked a model to propose relations and labels and wrote what passed a structural check. A proposal is a
 // nomination like any other: each one is put to the strength-N yes/no before it exists, and every verdict is recorded.
@@ -243,6 +275,20 @@ mod pick_declared_tests {
     #[test] fn a_pick_on_the_list_that_is_confirmed_is_returned() {
         let ask = |q: String| async move { if q.contains("QUESTION: which ONE") { Ok("Hydrolysis.".to_string()) } else { Ok("YES".to_string()) } };
         assert_eq!(run(pick_declared("t:x", "e", &["Addition", "Hydrolysis"], ask)), Some("Hydrolysis".to_string()));
+    }
+    // 2026-12-19 (operator: the judge is not for one property): every nomination is asked at its own site, and each answer comes back with the id it belongs to
+    #[test] fn every_nomination_is_asked_at_its_own_site_and_answers_with_its_own_id() {
+        let noms = [
+            super::Nomination { id: 7, site: "t:nom_a", nominated_by: "a rule".to_string(), question: "claim A, with its context".to_string() },
+            super::Nomination { id: 9, site: "t:nom_b", nominated_by: "a rule".to_string(), question: "claim B, with its context".to_string() },
+        ];
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let ask = |site: &str, _q: String| { asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst); let yes = site == "t:nom_a"; async move { Ok(if yes { "YES".to_string() } else { "NO".to_string() }) } };
+        let got = run(super::judge_nominations(&noms, ask));
+        assert!(asked.load(std::sync::atomic::Ordering::SeqCst) >= noms.len(), "each nomination is asked at least once");
+        assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), vec![7, 9]);
+        assert_eq!((got[0].2, got[1].2), (true, false));
+        assert_eq!((got[0].1["verdict"].as_str(), got[1].1["judgement_site"].as_str()), (Some("yes"), Some("t:nom_b")));
     }
     #[test] fn none_and_a_pick_off_the_list_give_no_value() {
         let none = |_q: String| async move { Ok("none".to_string()) };

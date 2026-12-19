@@ -50,6 +50,10 @@ mod k_validation; // E10: the one vote primitive
 mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/judge.rs"]
 mod judge; // E10: yes/no strength-N judgement sites   // 2026-11-26: shared SimilarTo nominator (set Jaccard neighbours)
+#[path = "../../shared/semantic_relations.rs"]
+mod semantic_relations; // 2026-12-19: the whole graph's semantic relations, proposed, validated, voted (what every executor-template crate has as HOOK 2; this crate never had)
+#[path = "../../shared/llm_review.rs"]
+mod llm_review; // 2026-11-27: a model reply that cannot be read is captured for review (the JSON extractor of the relation proposals)
 
 // ============================================================================
 // PIPELINE METADATA
@@ -2056,7 +2060,7 @@ async fn create_graph(
     analysis: ChemistryAnalysisResult,
     project_id: u64,
     graph_name: Option<String>,
-    judge_rings: bool,
+    run_judge: bool,
 ) -> Result<ChemistryGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["drug_likeness", "inchi", "inchi_key", "iupac_name", "kinetics", "mechanism", "reaction_centers", "stereochemistry", "structure_3d", "structure_3d_absent_reason", "thermodynamics"]);
@@ -2068,6 +2072,12 @@ async fn create_graph(
     let mut node_id_counter: u64 = 1;
     let mut total_atoms = 0;
     let mut total_bonds = 0;
+    // 2026-12-19 (operator: "I find it weird it is only there for aromatics when there are so many"; cost is no factor, accuracy is): every claim this build
+    // derives by a rule is a NOMINATION, and each is judged in the judged pass with its context beside it. The claims are collected as the build makes them, in both
+    // passes alike (the two builds line up); in the structural pass each nominated node and edge says its judgement waits, in the judged pass the verdict's record
+    // is written beside the claim. The claim itself is never removed by a verdict: a signal-derived value stays (the operator's literal-honesty ruling).
+    let mut nominations: Vec<judge::Nomination> = Vec::new();
+    let mut edge_nominations: Vec<judge::Nomination> = Vec::new();
 
     // Create molecule nodes
     for molecule in &analysis.molecules {
@@ -2235,7 +2245,16 @@ async fn create_graph(
             properties.insert("basis".to_string(), Value::from(basis));
             edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
         };
+        // (2026-12-19) the judged question of one derived node: the node's own statement of the claim, then the molecule it is about. `focus` is the claim's own atoms.
+        let said = |nodes: &[ChemistryGraphNode], id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| n.content.clone()).unwrap_or_default();
+        let nominate = |nominations: &mut Vec<judge::Nomination>, id: u64, site: &'static str, by: &str, claim: String, focus: &[usize]| {
+            nominations.push(judge::Nomination { id, site, nominated_by: by.to_string(), question: format!("{claim}. {}\nIs this claim correct for this molecule as stated?", molecule_context(molecule, focus)) });
+        };
         for (fg_id, fg_atoms) in &fg_nodes { for a in fg_atoms { if *a < n_atoms { add_edge(&mut edges, atom_node(*a), *fg_id, ChemistryEdgeType::PartOf, "atom of the group"); } } }
+        for (i, (fg_id, fg_atoms)) in fg_nodes.iter().enumerate() {
+            let fg = &molecule.functional_groups[i];
+            nominate(&mut nominations, *fg_id, "chemistry:functional_group", "a SMARTS definition of the group's class matched these atoms", format!("Atoms {} of this molecule form the functional group {} (class {}; the library's definition is the SMARTS {})", fg_atoms.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", "), fg.name, fg.group_class, fg.smarts), fg_atoms);
+        }
         // ── BOND NODES (2026-12-16): the bond as an entity that carries its own properties. The BondedTo edge above stays (nothing is removed); the node adds what the edge cannot hold. ──
         for bond in &molecule.bonds {
             if bond.atom1_id >= n_atoms || bond.atom2_id >= n_atoms { continue; }
@@ -2284,6 +2303,7 @@ async fn create_graph(
                 props.insert("kind".to_string(), Value::from("calculation, not a measurement"));
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Property, name.to_string(), format!("{name} = {value} {unit} (calculated: {method})"), props);
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "computed property of the molecule");
+                nominate(&mut nominations, id, "chemistry:computed_property", "a calculation with a stated method (not a measurement)", format!("The {name} of this molecule is {value} {unit}, calculated as: {method}"), &[]);
             }
         }
         // ── STRUCTURE THE DEFINITIONS IMPLY (2026-12-16, call sites 181-185; structure.rs): stereocentres, stereo double bonds, tautomer sites, fragments, pharmacophore features ──
@@ -2294,11 +2314,13 @@ async fn create_graph(
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Stereocentre, format!("Stereocentre {}{}", c.element, c.atom), format!("tetrahedral {} atom {}: four constitutionally different substituents{}", c.element, c.atom, c.stated_parity.as_ref().map(|p| format!("; the file states parity {p}")).unwrap_or_else(|| "; the file states no parity".into())), HashMap::from([("atom".to_string(), Value::from(c.atom)), ("substituents".to_string(), pj(serde_json::to_value(&c.substituents))), ("has_hydrogen".to_string(), Value::from(c.has_hydrogen)), ("stated_parity".to_string(), pj(serde_json::to_value(&c.stated_parity)))]));
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stereocentre of the molecule");
                 if c.atom < n_atoms { add_edge(&mut edges, atom_node(c.atom), id, ChemistryEdgeType::PartOf, "the stereocentre is this atom"); }
+                nominate(&mut nominations, id, "chemistry:stereocentre", "a definition on the parsed graph (structure.rs): four constitutionally different substituents", format!("This molecule has a stereocentre: {}", said(&nodes, id)), &[c.atom]);
             }
             for r in &st.resonance_sites {
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::ResonanceSite, format!("Resonance {}", r.kind), format!("the pair on atom {} delocalises over atom {} = atom {} ({})", r.donor, r.middle, r.acceptor, r.kind), HashMap::from([("donor".to_string(), Value::from(r.donor)), ("middle".to_string(), Value::from(r.middle)), ("acceptor".to_string(), Value::from(r.acceptor)), ("kind".to_string(), Value::from(r.kind.clone()))]));
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "resonance site of the molecule");
                 for x in [r.donor, r.middle, r.acceptor] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "atom of the resonance site"); } }
+                nominate(&mut nominations, id, "chemistry:resonance_site", "the X-M=Y delocalisation pattern (structure.rs)", format!("This molecule has a resonance site: {}", said(&nodes, id)), &[r.donor, r.middle, r.acceptor]);
             }
             if let Some(forms) = st.resonance_forms.clone() {   // 2026-12-16: the forms the sites imply, on the molecule node
                 if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("resonance_forms".to_string(), forms); }
@@ -2311,17 +2333,20 @@ async fn create_graph(
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::StereoBond, format!("Stereo double bond {}={}", b.a, b.b), format!("double bond {}={} with two different substituents on each end{}", b.a, b.b, b.stated.as_ref().map(|x| format!("; the file states {x}")).unwrap_or_else(|| "; the file states no configuration".into())), HashMap::from([("atoms".to_string(), pj(serde_json::to_value([b.a, b.b]))), ("stated".to_string(), pj(serde_json::to_value(&b.stated)))]));
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stereo double bond of the molecule");
                 for x in [b.a, b.b] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "end of the double bond"); } }
+                nominate(&mut nominations, id, "chemistry:stereo_double_bond", "a definition on the parsed graph (structure.rs): two different substituents on each end", format!("This molecule has a stereo double bond: {}", said(&nodes, id)), &[b.a, b.b]);
             }
             for t in &st.tautomer_sites {
                 let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::TautomerSite, format!("Tautomer site ({})", t.kind), format!("H on atom {} could shift to atom {} across atom {} ({}){}", t.donor, t.acceptor, t.middle, t.kind, if t.degenerate == Some(true) { "; the move gives the same compound" } else { "" }), HashMap::from([("donor".to_string(), Value::from(t.donor)), ("middle".to_string(), Value::from(t.middle)), ("acceptor".to_string(), Value::from(t.acceptor)), ("kind".to_string(), Value::from(t.kind.clone())), ("degenerate".to_string(), pj(serde_json::to_value(&t.degenerate))), ("status".to_string(), Value::from("nominated by the 1,3-prototropic definition; whether two records are the same compound is the identity_equivalence judge's"))]));
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "tautomer site of the molecule");
                 for x in [t.donor, t.middle, t.acceptor] { if x < n_atoms { add_edge(&mut edges, atom_node(x), id, ChemistryEdgeType::PartOf, "atom of the site"); } }
+                nominate(&mut nominations, id, "chemistry:tautomer_site", "the 1,3-prototropic definition (structure.rs)", format!("This molecule has a tautomer site: {}", said(&nodes, id)), &[t.donor, t.middle, t.acceptor]);
             }
             if st.fragments.len() > 1 {
                 for f in &st.fragments {
                     let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Fragment, format!("Fragment {}", f.formula.clone().unwrap_or_else(|| format!("{} heavy atoms", f.heavy_atoms))), format!("component of {} atoms, net charge {:+}{}", f.atoms.len(), f.net_charge, if f.nominated_parent { " (nominated parent: most heavy atoms)" } else { "" }), HashMap::from([("atoms".to_string(), pj(serde_json::to_value(&f.atoms))), ("net_charge".to_string(), Value::from(f.net_charge)), ("heavy_atoms".to_string(), Value::from(f.heavy_atoms)), ("formula".to_string(), pj(serde_json::to_value(&f.formula))), ("nominated_parent".to_string(), Value::from(f.nominated_parent))]));
                     add_edge(&mut edges, id, mol_node_id, ChemistryEdgeType::PartOf, "a component of the record");
                     for x in &f.atoms { if *x < n_atoms { add_edge(&mut edges, atom_node(*x), id, ChemistryEdgeType::PartOf, "atom of the fragment"); } }
+                    nominate(&mut nominations, id, "chemistry:fragment", "a connected component of the record (structure.rs); the parent is the component with the most heavy atoms", format!("This record has several components. {}", said(&nodes, id)), &f.atoms);
                 }
             }
             let mut feat_ids: Vec<u64> = Vec::new();
@@ -2330,6 +2355,7 @@ async fn create_graph(
                 feat_ids.push(id);
                 add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "feature of the molecule");
                 for x in &f.atoms { if *x < n_atoms { add_edge(&mut edges, atom_node(*x), id, ChemistryEdgeType::PartOf, "atom of the feature"); } }
+                nominate(&mut nominations, id, "chemistry:pharmacophore_feature", "a donor / acceptor / aromatic ring / formal charge definition (structure.rs)", format!("This molecule has a pharmacophore feature: {}", said(&nodes, id)), &f.atoms);
             }
             for (x, y, d) in &st.feature_distances { if let (Some(&a), Some(&b)) = (feat_ids.get(*x), feat_ids.get(*y)) { let mut properties = HashMap::new(); properties.insert("distance_angstrom".to_string(), Value::from(*d)); properties.insert("basis".to_string(), Value::from("measured between the features' centres from the file's coordinates")); edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: ChemistryEdgeType::DistanceTo, weight: 1.0, properties }); } }
             if !st.notes.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("structure_notes".to_string(), pj(serde_json::to_value(&st.notes))); } }
@@ -2340,22 +2366,26 @@ async fn create_graph(
             let contested = ring.atoms.iter().any(|&a| molecule.atoms.get(a).map(|x| x.formal_charge != 0 || matches!(x.element.as_str(), "S" | "Se" | "P" | "As")).unwrap_or(false));
             let mut aromatic = ring.is_aromatic;
             let mut basis = "Hückel 4n+2 on the stated bond pattern".to_string();
-            if contested {
-                if judge_rings {
-                    let described: Vec<String> = ring.atoms.iter().filter_map(|&a| molecule.atoms.get(a)).map(|x| format!("{}{}", x.element, if x.formal_charge != 0 { format!("({:+})", x.formal_charge) } else { String::new() })).collect();
-                    let q = format!("A ring of {} atoms ({}) in a molecule with formula {}. A rule based on the Hückel 4n+2 count says this ring is {}aromatic, but the ring has a charged atom or an S / P / Se / As atom, where the rule leans on an assumption about its electrons. Is this ring AROMATIC?", ring.size, described.join(" "), molecule.formula, if ring.is_aromatic { "" } else { "not " });
-                    let yes = judge::confirm(|p: String| model_call::ask("chemistry", "ring_aromaticity", p, 20), &q, true).await;
-                    let _ = judge::verdict_record("chemistry:ring_aromaticity", "Huckel 4n+2 on a ring with a charged or hypervalent atom", &q, yes);   // 2026-12-16: the verdict was never recorded
-                    basis = format!("rule nominated {}aromatic; judged {} (strength {})", if ring.is_aromatic { "" } else { "non-" }, if yes { "AROMATIC" } else { "NOT aromatic" }, k_validation::configured_strength());
-                    aromatic = yes;
-                } else { basis = format!("rule nominated {}aromatic; contested (charged or hypervalent ring atom), not judged", if ring.is_aromatic { "" } else { "non-" }); }
+            let mut judgement = serde_json::Value::String(graph_enrich::PENDING_LABEL.to_string());
+            // 2026-12-19 (operator: the judge is not for one property): EVERY ring is judged in the judged pass, not only a contested one. The rule nominates, the judge's verdict is
+            // the value, and the rule's nomination and the verdict's record both stay on the node. In the structural pass the nomination stands and says it waits.
+            if run_judge {
+                let described: Vec<String> = ring.atoms.iter().filter_map(|&a| molecule.atoms.get(a)).map(|x| format!("{}{}", x.element, if x.formal_charge != 0 { format!("({:+})", x.formal_charge) } else { String::new() })).collect();
+                let q = format!("A ring of {} atoms ({}) in this molecule. A rule based on the Hückel 4n+2 count on the stated bonds says this ring is {}aromatic{}.\n{}\nIs this ring AROMATIC?", ring.size, described.join(" "), if ring.is_aromatic { "" } else { "not " }, if contested { ", but the ring has a charged atom or an S / P / Se / As atom, where the rule leans on an assumption about its electrons" } else { "" }, molecule_context(molecule, &ring.atoms));
+                let yes = judge::confirm(|p: String| model_call::ask("chemistry", "ring_aromaticity", p, 20), &q, true).await;
+                judgement = judge::verdict_record("chemistry:ring_aromaticity", "Hückel 4n+2 on the stated bond pattern", &q, yes);
+                basis = format!("rule nominated {}aromatic; judged {} (strength {})", if ring.is_aromatic { "" } else { "non-" }, if yes { "AROMATIC" } else { "NOT aromatic" }, k_validation::configured_strength());
+                aromatic = yes;
+            } else {
+                basis = if contested { format!("rule nominated {}aromatic; contested (charged or hypervalent ring atom), {}", if ring.is_aromatic { "" } else { "non-" }, graph_enrich::PENDING_LABEL) } else { format!("Hückel 4n+2 on the stated bond pattern; {}", graph_enrich::PENDING_LABEL) };
             }
-            // 2026-12-19 (master prompt 0.13 B): a contested ring's aromaticity is a judged one. The rule's nomination is a value derived from the stated bonds, so the structural
-            // pass KEEPS it (the operator's literal-honesty ruling: signal-derived values stay) and says of it that it is the rule's, contested, and waiting for the judged pass.
-            // Only a judged build states aromatic or not as settled. (A first version of this change blanked the nomination; corrected the same day.)
-            let waiting = contested && !judge_rings;
+            // 2026-12-19 (master prompt 0.13 B; corrected, then widened the same day): a ring's aromaticity is a judged one. The rule's nomination is a value derived from the stated
+            // bonds, so the structural pass KEEPS it (the operator's literal-honesty ruling: signal-derived values stay) and says of it that it is the rule's and waiting for the
+            // judged pass. Only a judged build states aromatic or not as settled. (A first version of this change blanked the nomination; corrected the same day.)
+            let waiting = !run_judge;
             let mut props = HashMap::new();
             props.insert("size".to_string(), Value::from(ring.size)); props.insert("aromatic".to_string(), Value::from(aromatic)); props.insert("aromatic_basis".to_string(), Value::from(basis.clone())); props.insert("contested".to_string(), Value::from(contested));
+            props.insert("judgement".to_string(), judgement);
             let named = format!("{}-membered {}ring", ring.size, if aromatic { "aromatic " } else { "" });
             let label = if waiting { format!("{named} (the rule's nomination; {})", graph_enrich::PENDING_LABEL) } else { named };
             let said = if waiting { format!("{} by the rule's count on the stated bonds, contested; {}", if aromatic { "aromatic" } else { "not aromatic" }, graph_enrich::PENDING_LABEL) } else if aromatic { "aromatic".to_string() } else { "not aromatic".to_string() };
@@ -2385,6 +2415,8 @@ async fn create_graph(
             let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::RingSystem, format!("ring system of {} rings", g.len()), format!("{} rings sharing atoms, {} atoms", g.len(), atoms.len()), props);
             add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "connected rings");
             for &i in g { add_edge(&mut edges, ring_nodes[i].0, id, ChemistryEdgeType::PartOf, "ring of the system"); }
+            let focus: Vec<usize> = atoms.iter().copied().collect();
+            nominate(&mut nominations, id, "chemistry:ring_system", "rings joined by shared atoms (a bond = fused, one atom = spiro, three or more = bridged)", format!("This molecule has a ring system: {}", said(&nodes, id)), &focus);
             system_atoms.push(atoms);
         }
         // a functional group is a substituent on a ring when one of its atoms is bonded to a ring atom without being in the ring itself
@@ -2392,7 +2424,12 @@ async fn create_graph(
             for (rid, ratoms) in &ring_nodes {
                 if fg_atoms.iter().all(|a| ratoms.contains(a)) { continue; }
                 let touches = molecule.bonds.iter().any(|b| (fg_atoms.contains(&b.atom1_id) && !ratoms.contains(&b.atom1_id) && ratoms.contains(&b.atom2_id)) || (fg_atoms.contains(&b.atom2_id) && !ratoms.contains(&b.atom2_id) && ratoms.contains(&b.atom1_id)));
-                if touches { add_edge(&mut edges, *fg_id, *rid, ChemistryEdgeType::SubstituentOn, "a group atom is bonded to a ring atom"); }
+                if touches {
+                    let eid = edges.len() as u64 + 1;
+                    add_edge(&mut edges, *fg_id, *rid, ChemistryEdgeType::SubstituentOn, "a group atom is bonded to a ring atom");
+                    let focus: Vec<usize> = fg_atoms.iter().chain(ratoms.iter()).copied().collect();
+                    nominate(&mut edge_nominations, eid, "chemistry:substituent_on", "a group atom is bonded to a ring atom without being in the ring", format!("The functional group {} is a substituent on the ring {}: one of its atoms is bonded to a ring atom and it is not itself part of the ring", nodes.iter().find(|n| n.node_id == *fg_id).map(|n| n.label.clone()).unwrap_or_default(), nodes.iter().find(|n| n.node_id == *rid).map(|n| n.label.clone()).unwrap_or_default()), &focus);
+                }
             }
         }
         // conjugated systems: atoms joined by multiple or aromatic bonds, and single bonds between two atoms that each carry one; a system holds at least two such bonds
@@ -2418,6 +2455,7 @@ async fn create_graph(
             let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::ConjugatedSystem, format!("conjugated system of {} atoms", c.len()), format!("{} atoms joined by alternating multiple / aromatic and single bonds", c.len()), props);
             add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "stated bond pattern");
             for &a in c { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the system"); }
+            nominate(&mut nominations, id, "chemistry:conjugated_system", "atoms joined by alternating multiple / aromatic and single bonds", format!("This molecule has a conjugated system: {}", said(&nodes, id)), c);
         }
         // scaffold: rings plus the chains between them (terminal non-ring atoms removed again and again)
         if !ring_nodes.is_empty() {
@@ -2432,6 +2470,8 @@ async fn create_graph(
             let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Scaffold, format!("scaffold of {} atoms", keep.len()), format!("rings and the chains joining them: {} of {} atoms", keep.len(), n_atoms), props);
             add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "side chains removed");
             for &a in &keep { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the scaffold"); }
+            let focus: Vec<usize> = keep.iter().copied().collect();
+            nominate(&mut nominations, id, "chemistry:scaffold", "rings plus the chains between them (side chains removed)", format!("This molecule has a scaffold: {}", said(&nodes, id)), &focus);
         }
     }
 
@@ -2500,6 +2540,41 @@ async fn create_graph(
                 None
             };
             let re_n: Vec<u64> = re.iter().filter_map(|c| look(c)).collect(); let ag_n: Vec<u64> = ag.iter().filter_map(|c| look(c)).collect(); let pr_n: Vec<u64> = pr.iter().filter_map(|c| look(c)).collect();
+            // 2026-12-19 (operator: nothing that waits on a judgement is only listed): a component the isomorphism search left UNDECIDED is put to the judge, once per candidate
+            // molecule of the same composition key, with both structures shown. A YES writes the participant's edges exactly as a decided match writes them (each edge's basis says
+            // the match is the judge's) and the verdict goes on the reaction node; a NO, or no candidate confirmed, leaves it in `undecided_components` as before.
+            let mut judged_matches: Vec<Value> = Vec::new();
+            if run_judge && !undecided.is_empty() {
+                let mut still_undecided: Vec<String> = Vec::new();
+                for c in &undecided {
+                    let candidates: Vec<(u64, String, String)> = molparse::parse_smiles(c).ok().map(|m| molparse::identity_key(&m)).and_then(|k| by_key.get(&k)).map(|v| v.iter().filter_map(|(nid, _)| nodes.iter().find(|n| n.node_id == *nid).map(|n| (*nid, n.label.clone(), n.smiles.clone().unwrap_or_default()))).collect()).unwrap_or_default();
+                    let mut hit: Option<(u64, Value)> = None;
+                    for (nid, label, csmiles) in &candidates {
+                        let q = format!("A reaction names the component {c} as a participant. This graph holds a molecule {label} (SMILES {csmiles}). An exact molecular-graph comparison ran out of its search budget and could not decide.\nIs {c} the SAME compound as {csmiles} (the same constitution; stereo is not counted)?");
+                        if judge::confirm(|p: String| model_call::ask("chemistry", "undecided_component", p, 20), &q, true).await {
+                            hit = Some((*nid, judge::verdict_record("chemistry:undecided_component", "molecular-graph isomorphism left undecided (search budget)", &q, true)));
+                            break;
+                        }
+                        judge::record_unresolved("chemistry:undecided_component", &format!("{c} against {csmiles}"), &q);   // a NO is kept for review, never dropped
+                    }
+                    match hit {
+                        Some((nid, verdict)) => {
+                            let role = if re.contains(c) { "reactant" } else if ag.contains(c) { "agent" } else if pr.contains(c) { "product" } else { "unplaced" };
+                            let said = "judged the same compound as the reaction component (the isomorphism search was undecided)";
+                            let marked = |extra: Option<(&str, u64)>| { let mut p = HashMap::new(); p.insert("basis".to_string(), Value::from(said)); p.insert("judged".to_string(), Value::from(true)); p.insert("component".to_string(), Value::from(c.clone())); if let Some((k, v)) = extra { p.insert(k.to_string(), Value::from(v)); } p };
+                            match role {
+                                "product" => { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: rid, to_node: nid, edge_type: ChemistryEdgeType::Produces, weight: 1.0, properties: marked(None) }); }
+                                "agent" => { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: rid, to_node: nid, edge_type: ChemistryEdgeType::CatalyzedBy, weight: 1.0, properties: marked(None) }); }
+                                "reactant" => { for other in &re_n { if *other != nid { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: nid, to_node: *other, edge_type: ChemistryEdgeType::ReactsWith, weight: 1.0, properties: marked(Some(("reaction_node", rid))) }); } } }
+                                _ => {}
+                            }
+                            judged_matches.push(serde_json::json!({ "component": c, "role": role, "molecule_node": nid, "judgement": verdict }));
+                        }
+                        None => still_undecided.push(c.clone()),
+                    }
+                }
+                undecided = still_undecided;
+            }
             for p in &pr_n { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: rid, to_node: *p, edge_type: ChemistryEdgeType::Produces, weight: 1.0, properties: HashMap::new() }); }
             for a in &ag_n { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: rid, to_node: *a, edge_type: ChemistryEdgeType::CatalyzedBy, weight: 1.0, properties: HashMap::new() }); }
             for i in 0..re_n.len() { for j in (i + 1)..re_n.len() { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: re_n[i], to_node: re_n[j], edge_type: ChemistryEdgeType::ReactsWith, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("reaction_node".to_string(), Value::from(rid)); p } }); } }
@@ -2507,6 +2582,7 @@ async fn create_graph(
                 n.properties.insert("identity_basis".to_string(), Value::from("molecular-graph isomorphism (constitution; stereo not distinguished)"));
                 n.properties.insert("atom_balance".to_string(), balance.clone());
                 for (k, v) in [("unresolved_components", unresolved), ("undecided_components", undecided), ("unparsed_components", unparsed)] { if !v.is_empty() { n.properties.insert(k.to_string(), Value::from(v)); } }
+                if !judged_matches.is_empty() { n.properties.insert("judged_components".to_string(), serde_json::json!(judged_matches)); }
             }
         }
     }
@@ -2521,10 +2597,44 @@ async fn create_graph(
         for idx in by_f.values() { for x in 0..idx.len() { for y in (x + 1)..idx.len() {
             let (a, b) = (&mols[idx[x]], &mols[idx[y]]);
             let kind = match molparse::same_molecule(&a.2, &b.2) { Some(false) => Some("constitutional"), Some(true) => match molparse::same_molecule_stereo(&a.2, &b.2) { Some(false) => Some("stereoisomer"), Some(true) => None, None => { undecided.entry(a.0).or_default().push(b.0); None } }, None => { undecided.entry(a.0).or_default().push(b.0); None } };
-            if let Some(k) = kind { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: a.0, to_node: b.0, edge_type: ChemistryEdgeType::IsomerOf, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("kind".to_string(), Value::from(k)); p.insert("formula".to_string(), Value::from(a.1.clone())); p } }); }
+            if let Some(k) = kind {
+                let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: a.0, to_node: b.0, edge_type: ChemistryEdgeType::IsomerOf, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("kind".to_string(), Value::from(k)); p.insert("formula".to_string(), Value::from(a.1.clone())); p } });
+                // (2026-12-19) the comparison's claim is judged with both structures shown
+                let (name, structure) = (|nid: u64| nodes.iter().find(|n| n.node_id == nid).map(|n| n.label.clone()).unwrap_or_default(), |nid: u64| nodes.iter().find(|n| n.node_id == nid).and_then(|n| n.smiles.clone()).unwrap_or_default());
+                edge_nominations.push(judge::Nomination { id, site: "chemistry:isomer_of", nominated_by: "the same formula by the parser, and a molecular-graph comparison (molparse::same_molecule)".to_string(), question: format!("Two molecules in this record have the same molecular formula {}. {} (SMILES {}) and {} (SMILES {}) are {} isomers.\nIs this claim correct?", a.1, name(a.0), structure(a.0), name(b.0), structure(b.0), if k == "constitutional" { "constitutional (a different connectivity)" } else { "stereo (the same connectivity, a different stereo)" }) });
+            }
         } } }
+        // 2026-12-19 (operator: nothing that waits on a judgement is only listed): a pair the stereo comparison left undecided is put to the judge with both structures
+        // shown. A YES writes the IsomerOf edge exactly as a decided comparison does (its basis says the verdict is the judge's); a NO leaves the pair listed, and is kept for review.
+        if run_judge {
+            let mut decided: Vec<(u64, u64)> = Vec::new();
+            for (a, bs) in &undecided {
+                for b in bs {
+                    let (name, structure, formula) = (|nid: u64| nodes.iter().find(|n| n.node_id == nid).map(|n| n.label.clone()).unwrap_or_default(), |nid: u64| nodes.iter().find(|n| n.node_id == nid).and_then(|n| n.smiles.clone()).unwrap_or_default(), |nid: u64| mols.iter().find(|m| m.0 == nid).map(|m| m.1.clone()).unwrap_or_default());
+                    let q = format!("Two molecules in this record have the same formula {} and the same connectivity by an exact comparison; their stereo comparison ran out of its search budget: {} (SMILES {}) and {} (SMILES {}).\nAre they STEREOISOMERS (the same connectivity and a different stereo)?", formula(*a), name(*a), structure(*a), name(*b), structure(*b));
+                    if judge::confirm(|p: String| model_call::ask("chemistry", "undecided_isomer_pair", p, 20), &q, true).await {
+                        let id = edges.len() as u64 + 1;
+                        let mut p = HashMap::new();
+                        p.insert("kind".to_string(), Value::from("stereoisomer")); p.insert("formula".to_string(), Value::from(formula(*a))); p.insert("basis".to_string(), Value::from("judged stereoisomers (the stereo comparison was undecided)")); p.insert("judged".to_string(), Value::from(true));
+                        edges.push(ChemistryGraphEdge { edge_id: id, from_node: *a, to_node: *b, edge_type: ChemistryEdgeType::IsomerOf, weight: 1.0, properties: p });
+                        decided.push((*a, *b));
+                    } else {
+                        judge::record_unresolved("chemistry:undecided_isomer_pair", &format!("nodes {a} and {b}"), &q);
+                    }
+                }
+            }
+            for (a, b) in decided { if let Some(v) = undecided.get_mut(&a) { v.retain(|x| *x != b); } }
+            undecided.retain(|_, v| !v.is_empty());
+        }
         for n in nodes.iter_mut() { if let Some(v) = undecided.get(&n.node_id) { n.properties.insert("isomer_undecided".to_string(), serde_json::json!(v)); } }
     }
+
+    // 2026-12-19: THE WHOLE GRAPH'S SEMANTIC RELATIONS. Every executor-template crate asks the model for typed relations over its nodes and votes each one (HOOK 2).
+    // This crate never had it: no model ever saw this graph whole, and only the relations the rules write existed. Now every node is shown (in windows sized to
+    // the reading model), each proposal is checked against the node ids and voted, a refused or untypable one is kept for review, and a confirmed one is an
+    // edge with its evidence. Structural pass: none are asked, so the two builds line up by node id.
+    let mut proposed: Vec<(u64, u64, ChemistryEdgeType, String)> = Vec::new();
+    if run_judge { proposed = infer_semantic_relationships_validated(&nodes).await; }
 
     let nodes_len = nodes.len();
     let edge_count = edges.len();
@@ -2542,8 +2652,8 @@ async fn create_graph(
             reaction_count: analysis.reactions.len(),
             total_atoms,
             total_bonds,
-            // 2026-12-19 (master prompt 0.13 B): true only of a build that judged (the structural pass says of itself that no judgement was asked; the judged pass's merge writes its value)
-            semantic_enriched: judge_rings,
+            // 2026-12-19 (master prompt 0.13 B; widened the same day): true only of a build that judged (the structural pass says of itself that no judgement was asked)
+            semantic_enriched: run_judge,
             cross_modal_links: 0,
             persist_error: None,
         },
@@ -2553,7 +2663,153 @@ async fn create_graph(
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, None, &supplied) {
         eprintln!("chemistry create_graph: supplied records not drawn: {e}");
     }
+    for (from, to, edge_type, evidence) in proposed {
+        if final_graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && e.edge_type == edge_type) {
+            // a rule already wrote this relation; the model's evidence for it is kept for review, not written as a second edge of the same kind
+            judge::record_unresolved("chemistry:proposed_relation", &format!("{from} -> {to} {edge_type:?} (a rule already wrote it)"), &evidence);
+            continue;
+        }
+        let mut properties = HashMap::new();
+        properties.insert("basis".to_string(), Value::from("proposed by the model over the whole graph and voted (chemistry:proposed_relation)"));
+        properties.insert("judged".to_string(), Value::from(true));
+        properties.insert("evidence".to_string(), Value::from(evidence));
+        let id = final_graph.edges.len() as u64 + 1;
+        final_graph.edges.push(ChemistryGraphEdge { edge_id: id, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
+    }
+    if run_judge {
+        // every nomination is judged with its context; the verdict's record is written beside the claim, which stays whatever the verdict
+        let ask = |site: &str, p: String| { let site = site.to_string(); async move { model_call::ask("chemistry", &site, p, 20).await } };
+        for (id, verdict, yes) in judge::judge_nominations(&nominations, &ask).await {
+            if let Some(n) = final_graph.nodes.iter_mut().find(|n| n.node_id == id) { n.properties.insert("judged".to_string(), Value::from(yes)); n.properties.insert("judgement".to_string(), verdict); }
+        }
+        for (id, verdict, yes) in judge::judge_nominations(&edge_nominations, &ask).await {
+            if let Some(e) = final_graph.edges.iter_mut().find(|e| e.edge_id == id) { e.properties.insert("judged".to_string(), Value::from(yes)); e.properties.insert("judgement".to_string(), verdict); }
+        }
+    } else {
+        // the structural pass: each nominated node and edge says its judgement waits for the judged pass
+        let waiting = || Value::String(graph_enrich::PENDING_LABEL.to_string());
+        for n in &nominations { if let Some(node) = final_graph.nodes.iter_mut().find(|x| x.node_id == n.id) { node.properties.insert("judged".to_string(), Value::Null); node.properties.insert("judgement".to_string(), waiting()); } }
+        for n in &edge_nominations { if let Some(edge) = final_graph.edges.iter_mut().find(|x| x.edge_id == n.id) { edge.properties.insert("judged".to_string(), Value::Null); edge.properties.insert("judgement".to_string(), waiting()); } }
+    }
+    // the counts say what the graph holds after the additions above (they were taken before them)
+    final_graph.metadata.node_count = final_graph.nodes.len();
+    final_graph.metadata.edge_count = final_graph.edges.len();
     Ok(final_graph)
+}
+
+/// (2026-12-19) What a judged question shows of the molecule a claim is about: its name (when the source states one), its formula and its SMILES (the SMILES
+/// whole when it fits a quarter of the reading window, the house rule for what one call may carry; else stated by its length, never silently cut), and the
+/// atoms within two bonds of the claim's own atoms (element and index as the graph names them, charge, hybridisation) with the bonds among them. An empty
+/// `focus` is a claim about the whole molecule: every atom is shown.
+fn molecule_context(molecule: &MoleculeAnalysis, focus: &[usize]) -> String {
+    let n = molecule.atoms.len();
+    let mut shown: std::collections::BTreeSet<usize> = if focus.is_empty() { (0..n).collect() } else { focus.iter().copied().filter(|a| *a < n).collect() };
+    if !focus.is_empty() {
+        for _ in 0..2 {
+            let next: Vec<usize> = molecule.bonds.iter().filter(|b| b.atom1_id < n && b.atom2_id < n && (shown.contains(&b.atom1_id) != shown.contains(&b.atom2_id))).flat_map(|b| [b.atom1_id, b.atom2_id]).collect();
+            shown.extend(next);
+        }
+    }
+    let atoms: Vec<String> = shown.iter().filter_map(|&a| molecule.atoms.get(a).map(|x| format!("{}{}{} ({:?})", x.element, x.atom_id, if x.formal_charge != 0 { format!("({:+})", x.formal_charge) } else { String::new() }, x.hybridization))).collect();
+    let bonds: Vec<String> = molecule.bonds.iter().filter(|b| b.atom1_id < n && b.atom2_id < n && shown.contains(&b.atom1_id) && shown.contains(&b.atom2_id)).map(|b| format!("{}{}{}{}{}", molecule.atoms[b.atom1_id].element, molecule.atoms[b.atom1_id].atom_id, if b.is_aromatic { ":" } else { "-" }, molecule.atoms[b.atom2_id].element, molecule.atoms[b.atom2_id].atom_id)).collect();
+    let named = molecule.name.as_ref().map(|s| format!(" named {s}")).unwrap_or_default();
+    let smiles = if molecule.smiles.is_empty() { String::new() } else {
+        let len = molecule.smiles.chars().count();
+        match semantic_relations::reading_window_tokens() { Some(w) if len > w / 4 => format!("; its SMILES is {len} characters, more than a quarter of the reading window, so the atoms and bonds follow instead"), _ => format!("; SMILES {}", molecule.smiles) }
+    };
+    format!("The molecule has formula {}{named}{smiles}. Atoms{}: {}. Bonds among them (a:b is an aromatic bond): {}.", molecule.formula, if focus.is_empty() { "" } else { " within two bonds of the claim's own atoms" }, if atoms.is_empty() { "none stated".to_string() } else { atoms.join(", ") }, if bonds.is_empty() { "none".to_string() } else { bonds.join(", ") })
+}
+
+/// The edge types the model may name for a proposed relation, by the names the graph stores; any other name is no edge (the proposal is kept for review).
+fn map_chem_edge_str(s: &str) -> Option<ChemistryEdgeType> {
+    Some(match s.trim() {
+        "Contains" => ChemistryEdgeType::Contains,
+        "BondedTo" => ChemistryEdgeType::BondedTo,
+        "PartOf" => ChemistryEdgeType::PartOf,
+        "FusedWith" => ChemistryEdgeType::FusedWith,
+        "SpiroWith" => ChemistryEdgeType::SpiroWith,
+        "BridgedWith" => ChemistryEdgeType::BridgedWith,
+        "SubstituentOn" => ChemistryEdgeType::SubstituentOn,
+        "DistanceTo" => ChemistryEdgeType::DistanceTo,
+        "ReactsWith" => ChemistryEdgeType::ReactsWith,
+        "Produces" => ChemistryEdgeType::Produces,
+        "CatalyzedBy" => ChemistryEdgeType::CatalyzedBy,
+        "SimilarTo" => ChemistryEdgeType::SimilarTo,
+        "IsomerOf" => ChemistryEdgeType::IsomerOf,
+        "PrecedesIn" => ChemistryEdgeType::PrecedesIn,
+        "FollowsIn" => ChemistryEdgeType::FollowsIn,
+        "DescribedBy" => ChemistryEdgeType::DescribedBy,
+        "ImplementedBy" => ChemistryEdgeType::ImplementedBy,
+        _ => return None,
+    })
+}
+
+/// (2026-12-19) One window of the graph: the model proposes typed relations among the nodes shown; each is checked against the ids of THAT window (`from`,
+/// `to` must be ids shown, never invented) and the relation against the ZSEI names and this graph's edge types. A proposal that fails a check is not an edge.
+async fn infer_semantic_relationships_window(nodes: &[ChemistryGraphNode]) -> Vec<(u64, u64, ChemistryEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({ "node_id": n.node_id, "type": format!("{:?}", n.node_type), "label": n.label, "content": n.content })).collect();
+    let prompt = format!(r#"Identify the semantic relationships between these nodes of a chemistry graph (a record's molecules with their atoms, bonds, functional groups, rings, properties and derived structures, its reactions and pathways).
+
+Nodes: {}
+
+Edge types this graph holds: Contains, BondedTo, PartOf, FusedWith, SpiroWith, BridgedWith, SubstituentOn, DistanceTo, ReactsWith, Produces, CatalyzedBy, SimilarTo, IsomerOf, PrecedesIn, FollowsIn, DescribedBy, ImplementedBy
+
+Give each item "edge_type" (one of those names), "relation" (one of: {}), "reason" (a short reason) and "evidence" (what in the two nodes' own content states it). Propose a relationship only where the nodes' own content supports it: a relation a rule already wrote is of no interest; one no rule could write (a structural family, a shared mechanism, a compound a pathway's step is an example of) is.
+
+Return ONLY a valid JSON array:
+[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "RelationName", "evidence": "short reason"}}]"#,
+        serde_json::to_string_pretty(&node_list).unwrap_or_default(),
+        semantic_relations::ZSEI_RELATIONS.join(", "));
+    let raw = match model_call::ask("chemistry", "proposed_relation", prompt, semantic_relations::reply_budget_tokens()).await {
+        Ok(raw) => raw,
+        Err(e) => { eprintln!("chemistry semantic relations: the proposal call failed, so this window proposed nothing: {e}"); return vec![]; }
+    };
+    let items: Vec<serde_json::Value> = serde_json::from_str(&llm_review::extract_reviewed(&raw, '[', ']', "[]", env!("CARGO_PKG_NAME"))).unwrap_or_default();
+    let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
+    let proposal = serde_json::json!({ "relations": items.iter().map(|v| serde_json::json!({
+        "from": v["from_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "to": v["to_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "relation": v["relation"].as_str().unwrap_or(""),
+        "evidence": v["evidence"].as_str().unwrap_or(""),
+    })).collect::<Vec<_>>() });
+    let validated = semantic_relations::validate_structural(&proposal, &ids);
+    let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter().map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone()))).collect();
+    // every proposal is either an edge to vote on or a row for review: none is dropped without a record
+    let mut edges: Vec<(u64, u64, ChemistryEdgeType, String)> = Vec::new();
+    for v in &items {
+        let shown = v.to_string();
+        let (Some(from), Some(to)) = (v["from_node_id"].as_u64(), v["to_node_id"].as_u64()) else {
+            judge::record_unresolved("chemistry:proposed_relation", &shown, "a node id that is not a number, so no node of this window");
+            continue;
+        };
+        let label = v["relation"].as_str().unwrap_or("").trim().to_string();
+        if !accepted.contains(&(from.to_string(), to.to_string(), label)) {
+            judge::record_unresolved("chemistry:proposed_relation", &shown, "not accepted by the structural check: a node id not shown in this window, a pair of one node with itself, or a relation name with no ZSEI mapping");
+            continue;
+        }
+        match map_chem_edge_str(v["edge_type"].as_str().unwrap_or("")) {
+            Some(edge_type) => edges.push((from, to, edge_type, v["reason"].as_str().unwrap_or("").to_string())),
+            None => judge::record_unresolved("chemistry:proposed_relation", &shown, "an edge_type this graph does not hold"),
+        }
+    }
+    edges
+}
+
+/// (2026-12-19) The whole graph, in windows that each fit the reading model (every node is in at least one); each proposal is then voted, and a refused one is kept
+/// for review in the store the host's meta loop reads. Returns the confirmed ones `(from, to, edge type, reason)`.
+async fn infer_semantic_relationships_validated(nodes: &[ChemistryGraphNode]) -> Vec<(u64, u64, ChemistryEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let mut all: Vec<(u64, u64, ChemistryEdgeType, String)> = Vec::new();
+    for (a, b) in semantic_relations::windows_for(&nodes.iter().map(|n| n.content.len()).collect::<Vec<usize>>()) {
+        for e in infer_semantic_relationships_window(&nodes[a..b]).await {
+            if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1 && x.2 == e.2) { all.push(e); }
+        }
+    }
+    let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {}", n.node_type, n.content));
+    let (kept, refused) = judge::vote_relations("chemistry:proposed_relation", all, describe, |p: String| async move { model_call::ask("chemistry", "proposed_relation", p, 20).await }).await;
+    for (what, why) in refused { judge::record_unresolved("chemistry:proposed_relation", &what, &why); }
+    kept
 }
 
 async fn update_graph(graph_id: u64, updates: ChemistryGraphUpdate) -> Result<ChemistryGraph, String> {
