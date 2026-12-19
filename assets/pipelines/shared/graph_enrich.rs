@@ -35,9 +35,9 @@
 //!   the one a single judged creation reaches).
 //!
 //! WHY THE IDS LINE UP — checked crate by crate in the code of each build, not assumed (2026-12-19): every node id comes from the build's own counter; a judged
-//! site only fills fields of nodes the structural build also makes, or adds nodes numbered after them (a judged site that would insert a node before later
-//! structural nodes is moved after them in its crate, so it cannot shift them); nodes are made in the order of the analysis lists (no map iteration order in
-//! the build). The pairing rules above hold even where a build does not: a shift of a node the creation stored is refused, never guessed.
+//! site only fills fields of nodes the structural build also makes, or makes a node of its own under a shadow id (`SHADOW_BASE`): the node is numbered after every
+//! structural node at the end of the build, so it cannot shift them, and HOOK 2 is shown it as before; nodes are made in the order of the analysis lists (no map
+//! iteration order in the build). The pairing rules above hold even where a build does not: a shift of a node the creation stored is refused, never guessed.
 //!
 //! NOT REPEATED on the judged pass: no container is created, and the live node events are not posted (`replaying()`). No vote is timed out here.
 
@@ -101,6 +101,11 @@ pub const PENDING_LABEL: &str = "not judged yet (the judged pass of this graph h
 /// The version note of a graph that has had only its structural pass. Worded as history, so it stays true once the judged pass has run: the judged pass adds its own
 /// note beside it (the merge keeps both).
 pub const STRUCTURAL_NOTE: &str = "Structural pass: no judgement was asked in this pass; the judged pass of this graph was queued";
+
+/// The first id of a node a judged site makes inside its build under a SHADOW id (2026-12-19). The node is part of what HOOK 2 is shown, as it was when such nodes
+/// were numbered inside the build; at the end of the build it is numbered after every structural node, and every edge end that named its shadow id follows it. So a
+/// judged node never shifts the id of a node the structural build makes, and the judged pass lines its nodes up with the stored graph by id.
+pub const SHADOW_BASE: u64 = 1 << 40;
 
 pub fn data_dir() -> String {
     std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())
