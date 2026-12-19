@@ -30,6 +30,13 @@
 //! - an edge's ends follow the pairing (a rebuilt node may have been lined up with, or given, another id). An edge is matched by its two ends and its type,
 //!   never by its id (a judged edge shifts the ids of the edges after it). A rebuilt edge the stored graph lacks is added with a free id; one both have gets
 //!   the rebuilt edge's fields and keeps its own id. An edge with an end on a node the stored graph no longer has is not added.
+//! - an edge whose TYPE a judgement settles (2026-12-19, found in biology and proteomics): a build draws an interaction whose type the source did not state with
+//!   its fallback edge type, and the judged fill makes the same edge a typed one. The structural pass marks that edge (`properties[EDGE_TYPE_PENDING]` = the
+//!   judgement's site); the judged pass marks the edge it typed (`properties[EDGE_TYPE_JUDGED]` = the same site), so the stored graph says the type was judged,
+//!   not stated. In the merge a stored edge that waits is left by the match by key (it is not taken by a rebuilt edge that waits for nothing) and is then
+//!   paired with the rebuilt edge of the same two ends whose judgement names the same site: it takes that edge's type and fields under its own id. A waiting
+//!   edge matched by its key (the judged pass got no type) stops waiting. A waiting edge that no judged edge settles keeps its marker and is counted; a typed
+//!   rebuilt edge that names no judgement is added, never taken as the settled one.
 //! - whatever only the stored graph has is kept. A node or edge the judged build does NOT make (a placeholder the judged graph would not contain) is kept too.
 //! - every other field of the graph: a list is the union of both, `updated_at` the later, anything else takes the rebuilt graph's value (its final state is
 //!   the one a single judged creation reaches).
@@ -37,7 +44,9 @@
 //! WHY THE IDS LINE UP — checked crate by crate in the code of each build, not assumed (2026-12-19): every node id comes from the build's own counter; a judged
 //! site only fills fields of nodes the structural build also makes, or makes a node of its own under a shadow id (`SHADOW_BASE`): the node is numbered after every
 //! structural node at the end of the build, so it cannot shift them, and HOOK 2 is shown it as before; nodes are made in the order of the analysis lists (no map
-//! iteration order in the build). The pairing rules above hold even where a build does not: a shift of a node the creation stored is refused, never guessed.
+//! iteration order in the build); and no node's type or path, no edge's type, and no count of them is chosen by a judged value — where a judged value chooses an
+//! edge's type, that edge is marked (`EDGE_TYPE_PENDING`) and the merge settles it. The pairing rules above hold even where a build does not: a shift of a node
+//! the creation stored is refused, never guessed.
 //!
 //! NOT REPEATED on the judged pass: no container is created, and the live node events are not posted (`replaying()`). No vote is timed out here.
 
@@ -106,6 +115,15 @@ pub const STRUCTURAL_NOTE: &str = "Structural pass: no judgement was asked in th
 /// were numbered inside the build; at the end of the build it is numbered after every structural node, and every edge end that named its shadow id follows it. So a
 /// judged node never shifts the id of a node the structural build makes, and the judged pass lines its nodes up with the stored graph by id.
 pub const SHADOW_BASE: u64 = 1 << 40;
+
+/// The property a STRUCTURAL edge carries when its type is the build's fallback for a type the source did not state (2026-12-19); its value names the judgement
+/// that settles it (the judged fill's site). The merge gives such a stored edge the rebuilt edge's type and fields, so the fallback does not stay beside the
+/// typed one (`EDGE_TYPE_JUDGED` on the rebuilt edge names the same judgement).
+pub const EDGE_TYPE_PENDING: &str = "edge_type_pending";
+
+/// The property the JUDGED pass puts on an edge whose type it judged (not stated by the source): the judgement's site, the value the structural pass put in
+/// `EDGE_TYPE_PENDING`. The stored graph then says of this edge that its type was judged.
+pub const EDGE_TYPE_JUDGED: &str = "edge_type_judged";
 
 pub fn data_dir() -> String {
     std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())
@@ -249,6 +267,22 @@ fn edge_key(e: &Value) -> String {
     let end = |names: &[&str]| names.iter().find_map(|n| e.get(*n)).cloned().unwrap_or(Value::Null);
     serde_json::to_string(&(end(&["from_node", "from", "source"]), end(&["to_node", "to", "target"]), e.get("edge_type").or_else(|| e.get("type")).cloned().unwrap_or(Value::Null)))
         .unwrap_or_default()
+}
+
+/// An edge's two ends, under the field-name pairs the graph schemas use.
+fn edge_ends(e: &Value) -> (Value, Value) {
+    let end = |names: &[&str]| names.iter().find_map(|n| e.get(*n)).cloned().unwrap_or(Value::Null);
+    (end(&["from_node", "from", "source"]), end(&["to_node", "to", "target"]))
+}
+
+/// Whether an edge's type waits for a judgement (`properties[EDGE_TYPE_PENDING]`).
+fn type_waits(e: &Value) -> bool {
+    e.get("properties").and_then(|p| p.get(EDGE_TYPE_PENDING)).map_or(false, |v| !v.is_null())
+}
+
+/// The judgement that gave an edge its type (`properties[EDGE_TYPE_JUDGED]`), when the edge states one.
+fn type_judged_by(e: &Value) -> Option<String> {
+    e.get("properties").and_then(|p| p.get(EDGE_TYPE_JUDGED)).and_then(Value::as_str).map(String::from)
 }
 
 /// Writes every field `from` states into `into`; fields only `into` has stay. False when either is not an object.
@@ -401,59 +435,126 @@ pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value, at_creation: &[u64
     }
     let stored_node_ids: Vec<u64> = st.iter().filter_map(node_id).collect();
 
-    // 3. edges: their ends follow the pairing (a rebuilt node may have been lined up with, or given, another id); matched by their ends and type, a stored
-    //    edge keeps its own id. An edge with an end on a node the stored graph no longer has is not added.
+    // 3. edges: their ends follow the pairing (a rebuilt node may have been lined up with, or given, another id). An edge with an end on a node the stored
+    //    graph no longer has is not added. A stored edge keeps its own id.
     let mut edges_added = 0usize;
     let mut edges_updated = 0usize;
+    let mut edges_retyped = 0usize;
+    let mut edges_type_left_pending = 0usize;
     let mut edges_not_added = 0usize;
     if let Some(list) = s.get_mut("edges").and_then(Value::as_array_mut) {
-        let mut used: Vec<u64> = list.iter().filter_map(edge_id_of).collect();
+        const ENDS: [&str; 6] = ["from_node", "from", "source", "to_node", "to", "target"];
+        // 3a. the rebuilt edges, their ends mapped
+        let mut rebuilt: Vec<Value> = Vec::new();
         for re in &r_edges {
             let mut re = re.clone();
             if let Some(o) = re.as_object_mut() {
-                for name in ["from_node", "from", "source", "to_node", "to", "target"] {
+                for name in ENDS {
                     if let Some(v) = o.get(name).cloned() {
                         let mapped = v.as_u64().and_then(|id| id_map.get(&id).copied()).map(Value::from).unwrap_or_else(|| v.clone());
                         o.insert(name.to_string(), mapped);
                     }
                 }
             }
-            let end_missing = ["from_node", "from", "source", "to_node", "to", "target"].iter().any(|name| re.get(*name).and_then(Value::as_u64).map_or(false, |id| !stored_node_ids.contains(&id)));
-            if end_missing {
+            if ENDS.iter().any(|name| re.get(*name).and_then(Value::as_u64).map_or(false, |id| !stored_node_ids.contains(&id))) {
                 edges_not_added += 1;
                 continue;
             }
-            let key = edge_key(&re);
-            match list.iter_mut().find(|e| edge_key(e) == key) {
-                Some(se) => {
-                    let own_id = edge_id_of(se);
-                    let mut fields = re.clone();
-                    if let Some(o) = fields.as_object_mut() {
-                        o.remove("edge_id");
-                        o.remove("id");
-                    }
-                    if overlay(se, &fields) {
-                        edges_updated += 1;
-                    }
-                    // the rebuilt edge's other id fields never replace the stored edge's own id
-                    if let (Some(id), true) = (own_id, se.get("edge_id").is_some()) {
-                        se["edge_id"] = json!(id);
-                    }
-                }
-                None => {
-                    let mut e = re.clone();
-                    let mut id = edge_id_of(&e).unwrap_or(0);
-                    while used.contains(&id) {
-                        id += 1;
-                    }
-                    used.push(id);
-                    if let Some(o) = e.as_object_mut() {
-                        o.insert("edge_id".to_string(), json!(id));
-                    }
-                    list.push(e);
-                    edges_added += 1;
-                }
+            rebuilt.push(re);
+        }
+        let stored_ids: Vec<Option<u64>> = list.iter().map(edge_id_of).collect();
+        let rebuilt_ids: Vec<Option<u64>> = rebuilt.iter().map(edge_id_of).collect();
+        let mut taken = vec![false; list.len()];
+        let mut placed = vec![false; rebuilt.len()];
+        // 3b. an edge both graphs have (the same two ends and the same type) takes the rebuilt edge's fields and keeps its own id. A stored edge whose type
+        //     waits for a judgement is taken here only when no stored edge that waits for nothing has that key: it is left for 3c. Among the stored edges
+        //     with the key, one with the rebuilt edge's own id comes first.
+        for (ri, re) in rebuilt.iter().enumerate() {
+            let key = edge_key(re);
+            let with_key: Vec<usize> = (0..list.len()).filter(|&si| !taken[si] && edge_key(&list[si]) == key).collect();
+            let own_id = rebuilt_ids[ri];
+            let same_id = |si: &usize| own_id.is_some() && stored_ids[*si] == own_id;
+            let pick = with_key.iter().copied().filter(|si| !type_waits(&list[*si])).find(|si| same_id(si))
+                .or_else(|| with_key.iter().copied().find(|si| !type_waits(&list[*si])))
+                .or_else(|| with_key.iter().copied().find(|si| same_id(si)))
+                .or_else(|| with_key.first().copied());
+            let Some(si) = pick else { continue };
+            taken[si] = true;
+            placed[ri] = true;
+            let own_id = stored_ids[si];
+            let mut fields = rebuilt[ri].clone();
+            if let Some(o) = fields.as_object_mut() {
+                o.remove("edge_id");
+                o.remove("id");
             }
+            if overlay(&mut list[si], &fields) {
+                edges_updated += 1;
+            }
+            // a stored edge that waited no longer waits: this is the edge as the build made it with the judge on
+            if let Some(Value::Object(p)) = list[si].get_mut("properties") {
+                p.remove(EDGE_TYPE_PENDING);
+            }
+            // the rebuilt edge's other id fields never replace the stored edge's own id
+            if let (Some(id), true) = (own_id, list[si].get("edge_id").is_some()) {
+                list[si]["edge_id"] = json!(id);
+            }
+        }
+        // 3c. a stored edge whose type waits for a judgement takes the rebuilt edge of the same two ends whose type names the same judgement: its type and
+        //     its fields, under its own id. One that no such rebuilt edge settles keeps its marker and is counted; a typed rebuilt edge that names no
+        //     judgement is left for 3d (it is added, never taken as the settled one).
+        for si in 0..list.len() {
+            if taken[si] || !type_waits(&list[si]) {
+                continue;
+            }
+            let waiting_for: Option<String> = list[si]["properties"][EDGE_TYPE_PENDING].as_str().map(String::from);
+            let ends = edge_ends(&list[si]);
+            let settles = |ri: usize| {
+                !placed[ri] && edge_ends(&rebuilt[ri]) == ends
+                    && type_judged_by(&rebuilt[ri]).map_or(false, |site| waiting_for.as_deref().map_or(true, |w| site == w))
+            };
+            let candidates: Vec<usize> = (0..rebuilt.len()).filter(|&ri| settles(ri)).collect();
+            let own = stored_ids[si];
+            let pick = candidates.iter().copied().find(|&ri| own.is_some() && rebuilt_ids[ri] == own).or_else(|| candidates.first().copied());
+            let Some(ri) = pick else {
+                edges_type_left_pending += 1;
+                continue;
+            };
+            taken[si] = true;
+            placed[ri] = true;
+            let mut fields = rebuilt[ri].clone();
+            if let Some(o) = fields.as_object_mut() {
+                o.remove("edge_id");
+                o.remove("id");
+            }
+            let se = &mut list[si];
+            // the fallback type goes, under whichever key the stored edge names it
+            if let Some(o) = se.as_object_mut() {
+                o.remove("edge_type");
+                o.remove("type");
+            }
+            overlay(se, &fields);
+            if let (Some(id), true) = (own, se.get("edge_id").is_some()) {
+                se["edge_id"] = json!(id);
+            }
+            edges_retyped += 1;
+        }
+        // 3d. every rebuilt edge left is new: added with a free id
+        let mut used: Vec<u64> = list.iter().filter_map(edge_id_of).collect();
+        for (ri, re) in rebuilt.iter().enumerate() {
+            if placed[ri] {
+                continue;
+            }
+            let mut e = re.clone();
+            let mut id = edge_id_of(&e).unwrap_or(0);
+            while used.contains(&id) {
+                id += 1;
+            }
+            used.push(id);
+            if let Some(o) = e.as_object_mut() {
+                o.insert("edge_id".to_string(), json!(id));
+            }
+            list.push(e);
+            edges_added += 1;
         }
     }
 
@@ -492,7 +593,7 @@ pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value, at_creation: &[u64
         "stored_nodes_before": s_nodes.len(), "stored_edges_before": s_edges.len(),
         "rebuilt_nodes": r_nodes.len(), "rebuilt_edges": r_edges.len(),
         "nodes_added": nodes_added, "nodes_filled": nodes_updated, "nodes_removed_since": nodes_removed_since,
-        "edges_added": edges_added, "edges_filled": edges_updated, "edges_not_added": edges_not_added,
+        "edges_added": edges_added, "edges_filled": edges_updated, "edges_retyped": edges_retyped, "edges_type_left_pending": edges_type_left_pending, "edges_not_added": edges_not_added,
     }))
 }
 
@@ -816,5 +917,66 @@ mod tests {
         assert_eq!(stored["nodes"][1]["content"], "Cluster [Wall]", "the fill reaches it");
         assert_eq!(stored["edges"][0]["to_node"], 7, "the edge's end follows the pairing");
         assert_eq!((report["nodes_added"].as_u64(), report["nodes_filled"].as_u64()), (Some(0), Some(2)), "no node added; both paired nodes were gone over");
+    }
+
+    fn waiting_edge(id: u64, from: u64, to: u64, site: &str) -> Value {
+        let mut e = edge(id, from, to, "InteractsWith");
+        e["properties"] = json!({});
+        e["properties"][EDGE_TYPE_PENDING] = json!(site);
+        e
+    }
+    fn judged_edge(id: u64, from: u64, to: u64, kind: &str, site: &str) -> Value {
+        let mut e = edge(id, from, to, kind);
+        e["properties"] = json!({});
+        e["properties"][EDGE_TYPE_JUDGED] = json!(site);
+        e
+    }
+
+    #[test]
+    fn a_structural_edge_whose_type_waits_for_a_judgement_takes_the_judged_edge_s_type() {
+        // the creation: the interaction edge was drawn with the fallback type (its type was not stated); an edge another action added joins the same nodes
+        let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "Protein", "a"), node(2, "Interaction", "p")], "edges": [waiting_edge(7, 1, 2, "ppi:type"), edge(8, 1, 2, "ValidatedWith")] });
+        // the judged build: a judged edge before it moved its id, and the edge is typed now
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "Protein", "a"), node(2, "Interaction", "p")], "edges": [judged_edge(70, 1, 2, "Ubiquitinates", "ppi:type"), edge(8, 1, 2, "ValidatedWith")] });
+        let report = merge_into_stored(&mut stored, &rebuilt, &[1, 2]).unwrap();
+        let edges = stored["edges"].as_array().unwrap();
+        assert_eq!(edges.len(), 2, "no edge is added: the typed edge is the waiting one");
+        assert_eq!((edges[0]["edge_id"].as_u64(), edges[0]["edge_type"].as_str(), edges[0]["weight"].as_f64()), (Some(7), Some("Ubiquitinates"), Some(2.0)), "the stored edge takes the judged type and the judged edge's fields, under its own id");
+        let mut settled = json!({});
+        settled[EDGE_TYPE_JUDGED] = json!("ppi:type");
+        assert_eq!(edges[0]["properties"], settled, "it no longer waits, and it says its type was judged");
+        assert_eq!(edges[1], edge(8, 1, 2, "ValidatedWith"), "the edge another action added stays as it was");
+        assert_eq!((report["edges_retyped"].as_u64(), report["edges_type_left_pending"].as_u64(), report["edges_added"].as_u64()), (Some(1), Some(0), Some(0)));
+    }
+
+    #[test]
+    fn an_edge_whose_judged_pass_got_no_type_stops_waiting_and_two_that_wait_pair_by_their_own_ids() {
+        // the creation: two interactions between the same two nodes, neither with a stated type
+        let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "Protein", "a"), node(2, "Interaction", "p")], "edges": [waiting_edge(4, 1, 2, "ppi:type"), waiting_edge(5, 1, 2, "ppi:type")] });
+        // the judged build: the first got a type, the second did not (no pick), so it is the same edge as before
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "Protein", "a"), node(2, "Interaction", "p")], "edges": [judged_edge(4, 1, 2, "Ubiquitinates", "ppi:type"), edge(5, 1, 2, "InteractsWith")] });
+        let report = merge_into_stored(&mut stored, &rebuilt, &[1, 2]).unwrap();
+        let edges = stored["edges"].as_array().unwrap();
+        assert_eq!(edges.len(), 2, "{edges}");
+        assert_eq!((edges[0]["edge_id"].as_u64(), edges[0]["edge_type"].as_str()), (Some(4), Some("Ubiquitinates")), "each waiting edge takes its own rebuilt edge: the one of its own id");
+        assert_eq!((edges[1]["edge_id"].as_u64(), edges[1]["edge_type"].as_str()), (Some(5), Some("InteractsWith")));
+        assert!(!type_waits(&edges[1]), "an edge the judged pass got no type for no longer waits");
+        assert!(type_judged_by(&edges[1]).is_none(), "and its type is not said to be judged");
+        assert_eq!((report["edges_retyped"].as_u64(), report["edges_filled"].as_u64(), report["edges_type_left_pending"].as_u64()), (Some(1), Some(1), Some(0)));
+    }
+
+    #[test]
+    fn a_waiting_edge_that_no_judged_edge_settles_keeps_its_marker_and_a_typed_edge_naming_no_judgement_is_added() {
+        // the creation: two interactions whose type was not stated; node 3 was removed since
+        let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "Protein", "a"), node(2, "Interaction", "p")], "edges": [waiting_edge(4, 1, 2, "ppi:type"), waiting_edge(5, 1, 3, "ppi:type")] });
+        // the judged build: an edge typed without naming its judgement, and the judged edge of the removed node's interaction
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "Protein", "a"), node(2, "Interaction", "p"), node(3, "Interaction", "q")], "edges": [edge(9, 1, 2, "Acetylates"), judged_edge(5, 1, 3, "Phosphorylates", "ppi:type")] });
+        let report = merge_into_stored(&mut stored, &rebuilt, &[1, 2, 3]).unwrap();
+        let edges = stored["edges"].as_array().unwrap();
+        assert_eq!(edges.len(), 3, "{edges}");
+        assert!(type_waits(&edges[0]) && type_waits(&edges[1]), "each waiting edge that nothing settled keeps its marker");
+        assert_eq!(edges[0]["edge_type"], "InteractsWith");
+        assert_eq!((edges[2]["edge_id"].as_u64(), edges[2]["edge_type"].as_str()), (Some(9), Some("Acetylates")), "the typed edge that names no judgement is added, never taken as the settled one");
+        assert_eq!((report["edges_type_left_pending"].as_u64(), report["edges_not_added"].as_u64(), report["edges_added"].as_u64(), report["edges_retyped"].as_u64()), (Some(2), Some(1), Some(1), Some(0)));
     }
 }
