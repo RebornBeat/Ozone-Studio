@@ -54,6 +54,8 @@ mod pepxml;       // 2026-12-15: pepXML identification reader (fills the same st
 mod k_validation; // the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -122,6 +124,13 @@ pub enum ProteomicsModalityAction {
         analysis: ProteomicsAnalysisResult,
         project_id: u64,
         /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass rebuilds the graph with the
+    /// judge on under the same id and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1957,11 +1966,51 @@ async fn persist_proteomics_graph(graph: &mut ProteomicsGraph) -> Result<(), Str
     Ok(())
 }
 
+/// 2026-12-18 (master prompt 0.13 B, extended to every judged pipeline): `CreateGraph` in two passes. With the judge off this entry builds the STRUCTURAL graph (no model
+/// call) and keeps the creation's own input beside the graph, so the host's enrichment worker can ask for the judged pass (`EnrichGraph`). With the judge on nothing changes.
 async fn create_graph(
     executor: &PipelineExecutor,
     analysis: ProteomicsAnalysisResult,
     project_id: u64,
     run_judge: bool,
+) -> ProteomicsModalityOutput {
+    let mut out = create_graph_into(executor, analysis, project_id, run_judge, None).await;
+    if let Some(e) = graph_enrich::after_creation("proteomics", out.success, out.graph_id, run_judge) {
+        out.save_error = Some(match out.save_error.take() { Some(s) => format!("{s}; {e}"), None => e });
+    }
+    out
+}
+
+/// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. It reads the input the structural creation kept, runs this crate's own build with the judge on
+/// (nothing committed on the way), and `graph_enrich::finish` merges the rebuilt graph into the stored one under the same id. A vote that cannot be obtained is asked again
+/// by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
+async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<ProteomicsModalityOutput, String> {
+    let pending = graph_enrich::read_pending("proteomics", graph_id)?;
+    if !judge {
+        return Ok(ProteomicsModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
+    }
+    let ProteomicsModalityAction::CreateGraph { analysis, project_id, .. } = serde_json::from_value::<ProteomicsModalityAction>(pending["input"].clone())
+        .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a ProteomicsModalityAction CreateGraph: {e}"))?
+    else {
+        return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+    };
+    graph_enrich::set_replaying(true);
+    let out = create_graph_into(executor, analysis, project_id, true, Some(graph_id)).await;
+    graph_enrich::set_replaying(false);
+    if out.success {
+        if let Err(e) = graph_enrich::drop_pending("proteomics", graph_id) {
+            eprintln!("graph_enrich: {e}");
+        }
+    }
+    Ok(out)
+}
+
+async fn create_graph_into(
+    executor: &PipelineExecutor,
+    analysis: ProteomicsAnalysisResult,
+    project_id: u64,
+    run_judge: bool,
+    into_graph_id: Option<u64>,
 ) -> ProteomicsModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
@@ -2017,7 +2066,8 @@ async fn create_graph(
     let mut enzyme_nid: HashMap<u64, u64> = HashMap::new();
 
     // LLM: infer functions
-    let protein_functions = executor.infer_protein_functions(&analysis.proteins).await;
+    // 2026-12-18 (master prompt 0.13 B): protein functions are model inferences; the structural pass asks for none (each protein then keeps the functions the source states)
+    let protein_functions = if run_judge { executor.infer_protein_functions(&analysis.proteins).await } else { Vec::new() };
     let func_map: HashMap<u64, (Vec<String>, Vec<String>)> = protein_functions.into_iter()
         .map(|(id, fns, procs)| (id, (fns, procs))).collect();
 
@@ -2061,7 +2111,7 @@ async fn create_graph(
             let ev_node_id = pid;
             tokio::spawn(async move {
                 let client = reqwest::Client::new();
-                let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                     .json(&serde_json::json!({
                         "project_id": ev_project_id,
                         "modality": "proteomics",
@@ -2195,7 +2245,8 @@ async fn create_graph(
     }
 
     // ── PTM NODES (LLM-enriched with functional effects) ──
-    let ptm_effects: HashMap<u64, String> = executor.infer_ptm_effects(&analysis.ptms, &analysis.proteins).await.into_iter().collect();
+    // 2026-12-18 (master prompt 0.13 B): the effect of a modification is a model inference; the structural pass asks for none (each modification then keeps the effect the source states)
+    let ptm_effects: HashMap<u64, String> = (if run_judge { executor.infer_ptm_effects(&analysis.ptms, &analysis.proteins).await } else { Vec::new() }).into_iter().collect();
     for ptm in &analysis.ptms {
         let pid = node_id;
         let effect: Option<&str> = ptm_effects.get(&ptm.ptm_id).map(|s| s.as_str()).or(ptm.functional_effect.as_deref()).filter(|e| !not_stated::is_unknown_label(e));   // 2026-12-16: no effect stated and none confirmed = no effect fragment (was the word "unknown")
@@ -2662,7 +2713,9 @@ async fn create_graph(
     }
 
     // ── HOOK 2: OnInferRelationships ──
-    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
+    // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
+    // this block makes.
+    let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
     let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
@@ -2690,7 +2743,20 @@ async fn create_graph(
         eprintln!("proteomics create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    if let Err(e) = persist_proteomics_graph(&mut final_graph).await {
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
+    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    if let Some(existing) = into_graph_id {
+        let built_as = final_graph.graph_id;
+        final_graph.graph_id = existing;
+        let judged = match serde_json::to_value(&final_graph) {
+            Ok(rebuilt) => graph_enrich::finish("proteomics", existing, built_as, &rebuilt, |q| async move { zsei_query(q).await }).await,
+            Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
+        };
+        return match judged {
+            Ok(_) => ProteomicsModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error, ..Default::default() },
+            Err(e) => ProteomicsModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
+        };
+    } else if let Err(e) = persist_proteomics_graph(&mut final_graph).await {
         eprintln!("proteomics persist: graph built but ZSEI persistence failed: {e}");
         save_error.get_or_insert(format!("zsei persist: {e}"));
     }
@@ -2862,6 +2928,8 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
         ProteomicsModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
             Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
+        // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+        ProteomicsModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
         ProteomicsModalityAction::UpdateGraph { graph_id, updates, project_id } => {
             // 2026-12-06 (register: an echo). The batch's note said "N changes": two kinds of update added a bare node under the root
@@ -3661,6 +3729,7 @@ fn main() {
     // 2026-11-26 (EDITED; compiles 2026-12-14): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
     if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: proteomics --input '<json>'"); std::process::exit(1); }
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
     // PipelineInput envelope {"data": {...}, "context": {...}} — unwrap
     // `data` when present (the text/math contract), else parse the payload
