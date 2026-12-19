@@ -5,22 +5,32 @@
 //! (no model call), and keeps what the judged pass needs beside the graph: the creation's own input. The host queues the pass
 //! (`src/orchestrator/graph_enrichment.rs`) and asks the crate for `EnrichGraph`.
 //!
-//! HOW: the crate runs its own graph build again with the judge ON and commits nothing on the way (the build keeps a provisional id, so its own intermediate
-//! saves never touch the stored file), then hands the rebuilt graph to `finish`. `finish` reads the stored graph as it is at that moment, merges the rebuilt
-//! one into it and writes it back under the same graph id; the container keeps its id and gets the keywords of the merged graph. The result is what one
-//! judged creation would have stored, PLUS whatever another action added to the stored graph in the meantime (a cross-modal link, an entry concept, a
-//! hook's edge): those are kept, never overwritten.
+//! HOW: the crate runs its own graph build again with the judge ON and commits nothing on the way, then hands the rebuilt graph to `finish`. The build runs under
+//! the CREATION'S OWN provisional id (`build_id`: the creation keeps the id it minted, the judged pass builds under it), so the node ids and the paths it makes
+//! are the creation's own; its intermediate saves go to that id's file, never to the stored one, which is named by the container's id. `finish` reads the stored
+//! graph as it is at that moment, merges the rebuilt one into it and writes it back under the same graph id; the container keeps its id and gets the keywords
+//! of the merged graph. The result is what one judged creation would have stored, PLUS whatever another action added to the stored graph in the meantime
+//! (a cross-modal link, an entry concept, a hook's edge): those are kept, never overwritten.
+//!
+//! THE STRUCTURAL PASS STATES OF ITSELF (each crate, in its own forms): state `Created`, history `Created → Created`, and `STRUCTURAL_NOTE` as its version note.
+//! The judged pass's merge then takes the rebuilt graph's state and keeps both passes' history lines and notes.
 //!
 //! THE MERGE (`merge_into_stored`, on the two graphs as JSON):
 //! - a node of the rebuilt graph whose id the stored graph has: every field the rebuilt node states is written into the stored node (a judged fill: a type,
-//!   a label, a length); fields only the stored node has stay. Before any is written the two must line up (same node type and same materialized path). When
-//!   they do not, the node ids shifted and NOTHING is written: the pass is reported and the stored graph is as it was.
+//!   a label, a length); fields only the stored node has stay, and a stored hotness greater than the rebuilt one's stays (observed use is never written down).
+//!   Before any is written the two must line up (same node type and same materialized path). When they do not, the node ids shifted and NOTHING is written: the
+//!   pass is reported and the stored graph is as it was.
 //! - a node whose id the stored graph does not have is added (a judged node).
 //! - an edge is matched by its two ends and its type, never by its id (a judged edge shifts the ids of the edges after it). A rebuilt edge the stored graph
 //!   lacks is added with a free id; one both have gets the rebuilt edge's fields and keeps its own id.
 //! - whatever only the stored graph has is kept. A node or edge the judged build does NOT make (a placeholder the judged graph would not contain) is kept too.
 //! - every other field of the graph: a list is the union of both, `updated_at` the later, anything else takes the rebuilt graph's value (its final state is
 //!   the one a single judged creation reaches).
+//!
+//! WHY THE IDS LINE UP — checked crate by crate in the code of each build, not assumed (2026-12-19): every node id comes from the build's own counter; a judged
+//! site only fills fields of nodes the structural build also makes, or adds nodes numbered after them (a judged site that would insert a node before later
+//! structural nodes is renumbered in its crate, so it cannot shift them); nodes are made in the order of the analysis lists (no map iteration order in the
+//! build). Where a build does not hold to this, the line-up check refuses and the pass is owed, never guessed.
 //!
 //! NOT REPEATED on the judged pass: no container is created, and the live node events are not posted (`replaying()`). No vote is timed out here.
 
@@ -31,6 +41,10 @@ use std::sync::Mutex;
 
 static REPLAYING: AtomicBool = AtomicBool::new(false);
 static RAW_INPUT: Mutex<Option<String>> = Mutex::new(None);
+/// The id the creation's build minted (kept with the creation, so its judged pass builds under it).
+static MINTED_ID: Mutex<Option<u64>> = Mutex::new(None);
+/// The id the judged pass builds under: the creation's own, handed over by `read_pending` (`set_build_id`).
+static BUILD_ID: Mutex<Option<u64>> = Mutex::new(None);
 
 pub fn set_replaying(on: bool) {
     REPLAYING.store(on, Ordering::SeqCst);
@@ -41,8 +55,32 @@ pub fn replaying() -> bool {
     REPLAYING.load(Ordering::SeqCst)
 }
 
+/// The id a graph build runs under (2026-12-19). A creation mints its own (`generated`) and this keeps it for its judged pass; the judged pass builds under the
+/// creation's id, so every node id and every path it makes are the creation's own: a path that names the graph (`…/Graph_<id>/…`) is the same in both passes and the
+/// stored graph's nodes line up with the rebuilt ones by id. The build's own saves under that id still never touch the stored file, which is named by the container's id.
+pub fn build_id(generated: u64) -> u64 {
+    if let Some(id) = BUILD_ID.lock().ok().and_then(|b| *b) {
+        return id;
+    }
+    if let Ok(mut minted) = MINTED_ID.lock() {
+        *minted = Some(generated);
+    }
+    generated
+}
+
+/// The id the judged pass builds under (the creation's own). None: the build mints its own.
+pub fn set_build_id(id: Option<u64>) {
+    if let Ok(mut slot) = BUILD_ID.lock() {
+        *slot = id;
+    }
+}
+
 /// What a node says where a model label belongs while its graph has had only the structural pass (never "the model call failed": no call was made).
 pub const PENDING_LABEL: &str = "not judged yet (the judged pass of this graph has not run)";
+
+/// The version note of a graph that has had only its structural pass. Worded as history, so it stays true once the judged pass has run: the judged pass adds its own
+/// note beside it (the merge keeps both).
+pub const STRUCTURAL_NOTE: &str = "Structural pass: no judgement was asked in this pass; the judged pass of this graph was queued";
 
 pub fn data_dir() -> String {
     std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())
@@ -95,27 +133,32 @@ fn write_whole(path: &Path, text: String) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// A structural creation succeeded: keep its input beside the graph for the judged pass. A graph whose input is already kept is left as it is. The message of a
-/// failure to keep it, or None.
+/// A structural creation succeeded: keep what its judged pass needs beside the graph — the creation's input as it arrived, and the id the build ran under. A graph
+/// whose input is already kept is left as it is. The message of a failure to keep it, or None.
 pub fn keep_pending(file_prefix: &str, graph_id: u64, input: &Value) -> Option<String> {
     let path = pending_path(file_prefix, graph_id);
     if path.exists() {
         return None;
     }
-    let body = json!({ "modality_file_prefix": file_prefix, "graph_id": graph_id, "kept_at_unix": now_secs(), "input": input });
+    // the id the build minted (`build_id`). One equal to the graph's own id names the stored file itself, so it is not kept: the judged pass then mints its own
+    let built_as = MINTED_ID.lock().ok().and_then(|m| *m).filter(|b| *b != graph_id);
+    let body = json!({ "modality_file_prefix": file_prefix, "graph_id": graph_id, "kept_at_unix": now_secs(), "built_as": built_as, "input": input });
     write_whole(&path, body.to_string()).err().map(|e| format!("the judged pass of graph {graph_id} cannot be queued ({e})"))
 }
 
-/// What a structural creation kept for graph `graph_id`. The error says why nothing is waiting, and a kept input that cannot be read is left where it is.
+/// What a structural creation kept for graph `graph_id`. The error says why nothing is waiting, and a kept input that cannot be read is left where it is. The id the
+/// creation built under, when it kept one, becomes the id this process builds under (`build_id`).
 pub fn read_pending(file_prefix: &str, graph_id: u64) -> Result<Value, String> {
     let path = pending_path(file_prefix, graph_id);
-    match std::fs::read_to_string(&path) {
-        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("the kept creation of graph {graph_id} ({}) does not read back: {e}; it is left where it is", path.display())),
+    let kept: Value = match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("the kept creation of graph {graph_id} ({}) does not read back: {e}; it is left where it is", path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(format!("nothing is waiting for graph {graph_id}: its creation ran with the judge, or its judged pass already ran"))
+            return Err(format!("nothing is waiting for graph {graph_id}: its creation ran with the judge, or its judged pass already ran"))
         }
-        Err(e) => Err(format!("the kept creation of graph {graph_id} cannot be read ({}): {e}", path.display())),
-    }
+        Err(e) => return Err(format!("the kept creation of graph {graph_id} cannot be read ({}): {e}", path.display())),
+    };
+    set_build_id(kept.get("built_as").and_then(Value::as_u64).filter(|b| *b != graph_id));
+    Ok(kept)
 }
 
 /// The judged pass ran: the kept input leaves. A file that is already gone is not an error.
@@ -228,8 +271,17 @@ pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value) -> Result<Value, S
             let Some(id) = node_id(&rn) else { continue };
             match list.iter_mut().find(|n| node_id(n) == Some(id)) {
                 Some(sn) => {
+                    // observed use is never written back down: a stored node's hotness that is greater than the rebuilt one's stays (the rebuilt node starts from
+                    // what the build computes; the stored one may have been used since its creation)
+                    let stored_hotness = sn.get("hotness_score").and_then(Value::as_f64);
+                    let rebuilt_hotness = rn.get("hotness_score").and_then(Value::as_f64);
                     if overlay(sn, &rn) {
                         nodes_updated += 1;
+                    }
+                    if let (Some(s), Some(r)) = (stored_hotness, rebuilt_hotness) {
+                        if s > r {
+                            sn["hotness_score"] = json!(s);
+                        }
                     }
                 }
                 None => {
@@ -412,6 +464,9 @@ where
 mod tests {
     use super::*;
 
+    /// The kept input, the build id and the data directory are process-wide: the tests that touch them take turns.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     fn node(id: u64, kind: &str, content: &str) -> Value {
         json!({ "node_id": id, "node_type": kind, "content": content, "materialized_path": format!("/Graph_9/{kind}/{id}"), "keywords": ["k".into()] })
     }
@@ -482,6 +537,7 @@ mod tests {
 
     #[test]
     fn the_creation_input_is_found_wrapped_in_an_envelope_or_bare() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         remember_input(r#"{"data": {"action": {"type": "CreateGraph", "project_id": 3}}}"#);
         assert_eq!(creation_input().unwrap()["project_id"], 3);
         remember_input(r#"{"action": {"type": "Analyze", "text": "x"}}"#);
@@ -494,6 +550,7 @@ mod tests {
 
     #[test]
     fn a_kept_creation_is_read_back_and_dropped_and_nothing_is_kept_for_a_judged_or_failed_creation() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("pending");
         assert!(after_creation("depth", true, Some(5), true).is_none(), "a judged creation owes nothing");
         assert!(after_creation("depth", false, Some(5), false).is_none(), "a failed creation owes nothing");
@@ -510,6 +567,7 @@ mod tests {
 
     #[test]
     fn finish_writes_the_merged_graph_under_the_same_id_and_removes_the_provisional_file() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("finish");
         let stored_path = graph_path("depth", 5);
         std::fs::create_dir_all(stored_path.parent().unwrap()).unwrap();
@@ -537,5 +595,53 @@ mod tests {
         let rows = std::fs::read_to_string(dir.join("model_calls").join("graph_enrichment.jsonl")).unwrap();
         assert!(rows.contains("\"graph_id\":5"), "{rows}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_judged_pass_builds_under_the_creation_s_own_id() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("build-id");
+        set_build_id(None);
+        assert_eq!(build_id(77), 77, "a creation builds under the id it minted");
+        assert!(keep_pending("depth", 5, &json!({ "type": "CreateGraph", "project_id": 3 })).is_none());
+        let kept = read_pending("depth", 5).unwrap();
+        assert_eq!(kept["built_as"], 77, "the creation's build id is kept with its input");
+        assert_eq!(build_id(999), 77, "the judged pass builds under the creation's id, whatever it mints");
+        set_build_id(None);
+        assert_eq!(build_id(999), 999, "a build that was handed no id mints its own");
+        // an id equal to the graph's own names the stored file itself: it is not kept and not handed over
+        assert_eq!(build_id(6), 6);
+        let _ = keep_pending("depth", 6, &json!({ "type": "CreateGraph", "project_id": 3 }));
+        let kept = read_pending("depth", 6).unwrap();
+        assert!(kept["built_as"].is_null(), "{kept}");
+        assert_eq!(build_id(1000), 1000, "the judged pass of that graph mints its own id");
+        set_build_id(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_that_names_the_graph_lines_up_only_under_the_creation_s_own_id() {
+        let class = |path: &str| json!({ "node_id": 2, "node_type": "Class", "content": "Class A", "materialized_path": path });
+        let mut stored = json!({ "graph_id": 9, "nodes": [class("/Modalities/X/Project_1/Graph_7734/Class/A")], "edges": [] });
+        let under_the_creation_s_id = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 2, "node_type": "Class", "content": "Class A (judged)", "materialized_path": "/Modalities/X/Project_1/Graph_7734/Class/A" })], "edges": [] });
+        merge_into_stored(&mut stored, &under_the_creation_s_id).unwrap();
+        assert_eq!(stored["nodes"][0]["content"], "Class A (judged)");
+        let mut stored = json!({ "graph_id": 9, "nodes": [class("/Modalities/X/Project_1/Graph_7734/Class/A")], "edges": [] });
+        let under_a_new_id = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 2, "node_type": "Class", "content": "Class A (judged)", "materialized_path": "/Modalities/X/Project_1/Graph_9911/Class/A" })], "edges": [] });
+        let err = merge_into_stored(&mut stored, &under_a_new_id).unwrap_err();
+        assert!(err.contains("does not line up"), "{err}");
+        assert_eq!(stored["nodes"][0]["content"], "Class A", "nothing was written");
+    }
+
+    #[test]
+    fn a_stored_hotness_is_never_written_back_down() {
+        let plane = |hotness: f64, judged: bool| json!({ "node_id": 4, "node_type": "Plane", "content": "plane", "materialized_path": "/Graph_9/Plane/4", "hotness_score": hotness, "keywords": if judged { vec!["wall".to_string()] } else { vec![] } });
+        let mut stored = json!({ "graph_id": 9, "nodes": [plane(0.8, false)], "edges": [] });
+        merge_into_stored(&mut stored, &json!({ "graph_id": 77, "nodes": [plane(0.0, true)], "edges": [] })).unwrap();
+        assert_eq!(stored["nodes"][0]["hotness_score"], 0.8, "observed use stays");
+        assert_eq!(stored["nodes"][0]["keywords"], json!(["wall"]), "and the judged fill is written");
+        let mut stored = json!({ "graph_id": 9, "nodes": [plane(0.2, false)], "edges": [] });
+        merge_into_stored(&mut stored, &json!({ "graph_id": 77, "nodes": [plane(0.9, true)], "edges": [] })).unwrap();
+        assert_eq!(stored["nodes"][0]["hotness_score"], 0.9, "the greater of the two");
     }
 }
