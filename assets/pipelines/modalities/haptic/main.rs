@@ -2026,7 +2026,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
     let mut supplied = supplied_records::records(&analysis, &["measured", "max_contact_area_mm2", "peak_torque_nm", "mean_normal_force_n", "slip_ratio", "material_stiffness_n_per_mm", "processing_notes", "compliance_model", "contact_events", "contact_geometry", "contact_points", "contact_sequence", "deformation_maps", "deformations", "force_profiles", "grip_analysis", "material_identification", "object_pose_estimate", "pressure_maps", "shear_force_vectors", "slides", "slip_events", "texture_descriptors", "torque_profiles", "mean_contact_pressure_pa", "pressure_distribution", "mean_total_force_n", "sample_rate_hz"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     if !matches!(analysis.sensor_model, TactileSensorModel::Unknown) { if let Ok(v) = serde_json::to_value(&analysis.sensor_model) { supplied.push(("sensor_geometry".to_string(), serde_json::json!({ "sensor_model": v }))); } }
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<HapticGraphNode> = Vec::new();
     let mut edges: Vec<HapticGraphEdge> = Vec::new();
@@ -2053,7 +2059,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
         let cid = node_id;
         nodes.push(HapticGraphNode {
             node_id: cid, node_type: HapticNodeType::ContactEventNode,
-            content: format!("Contact [{}]: dur={:.3}s force={:.2}N area={:.1}mm²", not_stated::shown(&ev.contact_type), ev.duration_sec, ev.peak_force_n, ev.contact_area_mm2),
+            content: format!("Contact [{}]: dur={:.3}s force={:.2}N area={:.1}mm²", shown_type(&ev.contact_type, run_judge), ev.duration_sec, ev.peak_force_n, ev.contact_area_mm2),
             force_n: Some(ev.peak_force_n), contact_area_mm2: Some(ev.contact_area_mm2),
             timestamp_sec: Some(ev.start_time_sec), duration_sec: Some(ev.duration_sec),
             location_world: ev.contact_location_world,
@@ -2222,7 +2228,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
         let slid = node_id;
         nodes.push(HapticGraphNode {
             node_id: slid, node_type: HapticNodeType::SlipEventNode,
-            content: format!("Slip [{}]: dur={:.3}s fn={:.2}N fs={:.2}N vel={:?}mm/s", not_stated::shown(&sl.slip_type), sl.duration_sec, sl.normal_force_at_slip_n, sl.shear_force_at_slip_n, sl.slip_velocity_mm_per_sec),
+            content: format!("Slip [{}]: dur={:.3}s fn={:.2}N fs={:.2}N vel={:?}mm/s", shown_type(&sl.slip_type, run_judge), sl.duration_sec, sl.normal_force_at_slip_n, sl.shear_force_at_slip_n, sl.slip_velocity_mm_per_sec),
             force_n: Some(sl.shear_force_at_slip_n), timestamp_sec: Some(sl.start_time_sec),
             duration_sec: Some(sl.duration_sec), friction_coefficient: sl.pre_slip_friction_coeff,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Slip/{}", project_id, graph_id, sl.slip_id)),
@@ -2239,7 +2245,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
         let vid = node_id;
         nodes.push(HapticGraphNode {
             node_id: vid, node_type: HapticNodeType::VibrationEventNode,
-            content: format!("Vibration [{}]: peak={:.3} rms={:.3} dom_freq={:.1}Hz", not_stated::shown(&ve.trigger), ve.peak_amplitude, ve.rms_amplitude, ve.dominant_freq_hz),
+            content: format!("Vibration [{}]: peak={:.3} rms={:.3} dom_freq={:.1}Hz", shown_type(&ve.trigger, run_judge), ve.peak_amplitude, ve.rms_amplitude, ve.dominant_freq_hz),
             dominant_freq_hz: Some(ve.dominant_freq_hz), timestamp_sec: Some(ve.start_time_sec),
             duration_sec: Some(ve.duration_sec), force_n: ve.contact_force_n,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/VibEvent/{}", project_id, graph_id, ve.event_id)),
@@ -2296,7 +2302,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
         let tcid = node_id;
         nodes.push(HapticGraphNode {
             node_id: tcid, node_type: HapticNodeType::TextureClassificationNode,
-            content: format!("TextureClass: {} [{}] {} score={:.2}", tc.material_name, tc.surface_finish, not_stated::shown(&tc.roughness_class), tc.match_score),
+            content: format!("TextureClass: {} [{}] {} score={:.2}", tc.material_name, tc.surface_finish, shown_type(&tc.roughness_class, run_judge), tc.match_score),
             material_name: Some(tc.material_name.clone()), roughness_ra_um: None,
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/TextureClass", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2317,7 +2323,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
         let mcid = node_id;
         nodes.push(HapticGraphNode {
             node_id: mcid, node_type: HapticNodeType::MaterialCandidateNode,
-            content: format!("Material [{}]: {} score={:.2} E={:?}Pa", not_stated::shown(&mc.category), mc.material_name, mc.match_score, mc.youngs_modulus_estimate_pa),
+            content: format!("Material [{}]: {} score={:.2} E={:?}Pa", shown_type(&mc.category, run_judge), mc.material_name, mc.match_score, mc.youngs_modulus_estimate_pa),
             material_name: Some(mc.material_name.clone()),
             stiffness_n_per_mm: mc.youngs_modulus_estimate_pa.map(|e| (e / 1e6) as f32),
             roughness_ra_um: mc.roughness_estimate_ra_um,
@@ -2337,13 +2343,16 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
 
     // MATERIAL CANDIDATES the model proposes (2026-12-16): each already confirmed by a strength-N yes/no inside `identify_material_llm`; a candidate named like a stated one is not made twice.
     // Gated on the judge flag. They are MaterialCandidateNodes whose content says they are model-proposed and voted; the stated list above is untouched.
+    // 2026-12-19 (master prompt 0.13 B): the nodes are collected here and numbered after every structural node (below, after the supplied records are drawn). Numbered here
+    // they would shift the ids of the compliance, geometry, grip and force-profile nodes and of the supplied records in the judged build — the judged pass could then not
+    // line its nodes up with the stored graph.
+    let mut judged_materials: Vec<HapticGraphNode> = Vec::new();
     if run_judge {
         let stated_names: std::collections::HashSet<String> = analysis.material_identification.iter().map(|m| m.material_name.to_lowercase()).collect();
         for (k, mc) in executor.identify_material_llm(&analysis).await.into_iter().enumerate() {
             if mc.material_name.trim().is_empty() || stated_names.contains(&mc.material_name.to_lowercase()) { continue; }
-            let mcid = node_id;
-            nodes.push(HapticGraphNode {
-                node_id: mcid, node_type: HapticNodeType::MaterialCandidateNode,
+            judged_materials.push(HapticGraphNode {
+                node_id: 0, node_type: HapticNodeType::MaterialCandidateNode,
                 content: format!("Material [{}]: {} (model-proposed, voted) E={:?}Pa", not_stated::shown(&mc.category), mc.material_name, mc.youngs_modulus_estimate_pa),
                 material_name: Some(mc.material_name.clone()),
                 stiffness_n_per_mm: mc.youngs_modulus_estimate_pa.map(|e| (e / 1e6) as f32),
@@ -2353,9 +2362,6 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
                 keywords: { let mut __kw: Vec<String> = vec!["material".into(), "model-proposed".into(), mc.material_name.to_lowercase()]; if not_stated::is_stated(&mc.category) { __kw.push(format!("{:?}",mc.category).to_lowercase()); } __kw },
                 hotness_score: 0.0, ..Default::default()
             });
-            edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: mcid, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
-            edge_id += 1;
-            node_id += 1;
         }
     }
 
@@ -2451,7 +2457,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
         let gaid = node_id;
         nodes.push(HapticGraphNode {
             node_id: gaid, node_type: HapticNodeType::GripAnalysisNode,
-            content: format!("Grip [{}]: contacts={} force={:.2}N stability={:.2} closure={}", not_stated::shown(&ga.grasp_type), ga.num_contact_points, ga.grip_force_n, ga.grip_stability, ga.force_closure),
+            content: format!("Grip [{}]: contacts={} force={:.2}N stability={:.2} closure={}", shown_type(&ga.grasp_type, run_judge), ga.num_contact_points, ga.grip_force_n, ga.grip_stability, ga.force_closure),
             // 2026-12-16: `friction_coefficient` held the SLIP MARGIN (a different quantity under another name); it is now a property of its own name, with the rest of the grip values
             force_n: Some(ga.grip_force_n),
             properties: { let mut p: HashMap<String, serde_json::Value> = HashMap::new();
@@ -2649,17 +2655,33 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: HapticAnalysis
     // Remove self-loop cross-modal placeholders from edges to keep graph clean
     edges.retain(|e| e.from_node != e.to_node || matches!(e.edge_type, HapticEdgeType::CorrelatesWithSurface3D | HapticEdgeType::CorrelatesSoundEvent | HapticEdgeType::CorrelatesWithThermal | HapticEdgeType::FeedsControlSystem | HapticEdgeType::LinksToKinematicChain | HapticEdgeType::MaterialCrossValidatedWithSpectral | HapticEdgeType::DeformationFusedWithDepth));
 
-    let mut final_graph = HapticGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
+    let mut final_graph = HapticGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
+    }
+    // 2026-12-19 (master prompt 0.13 B): the material nodes the model proposes (each voted) are numbered HERE, after every structural node and the supplied records, so
+    // they never shift the id of a node the structural build makes and the judged pass lines its nodes up with the stored graph. Each hangs under the root, as before.
+    if !judged_materials.is_empty() {
+        let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        let mut next_edge = final_graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        for n in &mut judged_materials {
+            n.node_id = next_node;
+            next_node += 1;
+            final_graph.edges.push(HapticGraphEdge { edge_id: next_edge, from_node: root_id, to_node: n.node_id, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+            next_edge += 1;
+        }
+        final_graph.nodes.append(&mut judged_materials);
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("haptic save_graph failed: file=assets/pipelines/modalities/haptic/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
+        drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
