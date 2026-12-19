@@ -2030,7 +2030,13 @@ async fn create_graph_into(
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     supplied_records::typed(&[("sequence_alignments", "AlignmentNode")]);
     let supplied = supplied_records::records(&analysis, &["processing_notes", "ms_quantifications", "protein_dna_interactions", "sequence_alignments", "taxon_id"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<ProteomicsGraphNode> = Vec::new();
     let mut edges: Vec<ProteomicsGraphEdge> = Vec::new();
@@ -2230,7 +2236,7 @@ async fn create_graph_into(
         let sid = node_id;
         nodes.push(ProteomicsGraphNode {
             node_id: sid, node_type: ProteomicsNodeType::BindingSiteNode,
-            content: format!("BindingSite {}: ligand={:?} vol={:?}Å³ drug={:?}", not_stated::shown(&site.site_type), site.ligand_name.as_deref().unwrap_or("?"), site.volume_angstrom3, site.druggability_score),
+            content: format!("BindingSite {}: ligand={:?} vol={:?}Å³ drug={:?}", shown_type(&site.site_type, run_judge), site.ligand_name.as_deref().unwrap_or("?"), site.volume_angstrom3, site.druggability_score),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/BindingSite/{}", project_id, graph_id, site.site_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut __kw: Vec<String> = vec!["binding-site".into()]; if not_stated::is_stated(&site.site_type) { __kw.push(format!("{:?}", site.site_type).to_lowercase()); } __kw },
@@ -2252,7 +2258,7 @@ async fn create_graph_into(
         let effect: Option<&str> = ptm_effects.get(&ptm.ptm_id).map(|s| s.as_str()).or(ptm.functional_effect.as_deref()).filter(|e| !not_stated::is_unknown_label(e));   // 2026-12-16: no effect stated and none confirmed = no effect fragment (was the word "unknown")
         nodes.push(ProteomicsGraphNode {
             node_id: pid, node_type: ProteomicsNodeType::PTMNode,
-            content: format!("PTM {}: pos={}{} Δmass={:?}Da role={:?}{}", not_stated::shown(&ptm.modification_type), ptm.amino_acid, ptm.residue_position, ptm.mass_shift_da, ptm.regulatory_role, effect.map(|e| format!(" effect={e}")).unwrap_or_default()),
+            content: format!("PTM {}: pos={}{} Δmass={:?}Da role={:?}{}", shown_type(&ptm.modification_type, run_judge), ptm.amino_acid, ptm.residue_position, ptm.mass_shift_da, ptm.regulatory_role, effect.map(|e| format!(" effect={e}")).unwrap_or_default()),
             residue_position: Some(ptm.residue_position),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/PTM/{}", project_id, graph_id, ptm.ptm_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2267,7 +2273,7 @@ async fn create_graph_into(
                 provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
                 properties: {
                     let mut p = HashMap::new();
-                    p.insert("modification_type".into(), serde_json::json!(not_stated::shown(&ptm.modification_type)));
+                    p.insert("modification_type".into(), serde_json::json!(shown_type(&ptm.modification_type, run_judge)));
                     p.insert("residue_position".into(), serde_json::json!(ptm.residue_position));
                     p.insert("mass_shift_da".into(), serde_json::json!(ptm.mass_shift_da));
                     p
@@ -2292,7 +2298,7 @@ async fn create_graph_into(
         };
         nodes.push(ProteomicsGraphNode {
             node_id: iid, node_type: ProteomicsNodeType::PPINode,
-            content: format!("PPI: {} ↔ {} type={} score={:.3} kd={:?}nM", ppi.protein_a_accession, ppi.protein_b_accession, not_stated::shown(&ppi.interaction_type), ppi.combined_score, ppi.kd_nm),
+            content: format!("PPI: {} ↔ {} type={} score={:.3} kd={:?}nM", ppi.protein_a_accession, ppi.protein_b_accession, shown_type(&ppi.interaction_type, run_judge), ppi.combined_score, ppi.kd_nm),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/PPI/{}", project_id, graph_id, ppi.interaction_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["ppi".into(), "interaction".into(), ppi.protein_a_accession.to_lowercase(), ppi.protein_b_accession.to_lowercase()],
@@ -2305,7 +2311,7 @@ async fn create_graph_into(
             if !matches!(judged, PPIType::Unknown) {
                 if let Some(n) = nodes.last_mut() {
                     n.properties.insert("judged_interaction_type".to_string(), serde_json::json!(format!("{:?}", judged)));
-                    n.properties.insert("judged_interaction_type_basis".to_string(), serde_json::json!(format!("model-proposed and confirmed by the strength-N yes/no (site proteomics:interaction_type); the stated type is {}", not_stated::shown(&ppi.interaction_type))));
+                    n.properties.insert("judged_interaction_type_basis".to_string(), serde_json::json!(format!("model-proposed and confirmed by the strength-N yes/no (site proteomics:interaction_type); the stated type is {}", shown_type(&ppi.interaction_type, run_judge))));
                 }
             }
         }
@@ -2345,7 +2351,7 @@ async fn create_graph_into(
         let cid = node_id;
         nodes.push(ProteomicsGraphNode {
             node_id: cid, node_type: ProteomicsNodeType::ComplexNode,
-            content: format!("Complex: {} [{}] subunits={} function={}", cx.name, not_stated::shown(&cx.complex_type), cx.subunit_ids.len(), cx.complex_function),
+            content: format!("Complex: {} [{}] subunits={} function={}", cx.name, shown_type(&cx.complex_type, run_judge), cx.subunit_ids.len(), cx.complex_function),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Complex/{}", project_id, graph_id, cx.complex_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["complex".into(), cx.name.to_lowercase()],
@@ -2608,15 +2614,15 @@ async fn create_graph_into(
         for sp in &analysis.signal_peptides { if let Some(&pn) = prot_nid.get(&sp.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("SignalPeptide {:?} residues {}-{} cleaved after {}", sp.signal_type, sp.start, sp.end, sp.cleavage_site), format!("SignalPeptide/{}", sp.sp_id), "signal-peptide", Some(sp.cleavage_site)); plink!(pn, id, ProteomicsEdgeType::HasSignalPeptide, none()); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
         // 2026-12-15 (EDITED, not compiled): the modification and isoform lists the analysis carries, each as a node joined to its protein by the relation the edge type states
         // (they were loose records): glycosylation (`GlycosylatedAt`), ubiquitination (`UbiquitinatedAt`), cleavage (`CleavedAt`), isoform (`Contains`, the isoform node holds its changes)
-        for g in &analysis.glycosylation_sites { if let Some(&pn) = prot_nid.get(&g.protein_id) { let id = pnode!(ProteomicsNodeType::GlycosylationNode, format!("Glycosylation {} at {}{}{}{}", not_stated::shown(&g.glycan_type), g.amino_acid, g.residue_position, g.glycan_composition.as_ref().map(|c| format!(" composition {c}")).unwrap_or_default(), g.sequon.as_ref().map(|q| format!(" sequon {q}")).unwrap_or_default()), format!("Glycosylation/{}", g.site_id), "glycosylation", Some(g.residue_position)); plink!(pn, id, ProteomicsEdgeType::GlycosylatedAt, none()); } }
-        for u in &analysis.ubiquitination_sites { if let Some(&pn) = prot_nid.get(&u.protein_id) { let id = pnode!(ProteomicsNodeType::UbiquitinationNode, format!("Ubiquitination at K{} chain {} outcome {}{}", u.lysine_position, not_stated::shown(&u.ubiquitin_chain_type), not_stated::shown(&u.functional_outcome), u.e3_ligase.as_ref().map(|e| format!(" E3 {e}")).unwrap_or_default()), format!("Ubiquitination/{}", u.site_id), "ubiquitination", Some(u.lysine_position)); plink!(pn, id, ProteomicsEdgeType::UbiquitinatedAt, none()); } }
-        for c in &analysis.cleavage_sites { if let Some(&pn) = prot_nid.get(&c.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("Cleavage {} after residue {}{}{}", not_stated::shown(&c.cleavage_type), c.position, c.protease.as_ref().map(|p| format!(" by {p}")).unwrap_or_default(), if c.resulting_fragment_names.is_empty() { String::new() } else { format!(" giving {}", c.resulting_fragment_names.join(", ")) }), format!("Cleavage/{}", c.site_id), "cleavage", Some(c.position)); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
+        for g in &analysis.glycosylation_sites { if let Some(&pn) = prot_nid.get(&g.protein_id) { let id = pnode!(ProteomicsNodeType::GlycosylationNode, format!("Glycosylation {} at {}{}{}{}", shown_type(&g.glycan_type, run_judge), g.amino_acid, g.residue_position, g.glycan_composition.as_ref().map(|c| format!(" composition {c}")).unwrap_or_default(), g.sequon.as_ref().map(|q| format!(" sequon {q}")).unwrap_or_default()), format!("Glycosylation/{}", g.site_id), "glycosylation", Some(g.residue_position)); plink!(pn, id, ProteomicsEdgeType::GlycosylatedAt, none()); } }
+        for u in &analysis.ubiquitination_sites { if let Some(&pn) = prot_nid.get(&u.protein_id) { let id = pnode!(ProteomicsNodeType::UbiquitinationNode, format!("Ubiquitination at K{} chain {} outcome {}{}", u.lysine_position, shown_type(&u.ubiquitin_chain_type, run_judge), shown_type(&u.functional_outcome, run_judge), u.e3_ligase.as_ref().map(|e| format!(" E3 {e}")).unwrap_or_default()), format!("Ubiquitination/{}", u.site_id), "ubiquitination", Some(u.lysine_position)); plink!(pn, id, ProteomicsEdgeType::UbiquitinatedAt, none()); } }
+        for c in &analysis.cleavage_sites { if let Some(&pn) = prot_nid.get(&c.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("Cleavage {} after residue {}{}{}", shown_type(&c.cleavage_type, run_judge), c.position, c.protease.as_ref().map(|p| format!(" by {p}")).unwrap_or_default(), if c.resulting_fragment_names.is_empty() { String::new() } else { format!(" giving {}", c.resulting_fragment_names.join(", ")) }), format!("Cleavage/{}", c.site_id), "cleavage", Some(c.position)); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
         for iso in &analysis.protein_isoforms { if let Some(&pn) = prot_nid.get(&iso.parent_protein_id) { let changes: Vec<String> = iso.sequence_changes.iter().map(|c| format!("{:?} {}-{}{}", c.change_type, c.start_pos, c.end_pos, c.alternative_sequence.as_ref().map(|a| format!(" -> {a}")).unwrap_or_default())).collect(); let id = pnode!(ProteomicsNodeType::ProteinIsoformNode, format!("Isoform {} of the protein: {}{}", iso.isoform_number, if changes.is_empty() { "no sequence change stated".to_string() } else { changes.join("; ") }, if iso.note.is_empty() { String::new() } else { format!(" ({})", iso.note) }), format!("Isoform/{}", iso.isoform_id), "isoform", None); plink!(pn, id, ProteomicsEdgeType::Contains, none()); } }
         let mut lig_nid: HashMap<String, u64> = HashMap::new();
         for li in &analysis.protein_ligand_interactions { if let Some(&pn) = prot_nid.get(&li.protein_id) {
             let key = li.ligand_chembl_id.clone().or_else(|| li.ligand_pubchem_cid.clone()).unwrap_or_else(|| li.ligand_name.to_lowercase());
             let ln = match lig_nid.get(&key) { Some(&n) => n, None => { let id = pnode!(ProteomicsNodeType::LigandNode, format!("Ligand {}", li.ligand_name), format!("Ligand/{}", key), "ligand", None); lig_nid.insert(key, id); id } };
-            let mut pr = none(); pr.insert("interaction_type".into(), serde_json::json!(not_stated::shown(&li.interaction_type))); plink!(pn, ln, ProteomicsEdgeType::BindsLigand, pr);
+            let mut pr = none(); pr.insert("interaction_type".into(), serde_json::json!(shown_type(&li.interaction_type, run_judge))); plink!(pn, ln, ProteomicsEdgeType::BindsLigand, pr);
         } }
         // F13 (EDITED 2026-11-25): ANNOTATION TRANSFER CANDIDATES — for each ortholog pair, the motif types annotated on one protein and absent on the other are listed on the edge (`transfer_candidates_a_to_b` / `_b_to_a`) with the measured identity, for REVIEW (yes/no) — never written as annotations
         let motifs_of = |pid: u64| -> std::collections::BTreeSet<String> { analysis.structural_motifs.iter().filter(|m| m.protein_id == pid).map(|m| m.motif_type.clone()).collect() };
@@ -2735,7 +2741,9 @@ async fn create_graph_into(
     // Remove self-loop cross-modal placeholders from the real edge list — only keep ones with target_modality property
     // (they are intentional cross-modal markers, not errors)
 
-    let mut final_graph = ProteomicsGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
+    let mut final_graph = ProteomicsGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }] };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
@@ -2743,8 +2751,8 @@ async fn create_graph_into(
         eprintln!("proteomics create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
