@@ -55,6 +55,10 @@ mod capture;
 mod k_validation; // the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/semantic_relations.rs"]
+mod semantic_relations; // 2026-12-19: the whole graph's semantic relations, proposed, validated, voted (what every executor-template crate has as HOOK 2; this crate never had)
+#[path = "../../shared/llm_review.rs"]
+mod llm_review; // 2026-11-27: a model reply that cannot be read is captured for review (the JSON extractor of the relation proposals)
 #[path = "../../shared/graph_enrich.rs"]
 mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 
@@ -1351,6 +1355,9 @@ pub struct GraphMetadata {
     /// distribution, edges written, duration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_metrics: Option<Value>,
+    /// 2026-12-19 (master prompt 0.14, no fake success): a creation whose ZSEI persistence failed. The graph still returns, and the failure is recorded here (it was only printed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persist_error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -3345,6 +3352,13 @@ async fn create_graph(
     let mut proof_steps_count = 0;
     let mut variables_count = 0;
     let mut assumptions_count = 0;
+    // ── NOMINATIONS (2026-12-19; operator: the judge is not for the step relations only, and nothing a rule derived is written as settled without saying whether it was judged) ──
+    // A rule NOMINATES; a strength-N yes/no that sees the evidence decides. Each nomination is collected in BOTH passes, so the two builds line up: the structural pass writes
+    // it on the node it comes from as pending (`pending_judgements`), the judged pass asks it and writes the verdict. `edge_type` Some: a relation the rules do not write,
+    // made on a YES (a generalisation is written with its inverse). None: the rule already wrote the edges in `edges`; they stay whatever the verdict, which is written beside them.
+    struct Nom { from: u64, to: u64, edge_type: Option<MathEdgeType>, site: &'static str, by: String, question: String, edges: Vec<u64> }
+    let mut nominations: Vec<Nom> = Vec::new();
+    let said = |nodes: &[MathGraphNode], id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| n.content.clone()).unwrap_or_default();
 
     // If we have proof analysis, create step nodes
     if let Some(proof) = &analysis.proof_analysis {
@@ -3420,7 +3434,10 @@ async fn create_graph(
             // the step's own text names an axiom / theorem / definition of the proof: References (stated evidence: the name occurs in the statement)
             for (cid, cname) in &cited {
                 if !cname.trim().is_empty() && step.statement.to_lowercase().contains(&cname.to_lowercase()) {
-                    edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: step_node_id, to_node: *cid, edge_type: MathEdgeType::References, weight: 1.0, properties: HashMap::from([("basis".to_string(), Value::from("the step's statement names it"))]) });
+                    let eid = edges.len() as u64 + 1;
+                    edges.push(MathGraphEdge { edge_id: eid, from_node: step_node_id, to_node: *cid, edge_type: MathEdgeType::References, weight: 1.0, properties: HashMap::from([("basis".to_string(), Value::from("the step's statement names it"))]) });
+                    // (2026-12-19) a name occurring in the step's text is the rule's NOMINATION (a substring match: "Lemma 1" also occurs in "Lemma 10"): it is judged
+                    nominations.push(Nom { from: step_node_id, to: *cid, edge_type: None, site: "math:references_named", by: "the step's statement contains the name".to_string(), question: format!("A step of a proof states: {}\nThe proof names a result \"{}\", whose statement is: {}\nDoes this step refer to THAT result (it uses it, invokes it, or discusses it), and not merely a similar name?", step.statement, cname, said(&nodes, *cid)), edges: vec![eid] });
                 }
             }
 
@@ -3456,14 +3473,17 @@ async fn create_graph(
             // text has no citation evidence — see extract_step_references)
             for dep in &step.dependencies {
                 if let Some(dep_node) = nodes.iter().find(|n| n.step_number == Some(*dep)) {
+                    let eid = edges.len() as u64 + 1;
                     edges.push(MathGraphEdge {
-                        edge_id: edges.len() as u64 + 1,
+                        edge_id: eid,
                         from_node: step_node_id,
                         to_node: dep_node.node_id,
                         edge_type: MathEdgeType::Uses,
                         weight: 1.0,
                         properties: HashMap::new(),
                     });
+                    // (2026-12-19) a cited step number is the rule's nomination that the step USES that step's result: it is judged
+                    nominations.push(Nom { from: step_node_id, to: dep_node.node_id, edge_type: None, site: "math:uses_cited_step", by: "the step's text cites that step number".to_string(), question: format!("Step {} of a proof states: {}\nA later step, step {}, states: {}\nThe later step's text cites step {}. Does the later step USE the result of step {}?", dep, said(&nodes, dep_node.node_id), step.step_number, step.statement, dep, dep), edges: vec![eid] });
                 }
             }
 
@@ -3568,14 +3588,17 @@ async fn create_graph(
                         n.node_type == MathGraphNodeType::Assumption &&
                         n.label == format!("Assumption {}", discharged_id)
                     }) {
+                        let eid = edges.len() as u64 + 1;
                         edges.push(MathGraphEdge {
-                            edge_id: edges.len() as u64 + 1,
+                            edge_id: eid,
                             from_node: step_node.node_id,
                             to_node: assumption_node.node_id,
                             edge_type: MathEdgeType::DischargesIn,
                             weight: 1.0,
                             properties: HashMap::new(),
                         });
+                        // (2026-12-19) the analysis's list of discharged assumptions is the rule's nomination: it is judged
+                        nominations.push(Nom { from: step_node.node_id, to: assumption_node.node_id, edge_type: None, site: "math:discharges", by: "the proof analysis lists that assumption as discharged at this step".to_string(), question: format!("A step of a proof states: {}\nAn assumption made earlier states: {}\nDoes this step DISCHARGE that assumption (close it: end the part of the argument in which it may be used)?", step.statement, assumption_node.content), edges: vec![eid] });
                     }
                 }
             }
@@ -3647,7 +3670,12 @@ async fn create_graph(
         let steps: Vec<(u64, usize, std::collections::HashSet<String>)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep).filter_map(|n| n.step_number.map(|k| (n.node_id, k, n.content.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')).filter(|t| !t.is_empty()).map(String::from).collect()))).collect();
         for (vid, name, def_step) in &vars { for (sid, k, toks) in &steps {
             if Some(*k) == *def_step { continue; }
-            if toks.contains(name) { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: *sid, to_node: *vid, edge_type: MathEdgeType::UsesVariable, weight: 1.0, properties: HashMap::new() }); }
+            if toks.contains(name) {
+                let eid = edges.len() as u64 + 1;
+                edges.push(MathGraphEdge { edge_id: eid, from_node: *sid, to_node: *vid, edge_type: MathEdgeType::UsesVariable, weight: 1.0, properties: HashMap::new() });
+                // (2026-12-19) a token match is the rule's nomination that the step uses the variable: it is judged
+                nominations.push(Nom { from: *sid, to: *vid, edge_type: None, site: "math:uses_variable", by: "the step's statement contains the variable's name as a token".to_string(), question: format!("A step of a proof states: {}\nDoes this step use the variable {} (and not merely a word, or another name, that contains those letters)?", said(&nodes, *sid), name), edges: vec![eid] });
+            }
         } }
     }
 
@@ -3658,54 +3686,98 @@ async fn create_graph(
         for (from, cited) in labelled_requirements(&steps) {
             let mut properties = HashMap::new();
             properties.insert("cited".to_string(), serde_json::json!(cited.1));
-            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: cited.0, edge_type: MathEdgeType::Requires, weight: 1.0, properties });
+            let eid = edges.len() as u64 + 1;
+            edges.push(MathGraphEdge { edge_id: eid, from_node: from, to_node: cited.0, edge_type: MathEdgeType::Requires, weight: 1.0, properties });
+            // (2026-12-19) a citation by label is stated evidence; that it makes the statement REQUIRE the cited one is the rule's nomination: it is judged
+            nominations.push(Nom { from, to: cited.0, edge_type: None, site: "math:requires_labelled", by: "the statement cites that earlier labelled statement".to_string(), question: format!("Statement A: {}\nStatement B: {}\nA cites B by its label (\"{}\"). Does A REQUIRE B: does its argument use B's result?", said(&nodes, from), said(&nodes, cited.0), cited.1), edges: vec![eid] });
         }
         // `References`: a citation of a statement labelled later in the text
         for (from, cited) in forward_references(&steps) {
             let mut properties = HashMap::new();
             properties.insert("cited".to_string(), serde_json::json!(cited.1));
-            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: cited.0, edge_type: MathEdgeType::References, weight: 1.0, properties });
+            let eid = edges.len() as u64 + 1;
+            edges.push(MathGraphEdge { edge_id: eid, from_node: from, to_node: cited.0, edge_type: MathEdgeType::References, weight: 1.0, properties });
+            nominations.push(Nom { from, to: cited.0, edge_type: None, site: "math:references_forward", by: "the statement cites a statement labelled later in the text".to_string(), question: format!("Statement A: {}\nStatement B: {}\nA cites B by its label (\"{}\"), though B is stated later in the text. Does A REFER to that statement B?", said(&nodes, from), said(&nodes, cited.0), cited.1), edges: vec![eid] });
         }
     }
 
-    // JUDGED STEP RELATIONS (2026-12-03). Nominations: consecutive proof steps (Derives / Implies); steps that use a common variable (Generalizes + its inverse Specializes,
-    // Contradicts, SimilarTo). Each is a strength-N yes/no over both statements; only a yes writes an edge, with the verdict record.
-    if run_judge {
+    // JUDGED STEP RELATIONS (2026-12-03; widened 2026-12-19). Derives and Implies were nominated between CONSECUTIVE steps only, so a step that uses a result stated three lines
+    // earlier could never be found: every ordered pair of steps is nominated for both now. Generalizes (+ its inverse Specializes), Contradicts and SimilarTo: every pair of steps
+    // that use a common variable, as before. Each nomination goes through the nominations list below; nothing is written here.
+    {
         let steps: Vec<(u64, String)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep).map(|n| (n.node_id, n.content.clone())).collect();
         let uses: std::collections::HashSet<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, MathEdgeType::UsesVariable | MathEdgeType::Defines | MathEdgeType::BindsVariable)).map(|e| (e.from_node, e.to_node)).collect();
         let shares = |a: u64, b: u64| uses.iter().any(|&(x, v)| x == a && uses.contains(&(b, v)));
-        let mut asks: Vec<(u64, u64, MathEdgeType, &'static str, &'static str, String)> = Vec::new();
-        for w in steps.windows(2) {
-            let ((a, ta), (b, tb)) = (&w[0], &w[1]);
-            asks.push((*b, *a, MathEdgeType::Derives, "math:derives", "consecutive steps", format!("Earlier step A: {ta}\nLater step B: {tb}\nIs step B derived from step A?")));
-            asks.push((*a, *b, MathEdgeType::Implies, "math:implies", "consecutive steps", format!("Step A: {ta}\nStep B: {tb}\nDoes statement A logically imply statement B?")));
-        }
         for (i, (a, ta)) in steps.iter().enumerate() {
             for (b, tb) in steps.iter().skip(i + 1) {
+                nominations.push(Nom { from: *b, to: *a, edge_type: Some(MathEdgeType::Derives), site: "math:derives", by: "an earlier and a later step of one proof".to_string(), question: format!("Earlier step A: {ta}\nLater step B: {tb}\nIs step B derived from step A (does its argument use A's result)?"), edges: vec![] });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Implies), site: "math:implies", by: "two statements of one proof".to_string(), question: format!("Statement A: {ta}\nStatement B: {tb}\nDoes statement A logically imply statement B?"), edges: vec![] });
                 if !shares(*a, *b) { continue; }
                 let both = |question: &str| format!("Statement A: {ta}\nStatement B: {tb}\n{question}");
-                asks.push((*a, *b, MathEdgeType::Generalizes, "math:generalizes", "common variable", both("Is statement A a strictly more general form of statement B?")));
-                asks.push((*b, *a, MathEdgeType::Generalizes, "math:generalizes", "common variable", both("Is statement B a strictly more general form of statement A?")));
-                asks.push((*a, *b, MathEdgeType::Contradicts, "math:contradicts", "common variable", both("Do statements A and B contradict each other (both cannot hold)?")));
-                asks.push((*a, *b, MathEdgeType::SimilarTo, "math:similar", "common variable", both("Do statements A and B assert essentially the same thing?")));
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Generalizes), site: "math:generalizes", by: "a common variable".to_string(), question: both("Is statement A a strictly more general form of statement B?"), edges: vec![] });
+                nominations.push(Nom { from: *b, to: *a, edge_type: Some(MathEdgeType::Generalizes), site: "math:generalizes", by: "a common variable".to_string(), question: both("Is statement B a strictly more general form of statement A?"), edges: vec![] });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Contradicts), site: "math:contradicts", by: "a common variable".to_string(), question: both("Do statements A and B contradict each other (both cannot hold)?"), edges: vec![] });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::SimilarTo), site: "math:similar", by: "a common variable".to_string(), question: both("Do statements A and B assert essentially the same thing?"), edges: vec![] });
             }
         }
-        let executor = SubprocessExecutor;
-        for (from, to, edge_type, site, nominated_by, q) in asks {
-            let ex = &executor;
-            let yes = judge::confirm(move |p: String| async move {
-                let input = serde_json::json!({ "call_site": "math:step_relation", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
-                ex.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
-            }, &q, true).await;
-            let record = judge::verdict_record(site, nominated_by, &q, yes);
-            if !yes { continue; }
-            // a generalisation is also written as its inverse
-            let inverse = matches!(edge_type, MathEdgeType::Generalizes);
-            let mut properties = HashMap::new();
-            properties.insert("judgement".to_string(), record);
-            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties: properties.clone() });
-            if inverse { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: to, to_node: from, edge_type: MathEdgeType::Specializes, weight: 1.0, properties }); }
+    }
+
+    // (2026-12-19) What becomes of each nomination. The structural pass lists every one on the node it comes from as pending. The judged pass asks every one (independent votes
+    // wait side by side, shared/judge.rs) and writes the verdict: a YES makes the relation the rules do not write; a NO keeps what the rule wrote, with the verdict beside it.
+    // Each site is sent under its own name (every vote was logged under the one label `math:step_relation`, so the sites could not be told apart).
+    let asks: Vec<judge::Nomination> = nominations.iter().enumerate().map(|(i, n)| judge::Nomination { id: i as u64, site: n.site, nominated_by: n.by.clone(), question: n.question.clone() }).collect();
+    if !run_judge {
+        for n in &nominations {
+            let Some(node) = nodes.iter_mut().find(|x| x.node_id == n.from) else { continue };
+            let list = node.properties.entry("pending_judgements".to_string()).or_insert_with(|| Value::Array(Vec::new()));
+            if let Value::Array(items) = list { items.push(serde_json::json!({ "judgement_site": n.site, "nominated_by": n.by, "question": n.question, "to_node": n.to })); }
         }
+    } else {
+        let ask = |site: &str, p: String| {
+            let site = site.to_string();
+            async move {
+                let input = serde_json::json!({ "call_site": site, "prompt": p, "max_tokens": 20, "temperature": 0.0 });
+                SubprocessExecutor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+            }
+        };
+        let mut refused: HashMap<u64, Vec<Value>> = HashMap::new();
+        for (i, record, yes) in judge::judge_nominations(&asks, ask).await {
+            let Some(n) = nominations.get(i as usize) else { continue };
+            if !yes {
+                judge::record_unresolved(n.site, &format!("{} -> {} ({})", n.from, n.to, n.by), &n.question);
+                refused.entry(n.from).or_default().push(record.clone());
+                for id in &n.edges { if let Some(e) = edges.iter_mut().find(|e| e.edge_id == *id) { e.properties.insert("judged".to_string(), Value::from(false)); e.properties.insert("judgement".to_string(), record.clone()); } }
+                continue;
+            }
+            let marked = |record: &Value| { let mut p = HashMap::new(); p.insert("judged".to_string(), Value::from(true)); p.insert("judgement".to_string(), record.clone()); p };
+            match n.edge_type {
+                Some(edge_type) => {
+                    edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: n.from, to_node: n.to, edge_type, weight: 1.0, properties: marked(&record) });
+                    // a generalisation is also written as its inverse
+                    if n.edge_type == Some(MathEdgeType::Generalizes) { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: n.to, to_node: n.from, edge_type: MathEdgeType::Specializes, weight: 1.0, properties: marked(&record) }); }
+                }
+                None => { for id in &n.edges { if let Some(e) = edges.iter_mut().find(|e| e.edge_id == *id) { e.properties.insert("judged".to_string(), Value::from(true)); e.properties.insert("judgement".to_string(), record.clone()); } } }
+            }
+        }
+        for (from, list) in refused { if let Some(node) = nodes.iter_mut().find(|x| x.node_id == from) { node.properties.insert("refused_judgements".to_string(), Value::Array(list)); } }
+    }
+
+    // 2026-12-19: THE WHOLE GRAPH'S SEMANTIC RELATIONS. Every executor-template crate asks the model for typed relations over its nodes and votes each one (HOOK 2).
+    // This crate never had it: no model ever saw this graph whole, and only the relations the rules write existed. Now every node is shown (in windows sized to
+    // the reading model), each proposal is checked against the node ids and voted, a refused or untypable one is kept for review, and a confirmed one is an
+    // edge with its evidence. Structural pass: none are asked.
+    let mut proposed: Vec<(u64, u64, MathEdgeType, String)> = Vec::new();
+    if run_judge { proposed = infer_semantic_relationships_validated(&nodes).await; }
+    for (from, to, edge_type, evidence) in proposed {
+        if edges.iter().any(|e| e.from_node == from && e.to_node == to && e.edge_type == edge_type) {
+            judge::record_unresolved("math:proposed_relation", &format!("{from} -> {to} {edge_type:?} (a rule already wrote it)"), &evidence);
+            continue;
+        }
+        let mut properties = HashMap::new();
+        properties.insert("basis".to_string(), Value::from("proposed by the model over the whole graph and voted (math:proposed_relation)"));
+        properties.insert("judged".to_string(), Value::from(true));
+        properties.insert("evidence".to_string(), Value::from(evidence));
+        edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
     }
 
     let scope_tree = analysis.proof_analysis.as_ref().and_then(|p| p.scope_tree.clone());
@@ -3727,9 +3799,11 @@ async fn create_graph(
             variables_count,
             assumptions_count,
             is_verified,
-            semantic_enriched: false,
+            // 2026-12-19 (master prompt 0.13 B): true only of a build that judged (the structural pass says of itself that no judgement was asked; the judged pass's merge writes its value)
+            semantic_enriched: run_judge,
             cross_modal_links: 0,
             link_metrics: None,
+            persist_error: None,
         },
         created_at: now.clone(),
         updated_at: now,
@@ -3754,8 +3828,11 @@ async fn create_graph(
     if let Some((existing, file_id)) = into_graph_id {
         let rebuilt = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
         graph_enrich::finish_at(&graph_enrich::graph_path("math", file_id), existing, None, &rebuilt, |q| async move { zsei_query(q).await }).await?;
-        graph.graph_id = existing;
-        return Ok(graph);
+        // 2026-12-19: what this pass returns is the STORED graph after the merge (it returned the rebuilt graph wearing the stored id, so no caller saw what was written)
+        return match get_graph(existing).await {
+            Ok(stored) => Ok(stored),
+            Err(e) => Err(format!("the judged pass of graph {existing} was written, and the stored graph could not be read back: {e}")),
+        };
     }
     match persist_graph_container(&graph, &analysis, graph.graph_id, project_id).await {
         Ok((container_id, keywords, topics)) => {
@@ -3779,11 +3856,111 @@ async fn create_graph(
         }
         Err(e) => {
             eprintln!("Failed to persist math graph to ZSEI (using local id only): {}", e);
+            // 2026-12-19 (master prompt 0.14, no fake success): the failure reaches the graph that still returns (it was only printed, so the creation reported no error)
+            graph.metadata.persist_error = Some(format!("ZSEI persistence failed: {e}"));
         }
     }
 
     graph.metadata.link_metrics = link_metrics;
     Ok(graph)
+}
+
+/// (2026-12-19) One call to this crate's own pipeline 9, under the site's own name.
+async fn ask_math(site: &'static str, prompt: String, max_tokens: usize) -> Result<String, String> {
+    let input = serde_json::json!({ "call_site": site, "prompt": prompt, "max_tokens": max_tokens, "temperature": 0.0 });
+    SubprocessExecutor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+}
+
+/// The edge types the model may name for a proposed relation, by the names the graph stores; any other name is no edge (the proposal is kept for review).
+fn map_math_edge_str(s: &str) -> Option<MathEdgeType> {
+    Some(match s.trim() {
+        "Contains" => MathEdgeType::Contains,
+        "FollowsStep" => MathEdgeType::FollowsStep,
+        "Uses" => MathEdgeType::Uses,
+        "Derives" => MathEdgeType::Derives,
+        "Requires" => MathEdgeType::Requires,
+        "Implies" => MathEdgeType::Implies,
+        "Defines" => MathEdgeType::Defines,
+        "References" => MathEdgeType::References,
+        "AssumesIn" => MathEdgeType::AssumesIn,
+        "DischargesIn" => MathEdgeType::DischargesIn,
+        "BindsVariable" => MathEdgeType::BindsVariable,
+        "UsesVariable" => MathEdgeType::UsesVariable,
+        "Generalizes" => MathEdgeType::Generalizes,
+        "Specializes" => MathEdgeType::Specializes,
+        "Contradicts" => MathEdgeType::Contradicts,
+        "SimilarTo" => MathEdgeType::SimilarTo,
+        "ImplementedBy" => MathEdgeType::ImplementedBy,
+        "RepresentedBy" => MathEdgeType::RepresentedBy,
+        _ => return None,
+    })
+}
+
+/// (2026-12-19) One window of the graph: the model proposes typed relations among the nodes shown; each is checked against the ids of THAT window (`from`, `to` must be
+/// ids shown, never invented), the relation against the ZSEI names and the edge type against this graph's. Every proposal is either an edge to vote on or a row for review.
+async fn infer_semantic_relationships_window(nodes: &[MathGraphNode]) -> Vec<(u64, u64, MathEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({ "node_id": n.node_id, "type": format!("{:?}", n.node_type), "label": n.label, "content": n.content, "step_number": n.step_number })).collect();
+    let prompt = format!(r#"Identify the semantic relationships between these nodes of a mathematical graph (a proof with its steps, assumptions, variables, the axioms, theorems and definitions it names, its scopes and gaps; the variables and the expression tree of a parsed expression; supplied records kept as nodes).
+
+Nodes: {}
+
+Edge types this graph holds: Contains, FollowsStep, Uses, Derives, Requires, Implies, Defines, References, AssumesIn, DischargesIn, BindsVariable, UsesVariable, Generalizes, Specializes, Contradicts, SimilarTo, ImplementedBy, RepresentedBy
+
+Give each item "edge_type" (one of those names), "relation" (one of: {}), "reason" (a short reason) and "evidence" (what in the two nodes' own content states it). Propose a relationship only where the nodes' own content supports it, and prefer one the rules cannot write from position, labels or name matches: a step that is the key idea of the proof, a step two statements both lean on, a definition an expression makes use of, a gap a step is responsible for.
+
+Return ONLY a valid JSON array:
+[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "RelationName", "evidence": "short reason"}}]"#,
+        serde_json::to_string_pretty(&node_list).unwrap_or_default(),
+        semantic_relations::ZSEI_RELATIONS.join(", "));
+    let raw = match ask_math("math:proposed_relation", prompt, semantic_relations::reply_budget_tokens()).await {
+        Ok(raw) => raw,
+        Err(e) => { eprintln!("math semantic relations: the proposal call failed, so this window proposed nothing: {e}"); return vec![]; }
+    };
+    let items: Vec<serde_json::Value> = serde_json::from_str(&llm_review::extract_reviewed(&raw, '[', ']', "[]", env!("CARGO_PKG_NAME"))).unwrap_or_default();
+    let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
+    let proposal = serde_json::json!({ "relations": items.iter().map(|v| serde_json::json!({
+        "from": v["from_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "to": v["to_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "relation": v["relation"].as_str().unwrap_or(""),
+        "evidence": v["evidence"].as_str().unwrap_or(""),
+    })).collect::<Vec<_>>() });
+    let validated = semantic_relations::validate_structural(&proposal, &ids);
+    let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter().map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone()))).collect();
+    let mut edges: Vec<(u64, u64, MathEdgeType, String)> = Vec::new();
+    for v in &items {
+        let shown = v.to_string();
+        let (Some(from), Some(to)) = (v["from_node_id"].as_u64(), v["to_node_id"].as_u64()) else {
+            judge::record_unresolved("math:proposed_relation", &shown, "a node id that is not a number, so no node of this window");
+            continue;
+        };
+        let label = v["relation"].as_str().unwrap_or("").trim().to_string();
+        if !accepted.contains(&(from.to_string(), to.to_string(), label)) {
+            judge::record_unresolved("math:proposed_relation", &shown, "not accepted by the structural check: a node id not shown in this window, a pair of one node with itself, or a relation name with no ZSEI mapping");
+            continue;
+        }
+        match map_math_edge_str(v["edge_type"].as_str().unwrap_or("")) {
+            Some(edge_type) => edges.push((from, to, edge_type, v["reason"].as_str().unwrap_or("").to_string())),
+            None => judge::record_unresolved("math:proposed_relation", &shown, "an edge_type this graph does not hold"),
+        }
+    }
+    edges
+}
+
+/// (2026-12-19) The whole graph, in windows that each fit the reading model (every node is in at least one); each proposal is then voted, and a refused one is kept for
+/// review in the store the host's meta loop reads. Returns the confirmed ones `(from, to, edge type, reason)`.
+async fn infer_semantic_relationships_validated(nodes: &[MathGraphNode]) -> Vec<(u64, u64, MathEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let mut all: Vec<(u64, u64, MathEdgeType, String)> = Vec::new();
+    for (a, b) in semantic_relations::windows_for(&nodes.iter().map(|n| n.content.len()).collect::<Vec<usize>>()) {
+        for e in infer_semantic_relationships_window(&nodes[a..b]).await {
+            if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1 && x.2 == e.2) { all.push(e); }
+        }
+    }
+    let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {} ({})", n.node_type, n.label, n.content));
+    let (kept, refused) = judge::vote_relations("math:proposed_relation", all, describe, |p: String| async move { ask_math("math:proposed_relation", p, 20).await }).await;
+    for (what, why) in refused { judge::record_unresolved("math:proposed_relation", &what, &why); }
+    kept
 }
 
 /// Cross-relationship linking — ported verbatim from code modality pipeline
@@ -4723,7 +4900,7 @@ mod tests {
             parse_result: None,
             proof_analysis: Some(analysis),
         };
-        let graph = create_graph(graph_analysis, 1, None, false, false).await.unwrap();
+        let graph = create_graph(graph_analysis, 1, None, false, false, None).await.unwrap();
         let follows_count = graph.edges.iter().filter(|e| e.edge_type == MathEdgeType::FollowsStep).count();
         let uses_count = graph.edges.iter().filter(|e| e.edge_type == MathEdgeType::Uses).count();
         assert_eq!(follows_count, 2); // step2->step1, step3->step2 (unconditional order)
@@ -4793,7 +4970,7 @@ mod tests {
             }),
         };
 
-        let graph = create_graph(analysis, 1, Some("Test".to_string()), false, false).await.unwrap();
+        let graph = create_graph(analysis, 1, Some("Test".to_string()), false, false, None).await.unwrap();
 
         assert!(!graph.nodes.is_empty());
         assert!(!graph.edges.is_empty());
