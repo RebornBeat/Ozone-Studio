@@ -51,6 +51,8 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 mod k_validation; // E10: the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // E10: yes/no strength-N judgement sites
+#[path = "../../shared/graph_enrich.rs"]
+mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -93,6 +95,13 @@ pub enum HyperspectralModalityAction {
         analysis: HyperspectralAnalysisResult,
         project_id: u64,
         /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
+    },
+    /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The structural `CreateGraph` commits with no vote; this pass rebuilds the graph with the
+    /// judge on under the creation's own build id and merges it into the stored one (shared/graph_enrich.rs). `judge: false` votes nothing; the kept input stays.
+    EnrichGraph {
+        graph_id: u64,
         #[serde(default)]
         judge: bool,
     },
@@ -1756,11 +1765,53 @@ impl PipelineExecutor {
             Ok(analysis)
         }
 
+        /// 2026-12-18 (master prompt 0.13 B, extended to every judged pipeline): `CreateGraph` in two passes. With the judge off this entry builds the STRUCTURAL graph (no model
+        /// call) and keeps the creation's own input beside the graph, so the host's enrichment worker can ask for the judged pass (`EnrichGraph`). With the judge on nothing changes.
         async fn create_graph(
             executor: &PipelineExecutor,
             analysis: HyperspectralAnalysisResult,
             project_id: u64,
             run_judge: bool,
+        ) -> HyperspectralModalityOutput {
+            let mut out = create_graph_into(executor, analysis, project_id, run_judge, None).await;
+            if let Some(e) = graph_enrich::after_creation("hyperspectral", out.success, out.graph_id, run_judge) {
+                out.save_error = Some(match out.save_error.take() { Some(s) => format!("{s}; {e}"), None => e });
+            }
+            out
+        }
+
+        /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. It reads what the structural creation kept, runs this crate's own build with the judge on
+        /// under the creation's build id (nothing committed on the way), and `graph_enrich::finish` merges the rebuilt graph into the stored one under the same id. A vote
+        /// that cannot be obtained is asked again by the vote core and is never read as a NO. The kept input leaves only when the pass was written.
+        async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -> Result<HyperspectralModalityOutput, String> {
+            let pending = graph_enrich::read_pending("hyperspectral", graph_id)?;
+            if !judge {
+                return Ok(HyperspectralModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() });
+            }
+            let HyperspectralModalityAction::CreateGraph { analysis, project_id, .. } = serde_json::from_value::<HyperspectralModalityAction>(pending["input"].clone())
+                .map_err(|e| format!("the input kept for graph {graph_id} does not read back as a HyperspectralModalityAction CreateGraph: {e}"))?
+            else {
+                return Err(format!("the input kept for graph {graph_id} is not a CreateGraph"));
+            };
+            graph_enrich::set_replaying(true);
+            let out = create_graph_into(executor, analysis, project_id, true, Some(graph_id)).await;
+            graph_enrich::set_replaying(false);
+            if out.success {
+                if let Err(e) = graph_enrich::drop_pending("hyperspectral", graph_id) {
+                    eprintln!("graph_enrich: {e}");
+                }
+            }
+            Ok(out)
+        }
+
+        /// The build of one hyperspectral graph. `into_graph_id`: Some when this is the judged pass of a stored graph (nothing is created; the rebuilt graph is merged
+        /// into the stored one under that id).
+        async fn create_graph_into(
+            executor: &PipelineExecutor,
+            analysis: HyperspectralAnalysisResult,
+            project_id: u64,
+            run_judge: bool,
+            into_graph_id: Option<u64>,
         ) -> HyperspectralModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
     let mut analysis = analysis;
@@ -1774,8 +1825,9 @@ impl PipelineExecutor {
     let mut supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes", "atmospheric_correction_applied", "radiometric_correction_applied", "processing_notes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     supplied.extend(analysis.cross_modal_refs.iter().map(|r| ("cross_modal_refs".to_string(), r.clone())));
-    if let Some(e) = analysis.geo_extent { supplied.push(("geo_region".to_string(), serde_json::json!({ "min_lat": e[0], "min_lon": e[1], "max_lat": e[2], "max_lon": e[3], "coordinate_reference": analysis.coordinate_reference }))); }
-            let graph_id = executor.generate_id();
+            if let Some(e) = analysis.geo_extent { supplied.push(("geo_region".to_string(), serde_json::json!({ "min_lat": e[0], "min_lon": e[1], "max_lat": e[2], "max_lon": e[3], "coordinate_reference": analysis.coordinate_reference }))); }
+            // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+            let graph_id = graph_enrich::build_id(executor.generate_id());
             let now = executor.now_iso8601();
             let mut nodes: Vec<HyperspectralGraphNode> = Vec::new();
             let mut edges: Vec<HyperspectralGraphEdge> = Vec::new();
@@ -1880,7 +1932,7 @@ impl PipelineExecutor {
                     let rid = root_id;
                     tokio::spawn(async move {
                         let client = reqwest::Client::new();
-                        let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+                        if graph_enrich::replaying() { return; } let _ = client.post(format!("{host}/orchestration/node-event")).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default()).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
                             .json(&serde_json::json!({
                                 "project_id": pid,
                                 "modality": "hyperspectral",
@@ -2457,7 +2509,9 @@ impl PipelineExecutor {
             }
 
             // ── HOOK 2: OnInferRelationships ──
-            let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
+            // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the
+            // edges this block makes.
+            let (inferred, zs) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
             let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
             let valid_ids: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
             for (from, to, etype, reason) in inferred {
@@ -2497,13 +2551,15 @@ impl PipelineExecutor {
                 )
             );
 
+            // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+            // then takes the judged graph's state and keeps both passes' history lines and notes.
             let mut final_graph = HyperspectralGraph {
                 graph_id, project_id, source_description: analysis.source_description,
                 nodes, edges, root_node_id: root_id,
-                state: GraphStateType::SemanticEnriched,
-                state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+                state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+                state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
                 created_at: now.clone(), updated_at: now.clone(), version: 1,
-                version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+                version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
                 zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
             };
             if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
@@ -2513,7 +2569,21 @@ impl PipelineExecutor {
                 eprintln!("hyperspectral save_graph failed: file=assets/pipelines/modalities/hyperspectral/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
                 save_errors.push(format!("enriched: {e}"));
             }
-            if let Err(e) = persist_hyperspectral_graph(&mut final_graph).await {
+            // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+            // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+            if let Some(existing) = into_graph_id {
+                drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
+                let built_as = final_graph.graph_id;
+                final_graph.graph_id = existing;
+                let judged = match serde_json::to_value(&final_graph) {
+                    Ok(rebuilt) => graph_enrich::finish("hyperspectral", existing, built_as, &rebuilt, |q| async move { zsei_query(q).await }).await,
+                    Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
+                };
+                return match judged {
+                    Ok(_) => HyperspectralModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() },
+                    Err(e) => HyperspectralModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
+                };
+            } else if let Err(e) = persist_hyperspectral_graph(&mut final_graph).await {
                 eprintln!("hyperspectral persist: graph built but ZSEI persistence failed: {e}");
             }
             HyperspectralModalityOutput { success: true, graph_id: Some(final_graph.graph_id), graph: Some(final_graph), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
@@ -2621,6 +2691,8 @@ impl PipelineExecutor {
                 HyperspectralModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
                     Ok(create_graph(&executor, analysis, project_id, run_judge).await)
                 }
+                // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
+                HyperspectralModalityAction::EnrichGraph { graph_id, judge } => enrich_graph(&executor, graph_id, judge).await,
 
                 HyperspectralModalityAction::UpdateGraph { graph_id, new_spectra, project_id } => {
                     let mut graph = executor.load_graph(graph_id)?;
@@ -3464,6 +3536,7 @@ async fn judge_rx_anomalies(out: String) -> String {
     };
     // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
+    graph_enrich::remember_input(&input_json); // 2026-12-18: the creation's own input is kept for the judged pass of its graph
     // 2026-11-26 (EDITED, compiles, unit tests pass 2026-12-14): real.rs WIRED — its native handler (ReadEnviCube / ComputeCubeIndex) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
     if let Some(out) = real::try_handle(&input_json) {
