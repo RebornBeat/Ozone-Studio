@@ -2350,15 +2350,15 @@ async fn create_graph(
                     aromatic = yes;
                 } else { basis = format!("rule nominated {}aromatic; contested (charged or hypervalent ring atom), not judged", if ring.is_aromatic { "" } else { "non-" }); }
             }
-            // 2026-12-19 (master prompt 0.13 B): a contested ring's aromaticity is a judged one. The structural pass says it waits for that pass (no label, `aromatic` absent);
-            // the rule's nomination stays in the basis. Only a judged build states aromatic or not.
+            // 2026-12-19 (master prompt 0.13 B): a contested ring's aromaticity is a judged one. The rule's nomination is a value derived from the stated bonds, so the structural
+            // pass KEEPS it (the operator's literal-honesty ruling: signal-derived values stay) and says of it that it is the rule's, contested, and waiting for the judged pass.
+            // Only a judged build states aromatic or not as settled. (A first version of this change blanked the nomination; corrected the same day.)
             let waiting = contested && !judge_rings;
             let mut props = HashMap::new();
-            props.insert("size".to_string(), Value::from(ring.size));
-            props.insert("aromatic".to_string(), if waiting { Value::Null } else { Value::from(aromatic) });
-            props.insert("aromatic_basis".to_string(), Value::from(basis.clone())); props.insert("contested".to_string(), Value::from(contested));
-            let label = if waiting { format!("{}-membered ring, aromaticity {}", ring.size, graph_enrich::PENDING_LABEL) } else { format!("{}-membered {}ring", ring.size, if aromatic { "aromatic " } else { "" }) };
-            let said = if waiting { graph_enrich::PENDING_LABEL } else if aromatic { "aromatic" } else { "not aromatic" };
+            props.insert("size".to_string(), Value::from(ring.size)); props.insert("aromatic".to_string(), Value::from(aromatic)); props.insert("aromatic_basis".to_string(), Value::from(basis.clone())); props.insert("contested".to_string(), Value::from(contested));
+            let named = format!("{}-membered {}ring", ring.size, if aromatic { "aromatic " } else { "" });
+            let label = if waiting { format!("{named} (the rule's nomination; {})", graph_enrich::PENDING_LABEL) } else { named };
+            let said = if waiting { format!("{} by the rule's count on the stated bonds, contested; {}", if aromatic { "aromatic" } else { "not aromatic" }, graph_enrich::PENDING_LABEL) } else if aromatic { "aromatic".to_string() } else { "not aromatic".to_string() };
             let id = add_node(&mut nodes, &mut node_id_counter, ChemistryNodeType::Ring, label, format!("Ring {} of {} atoms, {}; {}", ring.ring_id, ring.size, said, basis), props);
             add_edge(&mut edges, mol_node_id, id, ChemistryEdgeType::Contains, "smallest set of smallest rings");
             for &a in &ring.atoms { if a < n_atoms { add_edge(&mut edges, atom_node(a), id, ChemistryEdgeType::PartOf, "atom of the ring"); } }
