@@ -40,6 +40,10 @@ use std::env;
 mod k_validation; // the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
+#[path = "../../shared/semantic_relations.rs"]
+mod semantic_relations; // 2026-12-19: the whole graph's semantic relations, proposed, validated, voted (what every executor-template crate has as HOOK 2; this crate never had)
+#[path = "../../shared/llm_review.rs"]
+mod llm_review; // 2026-11-27: a model reply that cannot be read is captured for review (the JSON extractor of the relation proposals)
 #[path = "../../shared/graph_enrich.rs"]
 mod graph_enrich; // the judged pass of a two-pass graph (2026-12-18): keep the creation, merge the rebuilt graph
 #[path = "../../shared/ozone_serve.rs"]
@@ -860,6 +864,9 @@ pub enum DNANodeType {
     Protein,
     Domain,
     ORF,
+    /// (2026-12-19) one transcribed unit of a gene: its exons spliced in transcription order. A JUDGED node: the rule nominates a gene with two or more
+    /// exons on a known strand (the introns' splice signals are the evidence), the judge confirms, and only then is the node made.
+    Transcript,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -2945,9 +2952,11 @@ fn vcf_analysis(path: &str) -> Result<DNAAnalysisResult, String> {
 }
 
 /// One zero-shot reply from the prompt pipeline (`OZONE_PROMPT_PIPELINE_PATH`); an error is a failed vote that the judge asks again.
-async fn ask_model(prompt: String) -> Result<String, String> {
+/// `site` names the judge site in the capture row (2026-12-19: every site was logged under the one name `dna:relation_judge`, so the sites could not be told
+/// apart) and `max_tokens` is the reply's room (a vote needs a few; a relation proposal needs its budget).
+async fn ask_model(site: &str, prompt: String, max_tokens: usize) -> Result<String, String> {
     let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").map_err(|_| "OZONE_PROMPT_PIPELINE_PATH is not set".to_string())?;
-    let input = serde_json::json!({ "action": "Prompt", "call_site": "dna:relation_judge", "prompt": prompt, "max_tokens": 20, "temperature": 0.0 }).to_string();
+    let input = serde_json::json!({ "action": "Prompt", "call_site": site, "prompt": prompt, "max_tokens": max_tokens, "temperature": 0.0 }).to_string();
     let id = format!("dna-judge-{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0));
     let output = tokio::task::spawn_blocking(move || std::process::Command::new(&path).arg("--input").arg(&input).arg("--execution-id").arg(&id).output())
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
@@ -2983,6 +2992,10 @@ async fn enrich_graph(graph_id: u64, judge: bool) -> Result<(&'static str, DNARe
     Ok(("EnrichGraph", DNAResult::Graph(get_graph(graph_id).await?)))
 }
 
+/// (2026-12-19) The nomination's reach for regulation: a promoter / enhancer is nominated with the nearest gene downstream of it on its strand whatever the distance, and
+/// with every further gene downstream within this many bp. It is how far a RULE looks for candidates, not a claim: the judge decides each one with the distance shown.
+const REGULATION_REACH_BP: usize = 50_000;
+
 async fn create_graph(
     analysis: DNAAnalysisResult,
     project_id: u64,
@@ -2998,6 +3011,16 @@ async fn create_graph(
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut node_id_counter: u64 = 1;
+    // ── NOMINATIONS (2026-12-19; operator: the judge is not for one relation, and nothing a rule derived is written as settled without saying whether it was judged) ──
+    // A rule NOMINATES; a strength-N yes/no that sees the evidence decides. Each nomination is collected in BOTH passes, so the two builds line up: the structural pass
+    // writes it on the node it comes from as pending (`pending_judgements`), the judged pass asks it and writes the verdict. A YES on a relation the rules do not
+    // write makes the edge (or, for a transcript, the node); a NO keeps what the rule wrote, with the verdict beside it, and a row in the review store.
+    struct Nom { from: u64, to: u64, site: &'static str, nominated_by: String, question: String, kind: u8, edges: Vec<u64> }
+    // kind: 1 = regulation (from regulates to; the inverse edge is written with it) · 2 = similar (from, to) · 3 = a transcript of gene `from` over the exon nodes in `edges`
+    //       · 4 = a verdict on the structural edges listed in `edges` (the rule wrote them; they stay whatever the verdict)
+    let mut nominations: Vec<Nom> = Vec::new();
+    let nid = |nodes: &Vec<DNAGraphNode>, kind: DNANodeType, start: usize, end: usize| nodes.iter().find(|n| n.node_type == kind && n.position.as_ref().map_or(false, |p| p.start == start && p.end == end)).map(|n| n.node_id);
+    let gene_name = |g: &Gene| g.symbol.clone().unwrap_or_else(|| g.gene_id.clone());
 
     // Create root sequence node
     let seq_node_id = node_id_counter;
@@ -3209,16 +3232,25 @@ async fn create_graph(
     // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): SEQUENCE-ORDER relations from position + strand. `UpstreamOf` (A → B) / `DownstreamOf` (B → A) between CONSECUTIVE Gene nodes on the same strand, in transcription direction (Forward: lower start is upstream; Reverse: higher start is upstream; Unknown strand: no relation). `SplicedTo` between CONSECUTIVE Exon nodes lying inside the same Gene, in the gene's transcription direction. Positions are the measured intervals; nothing else is inferred (TranscribesTo/TranslatesTo/RegulatedBy need annotation products and stay in the triage).
     {
         let push = |edges: &mut Vec<DNAGraphEdge>, a: u64, b: u64, t: DNAEdgeType| { let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
-        let genes: Vec<(u64, usize, usize, Strand)> = nodes.iter().filter(|n| n.node_type == DNANodeType::Gene).filter_map(|n| n.position.as_ref().map(|p| (n.node_id, p.start, p.end, n.strand.clone().unwrap_or(Strand::Unknown)))).collect();
+        // (2026-12-19: the tuple carries the gene's place in `analysis.genes`, so a nomination can quote the gene itself)
+        let genes: Vec<(u64, usize, usize, Strand, usize)> = nodes.iter().filter(|n| n.node_type == DNANodeType::Gene).filter_map(|n| n.position.as_ref().map(|p| (n.node_id, p.start, p.end, n.strand.clone().unwrap_or(Strand::Unknown), analysis.genes.iter().position(|g| g.start == p.start && g.end == p.end).unwrap_or(usize::MAX)))).collect();
         for st in [Strand::Forward, Strand::Reverse] {
-            let mut g: Vec<&(u64, usize, usize, Strand)> = genes.iter().filter(|x| x.3 == st).collect(); g.sort_by_key(|x| (x.1, x.2));
+            let mut g: Vec<&(u64, usize, usize, Strand, usize)> = genes.iter().filter(|x| x.3 == st).collect(); g.sort_by_key(|x| (x.1, x.2));
             if st == Strand::Reverse { g.reverse(); }                                // transcription order: highest start first
-            for w in g.windows(2) { push(&mut edges, w[0].0, w[1].0, DNAEdgeType::UpstreamOf); push(&mut edges, w[1].0, w[0].0, DNAEdgeType::DownstreamOf); }
+            for w in g.windows(2) {
+                let up = edges.len() as u64 + 1; push(&mut edges, w[0].0, w[1].0, DNAEdgeType::UpstreamOf);
+                let down = edges.len() as u64 + 1; push(&mut edges, w[1].0, w[0].0, DNAEdgeType::DownstreamOf);
+                // (2026-12-19) "upstream" is the rule's reading of "consecutive genes in transcription direction": a claim, so it is judged
+                if let (Some(ga), Some(gb)) = (analysis.genes.get(w[0].4), analysis.genes.get(w[1].4)) {
+                    nominations.push(Nom { from: w[0].0, to: w[1].0, site: "dna:upstream_of", nominated_by: "consecutive genes on one strand, read in transcription direction".to_string(), question: format!("On the {:?} strand of sequence {} ({} bp), gene {} ({}-{}, product {:?}) and gene {} ({}-{}, product {:?}) are consecutive genes: no other annotated gene lies between them, and they are {} bp apart.\nIs the first gene UPSTREAM of the second (before it, in transcription direction on that strand)?", st, analysis.sequence_id, analysis.length, gene_name(ga), ga.start, ga.end, ga.product, gene_name(gb), gb.start, gb.end, gb.product, if st == Strand::Reverse { ga.start.saturating_sub(gb.end) } else { gb.start.saturating_sub(ga.end) }), kind: 4, edges: vec![up, down] });
+                }
+            }
         }
         let exons: Vec<(u64, usize, usize)> = nodes.iter().filter(|n| n.node_type == DNANodeType::Exon).filter_map(|n| n.position.as_ref().map(|p| (n.node_id, p.start, p.end))).collect();
         for ge in &genes {
             let mut ex: Vec<&(u64, usize, usize)> = exons.iter().filter(|x| x.1 >= ge.1 && x.2 <= ge.2).collect(); ex.sort_by_key(|x| (x.1, x.2));
             if ge.3 == Strand::Reverse { ex.reverse(); } else if ge.3 == Strand::Unknown { continue; }
+            let mut signals: Vec<(&str, usize, usize)> = Vec::new();   // (2026-12-19) what each intron between two consecutive exons shows
             for w in ex.windows(2) {
                 // F12 (EDITED 2026-11-25): SPLICE-SIGNAL CHECK — the intron between two spliced exons is read from the analysed sequence (1-based inclusive coords) and checked for the
                 // canonical GT…AG (U2) donor/acceptor (reverse strand: reverse complement). Recorded on the SplicedTo edge as evidence (`splice_signal`: canonical | GC-AG | AT-AC | non-canonical | sequence unavailable) — never used to move a boundary.
@@ -3230,6 +3262,22 @@ async fn create_graph(
                     match (&intr[..2], &intr[intr.len() - 2..]) { ("GT", "AG") => "canonical GT-AG", ("GC", "AG") => "GC-AG", ("AT", "AC") => "AT-AC (U12)", _ => "non-canonical" }
                 } else { "sequence unavailable" };
                 let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: w[0].0, to_node: w[1].0, edge_type: DNAEdgeType::SplicedTo, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("splice_signal".to_string(), Value::from(sig)); p.insert("intron".to_string(), serde_json::json!([i0, i1])); p } });
+                // (2026-12-19) "spliced" is the rule's reading of "consecutive exons of one gene": a claim, so it is judged, with the intron's own splice signals as evidence
+                if let Some(gene) = analysis.genes.get(ge.4) {
+                    let label = |nid: u64| nodes.iter().find(|n| n.node_id == nid).map(|n| n.label.clone()).unwrap_or_default();
+                    nominations.push(Nom { from: w[0].0, to: w[1].0, site: "dna:spliced_to", nominated_by: "consecutive exons of one gene, read in transcription direction".to_string(), question: format!("Two exons of the gene {} ({}, {:?} strand), consecutive in transcription order: {} ({}-{}) then {} ({}-{}). The intron between them ({}-{}) has the splice signals: {}.\nAre these two exons SPLICED TOGETHER in this gene's transcript (the intron between them is removed)?", gene_name(gene), gene.gene_id, ge.3, label(a.0), a.1, a.2, label(b.0), b.1, b.2, i0, i1, sig), kind: 4, edges: vec![id] });
+                }
+                signals.push((sig, i0, i1));
+            }
+            // (2026-12-19, the gap this build recorded: "TranscribesTo stays unwritten: there are no transcript nodes without splice evidence"): a gene with two or more exons on a known
+            // strand is nominated as ONE transcript over its exons in transcription order, with the introns' splice signals as evidence. A judged YES makes the Transcript node.
+            if ex.len() >= 2 {
+                if let Some(gene) = analysis.genes.get(ge.4) {
+                    let label = |nid: u64| nodes.iter().find(|n| n.node_id == nid).map(|n| n.label.clone()).unwrap_or_default();
+                    let listed: Vec<String> = ex.iter().map(|x| format!("{} ({}-{})", label(x.0), x.1, x.2)).collect();
+                    let said: Vec<String> = signals.iter().map(|(s, i0, i1)| format!("{s} (intron {i0}-{i1})")).collect();
+                    nominations.push(Nom { from: ge.0, to: ge.0, site: "dna:transcript", nominated_by: "a gene with two or more exons on a known strand, in transcription order".to_string(), question: format!("The gene {} ({}-{}, {:?} strand, product {:?}) has {} exons, in transcription order: {}. The introns between consecutive exons carry the splice signals: {}.\nIs this gene's exon set ONE transcript (one RNA made by splicing these exons in this order)?", gene_name(gene), gene.start, gene.end, ge.3, gene.product, listed.len(), listed.join(", "), said.join("; ")), kind: 3, edges: ex.iter().map(|x| x.0).collect() });
+                }
             }
         }
     }
@@ -3239,55 +3287,110 @@ async fn create_graph(
     }
     let nodes_len = nodes.len();
     let edge_count = edges.len();
-    // JUDGED RELATIONS (2026-12-03). Regulates (+ its inverse RegulatedBy): each promoter / enhancer feature is nominated with the nearest gene that starts downstream of it on
-    // its strand. SimilarTo: each gene with its strongest 8-mer (Jaccard) partner. Only a strength-N yes writes an edge, with the verdict record.
-    if run_judge {
-        let nid = |nodes: &Vec<DNAGraphNode>, kind: DNANodeType, start: usize, end: usize| nodes.iter().find(|n| n.node_type == kind && n.position.as_ref().map_or(false, |p| p.start == start && p.end == end)).map(|n| n.node_id);
-        let name = |g: &Gene| g.symbol.clone().unwrap_or_else(|| g.gene_id.clone());
-        let mut asks: Vec<(u64, u64, bool, &'static str, &'static str, String)> = Vec::new(); // (from, to, regulation?, site, nomination, question)
-        for f in analysis.features.iter().filter(|f| matches!(f.feature_type, FeatureType::Promoter | FeatureType::Enhancer)) {
-            let downstream = analysis.genes.iter().filter(|g| match f.strand { Strand::Reverse => g.end <= f.start, _ => g.start >= f.end })
-                .min_by_key(|g| match f.strand { Strand::Reverse => f.start - g.end, _ => g.start - f.end });
-            let Some(g) = downstream else { continue };
-            let distance = match f.strand { Strand::Reverse => f.start - g.end, _ => g.start - f.end };
-            let (Some(a), Some(b)) = (nid(&nodes, DNANodeType::Feature, f.start, f.end), nid(&nodes, DNANodeType::Gene, g.start, g.end)) else { continue };
-            asks.push((a, b, true, "dna:regulates", "nearest downstream gene on the strand", format!(
-                "A {:?} annotated at {}-{} ({:?} strand). The nearest gene downstream of it on that strand is {} ({:?}, {}-{}), {} bp away. Product: {:?}.\nDoes this element regulate that gene?",
-                f.feature_type, f.start, f.end, f.strand, name(g), g.biotype, g.start, g.end, distance, g.product)));
-        }
-        let kmers: Vec<(usize, std::collections::HashSet<&[u8]>)> = analysis.genes.iter().enumerate().filter_map(|(k, g)| {
-            let seq = analysis.sequence.as_bytes().get(g.start.checked_sub(1)?..g.end)?;
-            (seq.len() >= 8).then(|| (k, seq.windows(8).collect()))
-        }).collect();
-        let mut asked: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
-        for (a, ka) in &kmers {
-            let best = kmers.iter().filter(|(b, _)| b != a).map(|(b, kb)| { let shared = ka.intersection(kb).count(); (shared as f64 / (ka.len() + kb.len() - shared).max(1) as f64, *b) }).max_by(|x, y| x.0.total_cmp(&y.0));
-            let Some((score, b)) = best else { continue };
-            if score <= 0.0 || !asked.insert(((*a).min(b), (*a).max(b))) { continue; }
-            let (x, y) = (&analysis.genes[*a], &analysis.genes[b]);
-            let (Some(an), Some(bn)) = (nid(&nodes, DNANodeType::Gene, x.start, x.end), nid(&nodes, DNANodeType::Gene, y.start, y.end)) else { continue };
-            asks.push((an, bn, false, "dna:similar", "strongest shared 8-mer fraction", format!(
-                "Gene {} (product {:?}, {} bp) and gene {} (product {:?}, {} bp) share {:.1}% of their distinct 8-mers (Jaccard).\nAre these two genes similar sequences (as opposed to sharing only short or repetitive stretches)?",
-                name(x), x.product, x.end - x.start + 1, name(y), y.product, y.end - y.start + 1, score * 100.0)));
-        }
-        let mut next_edge = edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-        for (from, to, regulation, site, nominated_by, q) in asks {
-            let yes = judge::confirm(ask_model, &q, true).await;
-            let record = judge::verdict_record(site, nominated_by, &q, yes);
-            if !yes { continue; }
-            let mut properties = HashMap::new();
-            properties.insert("judgement".to_string(), record);
-            if regulation {
-                edges.push(DNAGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type: DNAEdgeType::Regulates, weight: 1.0, properties: properties.clone() });
-                edges.push(DNAGraphEdge { edge_id: next_edge + 1, from_node: to, to_node: from, edge_type: DNAEdgeType::RegulatedBy, weight: 1.0, properties });
-                next_edge += 2;
-            } else {
-                edges.push(DNAGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type: DNAEdgeType::SimilarTo, weight: 1.0, properties });
-                next_edge += 1;
-            }
+    // JUDGED RELATIONS (2026-12-03; widened 2026-12-19). Regulates (+ its inverse RegulatedBy): a promoter / enhancer is nominated with the nearest gene that starts downstream
+    // of it on its strand, AND with every further gene downstream within REGULATION_REACH_BP (until now it was the nearest one only: an element acting on the second-nearest
+    // gene could not be found). SimilarTo: a gene with every other gene whose shared 8-mer fraction (Jaccard) is at least half of its best partner's (until now: the best
+    // partner only, so a gene with several paralogs was asked about one). Both go through the nominations list; nothing is written here.
+    for f in analysis.features.iter().filter(|f| matches!(f.feature_type, FeatureType::Promoter | FeatureType::Enhancer)) {
+        let Some(a) = nid(&nodes, DNANodeType::Feature, f.start, f.end) else { continue };
+        let mut downstream: Vec<(usize, usize)> = analysis.genes.iter().enumerate().filter(|(_, g)| match f.strand { Strand::Reverse => g.end <= f.start, _ => g.start >= f.end })
+            .map(|(k, g)| (match f.strand { Strand::Reverse => f.start - g.end, _ => g.start - f.end }, k)).collect();
+        downstream.sort_by(|x, y| x.0.cmp(&y.0).then_with(|| analysis.genes[x.1].gene_id.cmp(&analysis.genes[y.1].gene_id)));
+        for (rank, (distance, k)) in downstream.iter().enumerate() {
+            if rank > 0 && *distance > REGULATION_REACH_BP { break; }   // sorted by distance: every one further is beyond the reach
+            let g = &analysis.genes[*k];
+            let Some(b) = nid(&nodes, DNANodeType::Gene, g.start, g.end) else { continue };
+            let (site, by, which) = if rank == 0 { ("dna:regulates", "the nearest gene downstream on the strand", "The nearest gene downstream of it on that strand is") } else { ("dna:regulates_within_reach", "a gene downstream on the strand within 50,000 bp (the nomination's reach)", "A gene downstream of it on that strand, within 50,000 bp, is") };
+            nominations.push(Nom { from: a, to: b, site, nominated_by: by.to_string(), question: format!(
+                "A {:?} annotated at {}-{} ({:?} strand) on sequence {} ({} bp). {} {} ({:?}, {}-{}), {} bp away. Product: {:?}.\nDoes this element regulate that gene?",
+                f.feature_type, f.start, f.end, f.strand, analysis.sequence_id, analysis.length, which, gene_name(g), g.biotype, g.start, g.end, distance, g.product), kind: 1, edges: vec![] });
         }
     }
+    let kmers: Vec<(usize, std::collections::HashSet<&[u8]>)> = analysis.genes.iter().enumerate().filter_map(|(k, g)| {
+        let seq = analysis.sequence.as_bytes().get(g.start.checked_sub(1)?..g.end)?;
+        (seq.len() >= 8).then(|| (k, seq.windows(8).collect()))
+    }).collect();
+    let mut asked: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    for (a, ka) in &kmers {
+        let shares: Vec<(f64, usize)> = kmers.iter().filter(|(b, _)| b != a).map(|(b, kb)| { let shared = ka.intersection(kb).count(); (shared as f64 / (ka.len() + kb.len() - shared).max(1) as f64, *b) }).collect();
+        let Some((best, _)) = shares.iter().max_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+        for (score, b) in shares.iter().filter(|(s, _)| *s > 0.0 && *s >= best / 2.0) {
+            if !asked.insert((*a).min(*b), (*a).max(*b)) { continue; }
+            let (x, y) = (&analysis.genes[*a], &analysis.genes[*b]);
+            let (Some(an), Some(bn)) = (nid(&nodes, DNANodeType::Gene, x.start, x.end), nid(&nodes, DNANodeType::Gene, y.start, y.end)) else { continue };
+            nominations.push(Nom { from: an, to: bn, site: "dna:similar", nominated_by: "a shared 8-mer fraction (Jaccard) of at least half of the gene's best partner's".to_string(), question: format!(
+                "Gene {} (product {:?}, {} bp) and gene {} (product {:?}, {} bp) share {:.1}% of their distinct 8-mers (Jaccard).\nAre these two genes similar sequences (as opposed to sharing only short or repetitive stretches)?",
+                gene_name(x), x.product, x.end - x.start + 1, gene_name(y), y.product, y.end - y.start + 1, score * 100.0), kind: 2, edges: vec![] });
+        }
+    }
+    // (2026-12-19) What becomes of each nomination. The structural pass lists every one on the node it comes from as pending. The judged pass asks every one (independent votes
+    // wait side by side, shared/judge.rs) and writes the verdict: a YES makes the relation the rules do not write; a NO keeps what the rule wrote, with the verdict beside it.
+    let asks: Vec<judge::Nomination> = nominations.iter().enumerate().map(|(i, n)| judge::Nomination { id: i as u64, site: n.site, nominated_by: n.nominated_by.clone(), question: n.question.clone() }).collect();
+    let mut next_node = nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+    let mut next_edge = edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+    if !run_judge {
+        for n in &nominations {
+            let Some(node) = nodes.iter_mut().find(|x| x.node_id == n.from) else { continue };
+            let list = node.properties.entry("pending_judgements".to_string()).or_insert_with(|| Value::Array(Vec::new()));
+            if let Value::Array(items) = list { items.push(serde_json::json!({ "judgement_site": n.site, "nominated_by": n.nominated_by, "question": n.question })); }
+        }
+    } else {
+        let ask = |site: &str, p: String| { let site = site.to_string(); async move { ask_model(&site, p, 20).await } };
+        let mut refused: HashMap<u64, Vec<Value>> = HashMap::new();
+        for (i, record, yes) in judge::judge_nominations(&asks, ask).await {
+            let Some(n) = nominations.get(i as usize) else { continue };
+            if !yes {
+                judge::record_unresolved(n.site, &format!("{} -> {} ({})", n.from, n.to, n.nominated_by), &n.question);
+                refused.entry(n.from).or_default().push(record.clone());
+                if n.kind == 4 { for id in &n.edges { if let Some(e) = edges.iter_mut().find(|e| e.edge_id == *id) { e.properties.insert("judged".to_string(), Value::from(false)); e.properties.insert("judgement".to_string(), record.clone()); } } }
+                continue;
+            }
+            let marked = |record: &Value| { let mut p = HashMap::new(); p.insert("judged".to_string(), Value::from(true)); p.insert("judgement".to_string(), record.clone()); p };
+            match n.kind {
+                1 => {
+                    edges.push(DNAGraphEdge { edge_id: next_edge, from_node: n.from, to_node: n.to, edge_type: DNAEdgeType::Regulates, weight: 1.0, properties: marked(&record) });
+                    edges.push(DNAGraphEdge { edge_id: next_edge + 1, from_node: n.to, to_node: n.from, edge_type: DNAEdgeType::RegulatedBy, weight: 1.0, properties: marked(&record) });
+                    next_edge += 2;
+                }
+                2 => { edges.push(DNAGraphEdge { edge_id: next_edge, from_node: n.from, to_node: n.to, edge_type: DNAEdgeType::SimilarTo, weight: 1.0, properties: marked(&record) }); next_edge += 1; }
+                3 => {
+                    // a judged transcript: numbered after every structural node (the structural build is complete before this block), so the two builds line up
+                    let Some(gene) = nodes.iter().find(|x| x.node_id == n.from) else { continue };
+                    let (label, position, strand) = (gene.label.clone(), gene.position.clone(), gene.strand.clone());
+                    let exons: Vec<String> = n.edges.iter().filter_map(|id| nodes.iter().find(|x| x.node_id == *id).map(|x| x.label.clone())).collect();
+                    let tid = next_node; next_node += 1;
+                    nodes.push(DNAGraphNode { node_id: tid, node_type: DNANodeType::Transcript, label: format!("transcript of {label}"), content: format!("{} exons spliced in transcription order: {}", exons.len(), exons.join(", ")), position, strand, properties: { let mut p = marked(&record); p.insert("exons".to_string(), serde_json::json!(n.edges)); p }, annotations: vec![] });
+                    edges.push(DNAGraphEdge { edge_id: next_edge, from_node: n.from, to_node: tid, edge_type: DNAEdgeType::TranscribesTo, weight: 1.0, properties: marked(&record) }); next_edge += 1;
+                    for x in &n.edges { edges.push(DNAGraphEdge { edge_id: next_edge, from_node: tid, to_node: *x, edge_type: DNAEdgeType::Contains, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("basis".to_string(), Value::from("an exon of the judged transcript")); p } }); next_edge += 1; }
+                }
+                _ => { for id in &n.edges { if let Some(e) = edges.iter_mut().find(|e| e.edge_id == *id) { e.properties.insert("judged".to_string(), Value::from(true)); e.properties.insert("judgement".to_string(), record.clone()); } } }
+            }
+        }
+        for (from, list) in refused { if let Some(node) = nodes.iter_mut().find(|x| x.node_id == from) { node.properties.insert("refused_judgements".to_string(), Value::Array(list)); } }
+    }
 
+    // 2026-12-19: THE WHOLE GRAPH'S SEMANTIC RELATIONS. Every executor-template crate asks the model for typed relations over its nodes and votes each one (HOOK 2).
+    // This crate never had it: no model ever saw this graph whole, and only the relations the rules write existed. Now every node is shown (in windows sized to
+    // the reading model), each proposal is checked against the node ids and voted, a refused or untypable one is kept for review, and a confirmed one is an
+    // edge with its evidence. Structural pass: none are asked.
+    let mut proposed: Vec<(u64, u64, DNAEdgeType, String)> = Vec::new();
+    if run_judge { proposed = infer_semantic_relationships_validated(&nodes).await; }
+    for (from, to, edge_type, evidence) in proposed {
+        if edges.iter().any(|e| e.from_node == from && e.to_node == to && e.edge_type == edge_type) {
+            judge::record_unresolved("dna:proposed_relation", &format!("{from} -> {to} {edge_type:?} (a rule already wrote it)"), &evidence);
+            continue;
+        }
+        let mut properties = HashMap::new();
+        properties.insert("basis".to_string(), Value::from("proposed by the model over the whole graph and voted (dna:proposed_relation)"));
+        properties.insert("judged".to_string(), Value::from(true));
+        properties.insert("evidence".to_string(), Value::from(evidence));
+        edges.push(DNAGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
+        next_edge += 1;
+    }
+
+    // the counts say what the graph holds after the additions above
+    let nodes_len = nodes.len();
+    let edge_count = edges.len();
     Ok(DNAGraph {
         graph_id,
         name: graph_name.unwrap_or_else(|| format!("DNA Graph {}", graph_id)),
@@ -3317,6 +3420,95 @@ async fn create_graph(
         created_at: now.clone(),
         updated_at: now,
     })
+}
+
+/// The edge types the model may name for a proposed relation, by the names the graph stores; any other name is no edge (the proposal is kept for review).
+fn map_dna_edge_str(s: &str) -> Option<DNAEdgeType> {
+    Some(match s.trim() {
+        "Contains" => DNAEdgeType::Contains,
+        "ContainedBy" => DNAEdgeType::ContainedBy,
+        "Overlaps" => DNAEdgeType::Overlaps,
+        "AdjacentTo" => DNAEdgeType::AdjacentTo,
+        "TranscribesTo" => DNAEdgeType::TranscribesTo,
+        "TranslatesTo" => DNAEdgeType::TranslatesTo,
+        "RegulatedBy" => DNAEdgeType::RegulatedBy,
+        "Regulates" => DNAEdgeType::Regulates,
+        "UpstreamOf" => DNAEdgeType::UpstreamOf,
+        "DownstreamOf" => DNAEdgeType::DownstreamOf,
+        "SplicedTo" => DNAEdgeType::SplicedTo,
+        "HomologousTo" => DNAEdgeType::HomologousTo,
+        "SimilarTo" => DNAEdgeType::SimilarTo,
+        "DescribedBy" => DNAEdgeType::DescribedBy,
+        "ImplementedBy" => DNAEdgeType::ImplementedBy,
+        _ => return None,
+    })
+}
+
+/// (2026-12-19) One window of the graph: the model proposes typed relations among the nodes shown; each is checked against the ids of THAT window (`from`, `to` must be
+/// ids shown, never invented), the relation against the ZSEI names and the edge type against this graph's. Every proposal is either an edge to vote on or a row for review.
+async fn infer_semantic_relationships_window(nodes: &[DNAGraphNode]) -> Vec<(u64, u64, DNAEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({ "node_id": n.node_id, "type": format!("{:?}", n.node_type), "label": n.label, "content": n.content, "position": n.position.as_ref().map(|p| format!("{}-{}", p.start, p.end)), "strand": n.strand.as_ref().map(|s| format!("{s:?}")) })).collect();
+    let prompt = format!(r#"Identify the semantic relationships between these nodes of a DNA graph (a sequence with its genes, exons, features, variants, ORFs, proteins, transcripts, and supplied records kept as nodes).
+
+Nodes: {}
+
+Edge types this graph holds: Contains, ContainedBy, Overlaps, AdjacentTo, TranscribesTo, TranslatesTo, RegulatedBy, Regulates, UpstreamOf, DownstreamOf, SplicedTo, HomologousTo, SimilarTo, DescribedBy, ImplementedBy
+
+Give each item "edge_type" (one of those names), "relation" (one of: {}), "reason" (a short reason) and "evidence" (what in the two nodes' own content states it). Propose a relationship only where the nodes' own content supports it. A relation the coordinates alone give (Contains, ContainedBy, Overlaps, AdjacentTo, UpstreamOf, DownstreamOf, SplicedTo) is already written by the rules and is of no interest; one the coordinates cannot give is: a variant that lies in a gene and changes what it encodes, a feature inside a gene's range that acts on it, genes of one family, a protein and the gene that encodes it.
+
+Return ONLY a valid JSON array:
+[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "RelationName", "evidence": "short reason"}}]"#,
+        serde_json::to_string_pretty(&node_list).unwrap_or_default(),
+        semantic_relations::ZSEI_RELATIONS.join(", "));
+    let raw = match ask_model("dna:proposed_relation", prompt, semantic_relations::reply_budget_tokens()).await {
+        Ok(raw) => raw,
+        Err(e) => { eprintln!("dna semantic relations: the proposal call failed, so this window proposed nothing: {e}"); return vec![]; }
+    };
+    let items: Vec<serde_json::Value> = serde_json::from_str(&llm_review::extract_reviewed(&raw, '[', ']', "[]", env!("CARGO_PKG_NAME"))).unwrap_or_default();
+    let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
+    let proposal = serde_json::json!({ "relations": items.iter().map(|v| serde_json::json!({
+        "from": v["from_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "to": v["to_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "relation": v["relation"].as_str().unwrap_or(""),
+        "evidence": v["evidence"].as_str().unwrap_or(""),
+    })).collect::<Vec<_>>() });
+    let validated = semantic_relations::validate_structural(&proposal, &ids);
+    let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter().map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone()))).collect();
+    let mut edges: Vec<(u64, u64, DNAEdgeType, String)> = Vec::new();
+    for v in &items {
+        let shown = v.to_string();
+        let (Some(from), Some(to)) = (v["from_node_id"].as_u64(), v["to_node_id"].as_u64()) else {
+            judge::record_unresolved("dna:proposed_relation", &shown, "a node id that is not a number, so no node of this window");
+            continue;
+        };
+        let label = v["relation"].as_str().unwrap_or("").trim().to_string();
+        if !accepted.contains(&(from.to_string(), to.to_string(), label)) {
+            judge::record_unresolved("dna:proposed_relation", &shown, "not accepted by the structural check: a node id not shown in this window, a pair of one node with itself, or a relation name with no ZSEI mapping");
+            continue;
+        }
+        match map_dna_edge_str(v["edge_type"].as_str().unwrap_or("")) {
+            Some(edge_type) => edges.push((from, to, edge_type, v["reason"].as_str().unwrap_or("").to_string())),
+            None => judge::record_unresolved("dna:proposed_relation", &shown, "an edge_type this graph does not hold"),
+        }
+    }
+    edges
+}
+
+/// (2026-12-19) The whole graph, in windows that each fit the reading model (every node is in at least one); each proposal is then voted, and a refused one is kept for
+/// review in the store the host's meta loop reads. Returns the confirmed ones `(from, to, edge type, reason)`.
+async fn infer_semantic_relationships_validated(nodes: &[DNAGraphNode]) -> Vec<(u64, u64, DNAEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let mut all: Vec<(u64, u64, DNAEdgeType, String)> = Vec::new();
+    for (a, b) in semantic_relations::windows_for(&nodes.iter().map(|n| n.content.len()).collect::<Vec<usize>>()) {
+        for e in infer_semantic_relationships_window(&nodes[a..b]).await {
+            if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1 && x.2 == e.2) { all.push(e); }
+        }
+    }
+    let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {} ({})", n.node_type, n.label, n.content));
+    let (kept, refused) = judge::vote_relations("dna:proposed_relation", all, describe, |p: String| async move { ask_model("dna:proposed_relation", p, 20).await }).await;
+    for (what, why) in refused { judge::record_unresolved("dna:proposed_relation", &what, &why); }
+    kept
 }
 
 async fn update_graph(graph_id: u64, updates: DNAGraphUpdate) -> Result<DNAGraph, String> {

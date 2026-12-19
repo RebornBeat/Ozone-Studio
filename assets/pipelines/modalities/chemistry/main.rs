@@ -2678,11 +2678,11 @@ async fn create_graph(
     }
     if run_judge {
         // every nomination is judged with its context; the verdict's record is written beside the claim, which stays whatever the verdict
-        let ask = |site: &str, p: String| { let site = site.to_string(); async move { model_call::ask("chemistry", &site, p, 20).await } };
-        for (id, verdict, yes) in judge::judge_nominations(&nominations, &ask).await {
+        let ask = |site: &str, p: String| { let site = site.strip_prefix("chemistry:").unwrap_or(site).to_string(); async move { model_call::ask("chemistry", &site, p, 20).await } };
+        for (id, verdict, yes) in judge::judge_nominations(&nominations, ask).await {
             if let Some(n) = final_graph.nodes.iter_mut().find(|n| n.node_id == id) { n.properties.insert("judged".to_string(), Value::from(yes)); n.properties.insert("judgement".to_string(), verdict); }
         }
-        for (id, verdict, yes) in judge::judge_nominations(&edge_nominations, &ask).await {
+        for (id, verdict, yes) in judge::judge_nominations(&edge_nominations, ask).await {
             if let Some(e) = final_graph.edges.iter_mut().find(|e| e.edge_id == id) { e.properties.insert("judged".to_string(), Value::from(yes)); e.properties.insert("judgement".to_string(), verdict); }
         }
     } else {

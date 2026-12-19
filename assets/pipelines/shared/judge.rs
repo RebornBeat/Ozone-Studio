@@ -60,20 +60,42 @@ pub struct Nomination {
     pub question: String,
 }
 
-/// Judge every nomination, one by one: none is skipped and no count is capped. Returns `(id, the verdict record, the verdict)` in the order given.
-/// `ask` is the crate's own model call, given the site's name and the full prompt. A vote that no model answers waits and is re-asked (the vote
-/// core's rule), so this belongs in the judged pass, which runs off the creation's path.
+/// How many independent nomination votes may be waited on at once. THROUGHPUT ONLY: every nomination is judged, in full (strength-N, re-asked while no
+/// model answers); only the waiting overlaps. A gene annotation nominates thousands of claims, and one call at a time would take hours for one graph.
+pub const NOMINATION_CALLS_IN_FLIGHT: usize = 4;
+
+/// Judge every nomination, none skipped and none capped; independent votes wait side by side (`NOMINATION_CALLS_IN_FLIGHT` at once). Returns
+/// `(id, the verdict record, the verdict)` for each nomination that got one, in the order given. `ask` is the crate's own model call, given the site's
+/// name and the full prompt; it must own what it captures (a vote runs as its own task). A vote that no model answers waits and is re-asked (the vote
+/// core's rule), so this belongs in the judged pass, which runs off the creation's path. A task that does not finish leaves its nomination without a
+/// verdict (never an invented one) and writes a row to the review store.
 pub async fn judge_nominations<F, Fut>(nominations: &[Nomination], ask: F) -> Vec<(u64, serde_json::Value, bool)>
 where
-    F: Fn(&str, String) -> Fut,
-    Fut: std::future::Future<Output = Result<String, String>>,
+    F: Fn(&str, String) -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
 {
-    let mut judged = Vec::with_capacity(nominations.len());
-    for n in nominations {
-        let yes = confirm(|p: String| ask(n.site, p), &n.question, true).await;
-        judged.push((n.id, verdict_record(n.site, &n.nominated_by, &n.question, yes), yes));
+    let mut judged: Vec<Option<(u64, serde_json::Value, bool)>> = nominations.iter().map(|_| None).collect();
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(NOMINATION_CALLS_IN_FLIGHT.max(1)));
+    let mut tasks = tokio::task::JoinSet::new();
+    for (i, n) in nominations.iter().enumerate() {
+        let ask = ask.clone();
+        let permit = gate.clone().acquire_owned().await.expect("the semaphore is never closed");
+        let (site, nominated_by, question, id) = (n.site, n.nominated_by.clone(), n.question.clone(), n.id);
+        tasks.spawn(async move {
+            let _permit = permit;
+            let yes = confirm(|p: String| ask(site, p), &question, true).await;
+            (i, id, verdict_record(site, &nominated_by, &question, yes), yes)
+        });
     }
-    judged
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((i, id, record, yes)) => judged[i] = Some((id, record, yes)),
+            Err(e) => record_unresolved("judge:nomination", &format!("one of {} nomination vote tasks", nominations.len()), &format!("the judgement task did not finish (a panic): {e}")),
+        }
+    }
+    let mut out = Vec::with_capacity(nominations.len());
+    for (i, j) in judged.into_iter().enumerate() { match j { Some(v) => out.push(v), None => record_unresolved("judge:nomination", &format!("the nomination at place {i} (on node or edge {})", nominations[i].id), "no verdict came back; the claim keeps its pending mark") } }
+    out
 }
 
 // ── 2026-12-16: MODEL PROPOSALS ARE NOMINATIONS ──────────────────────────────────────────────────────────────────────────────
@@ -282,9 +304,11 @@ mod pick_declared_tests {
             super::Nomination { id: 7, site: "t:nom_a", nominated_by: "a rule".to_string(), question: "claim A, with its context".to_string() },
             super::Nomination { id: 9, site: "t:nom_b", nominated_by: "a rule".to_string(), question: "claim B, with its context".to_string() },
         ];
-        let asked = std::sync::atomic::AtomicUsize::new(0);
-        let ask = |site: &str, _q: String| { asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst); let yes = site == "t:nom_a"; async move { Ok(if yes { "YES".to_string() } else { "NO".to_string() }) } };
-        let got = run(super::judge_nominations(&noms, ask));
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = asked.clone();
+        let ask = move |site: &str, _q: String| { counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst); let yes = site == "t:nom_a"; async move { Ok(if yes { "YES".to_string() } else { "NO".to_string() }) } };
+        let mut got = run(super::judge_nominations(&noms, ask));
+        got.sort_by_key(|g| g.0);
         assert!(asked.load(std::sync::atomic::Ordering::SeqCst) >= noms.len(), "each nomination is asked at least once");
         assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), vec![7, 9]);
         assert_eq!((got[0].2, got[1].2), (true, false));
