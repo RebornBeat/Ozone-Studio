@@ -1707,7 +1707,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: IMUAnalysisRes
     let mut supplied = supplied_records::records(&analysis, &["stride_length_m", "overall_grms", "ahrs_output", "stream_analyses", "accel_mean", "mag_mean", "peak_gyro_dps", "estimated_gravity", "dead_reckoning_error_m", "processing_notes"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     for seg in &analysis.body_segments { if let Ok(v) = serde_json::to_value(seg) { supplied.push(("body_segment".to_string(), v)); } }
-    let graph_id = executor.generate_id();
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<IMUGraphNode> = Vec::new();
     let mut edges: Vec<IMUGraphEdge> = Vec::new();
@@ -1908,13 +1909,16 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: IMUAnalysisRes
                 let _ = judge::verdict_record("imu:dominant_axis", "second-largest / largest accelerometer standard deviation >= 0.9 (near tie)", &q, yes);   // 2026-12-16: the verdict was never recorded
                 Some((yes, format!("near-tie judged: {} (strength {})", if yes { "a meaningful dominant axis" } else { "NO meaningful dominant axis" }, k_validation::configured_strength())))
             } else { None };
+            // 2026-12-19 (master prompt 0.13 B): in the structural pass a near tie is not judged yet — its axis nodes say so and are provisional (Generated), never Validated; the
+            // judged pass writes the verdict over them
+            let near_tie_pending = !judge_near_ties && top > 0.0 && ratio >= 0.9;
             for ax in (0..3).filter(|&i| sd[i] == top && top > 0.0) {
                 let aid = node_id; node_id += 1; let mut v = [0f32; 3]; v[ax] = 1.0;
                 nodes.push(IMUGraphNode { node_id: aid, node_type: IMUNodeType::AccelerationEventNode, content: format!("window {} dynamic acceleration axis {} (std {:.4}; stds {:?}; second/largest std ratio {:.4}){}", w.window_id, ["x", "y", "z"][ax], sd[ax], sd, ratio,
-                        near_tie_verdict.as_ref().map(|(_, t)| format!("; {t}")).unwrap_or_default()),
+                        near_tie_verdict.as_ref().map(|(_, t)| format!("; {t}")).unwrap_or_else(|| if near_tie_pending { format!("; {}", graph_enrich::PENDING_LABEL) } else { String::new() })),
                     timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), accel: Some(v), magnitude: Some(sd[ax]),
-                    provisional: matches!(near_tie_verdict, Some((false, _))),
-                    provisional_status: if matches!(near_tie_verdict, Some((false, _))) { ProvisionalStatus::Generated } else { ProvisionalStatus::Validated },
+                    provisional: matches!(near_tie_verdict, Some((false, _))) || near_tie_pending,
+                    provisional_status: if matches!(near_tie_verdict, Some((false, _))) || near_tie_pending { ProvisionalStatus::Generated } else { ProvisionalStatus::Validated },
                     version: 1, ..Default::default() });
                 edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: aid, edge_type: IMUEdgeType::AcceleratesAlong, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }
@@ -2129,21 +2133,24 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: IMUAnalysisRes
     if let Err(e) = supplied_records::draw(&mut nodes, &mut edges, Some(root_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
     let mut final_graph = IMUGraph {
         graph_id, project_id, source_description: analysis.source_description,
-        nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
-        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+        nodes, edges, root_node_id: root_id, state: if judge_near_ties { GraphStateType::SemanticEnriched } else { GraphStateType::Created },
+        state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if judge_near_ties { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }],
         created_at: now.clone(), updated_at: now.clone(), version: 1,
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
-        version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+        version_notes: vec![VersionNote { version: 1, note: if judge_near_ties { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if judge_near_ties { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }],
     };
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("IMU create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
+        drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
