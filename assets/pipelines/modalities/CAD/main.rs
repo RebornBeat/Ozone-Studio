@@ -1625,6 +1625,11 @@ async fn enrich_graph(executor: &PipelineExecutor, graph_id: u64, judge: bool) -
 
 async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisResult, project_id: u64, run_judge: bool, into_graph_id: Option<u64>) -> CADModalityOutput {
     // 2026-12-16 (tools/wire_unknown_fills.py): a type the supplier left Unknown is JUDGED, not left blank: the record's stated fields are the evidence, one declared value is picked and voted; no pick leaves it Unknown (review store).
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
     let mut analysis = analysis;
     if run_judge {
         let _ = judge::fill_unknown_field("CAD:feature_type_fill", &mut analysis.features, "feature_type", &["Extrude", "Revolve", "Sweep", "Loft", "ExtrudeCut", "RevolveCut", "SweepCut", "LoftCut", "Fillet", "Chamfer", "Shell", "Draft", "Rib", "Hole", "HoleType", "Thread", "ThreadType", "Mirror", "LinearPattern", "CircularPattern", "CurvePattern", "Scale", "Flange", "Bend", "Unfold", "HemFlanged", "StructuralMember", "TrimExtend", "GussetWeld", "BooleanAdd", "BooleanSubtract", "BooleanIntersect", "Combine", "WorkPlane", "WorkAxis", "WorkPoint", "SewSurface", "ThickenSurface", "Boundary", "ImportedBody"], |p: String| async move { executor.llm_zero_shot(&p, 20).await }).await;
@@ -1636,7 +1641,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
     let mut supplied = supplied_records::records(&analysis, &["processing_notes", "author", "cad_system", "creation_date", "drawing_annotations", "sketch_constraints", "is_assembly"]);
     // 2026-12-16: declared node types whose data this analysis already carries
     for c in &analysis.assembly_constraints { if let Some(v) = joints::of(c) { supplied.push(("joint_geometry".to_string(), v)); } }
-    let graph_id = executor.generate_id();
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<CADGraphNode> = Vec::new();
     let mut edges: Vec<CADGraphEdge> = Vec::new();
@@ -1669,13 +1675,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
         nodes.push(CADGraphNode {
             node_id: mid, node_type: CADNodeType::MaterialNode,
             content: format!("Material: {} ({}) ρ={:.0}kg/m³ E={:?}GPa σy={:?}MPa",
-                mat.name, not_stated::shown(&mat.material_class), mat.density_kg_m3, mat.youngs_modulus_gpa, mat.yield_strength_mpa),
+                mat.name, shown_type(&mat.material_class, run_judge), mat.density_kg_m3, mat.youngs_modulus_gpa, mat.yield_strength_mpa),
             material_name: Some(mat.name.clone()),
             materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/Material/{}", project_id, graph_id, mat.material_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut k = vec!["material".to_string(), mat.name.to_lowercase()]; if not_stated::is_stated(&mat.material_class) { k.push(format!("{:?}", mat.material_class).to_lowercase()); } k },
             hotness_score: 0.0,
-            embedding_hint: Some(format!("material: {} class: {}", mat.name, not_stated::shown(&mat.material_class))),
+            embedding_hint: Some(format!("material: {} class: {}", mat.name, shown_type(&mat.material_class, run_judge))),
             ..Default::default()
         });
         edges.push(CADGraphEdge { edge_id, from_node: root_id, to_node: mid, edge_type: CADEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1816,7 +1822,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
         nodes.push(CADGraphNode {
             node_id: fid, node_type: CADNodeType::FeatureNode,
             content: format!("Feature {}: {} [{}] suppressed={}",
-                not_stated::shown(&feat.feature_type), feat.name, param_summary.join(","), feat.is_suppressed),
+                shown_type(&feat.feature_type, run_judge), feat.name, param_summary.join(","), feat.is_suppressed),
             feature_type: if not_stated::is_stated(&feat.feature_type) { Some(format!("{:?}", feat.feature_type)) } else { None },   // not stated = absent (the query code reads None as untyped)
             is_suppressed: Some(feat.is_suppressed),
             // 2026-12-06: the parameters are kept as data too, not only in the text (UpdateGraph changes them)
@@ -2164,15 +2170,17 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
     }
 
     // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    // 2026-12-19 (master prompt 0.13 B): a node this block makes is the judged pass's alone (it follows a judged yes). It is made here, under a shadow id, in `judged_nodes`;
+    // HOOK 2 is shown it, and at the end of the build it is numbered after every structural node, so it never shifts their ids.
+    let mut judged_nodes: Vec<CADGraphNode> = Vec::new();
     {
         let by = |nodes: &Vec<CADGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
-        // one node per path: an existing one is reused, a new one hangs under the root
-        let node = |nodes: &mut Vec<CADGraphNode>, edges: &mut Vec<CADGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: CADNodeType, path: String, content: String| -> u64 {
+        // one node per path: an existing one is reused, a new one stands under a shadow id and hangs under the root
+        let node = |nodes: &Vec<CADGraphNode>, edges: &mut Vec<CADGraphEdge>, judged_nodes: &mut Vec<CADGraphNode>, edge_id: &mut u64, node_type: CADNodeType, path: String, content: String| -> u64 {
             let full = format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/{}", project_id, graph_id, path);
-            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
-            let id = *node_id;
-            *node_id += 1;
-            nodes.push(CADGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            if let Some(n) = nodes.iter().chain(judged_nodes.iter()).find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = graph_enrich::SHADOW_BASE + judged_nodes.len() as u64;
+            judged_nodes.push(CADGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
             edges.push(CADGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: CADEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
             *edge_id += 1;
             id
@@ -2192,7 +2200,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
                     let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                     let record = judge::verdict_record("cad:constraint_limits_deformation", "a deformation reported for the constraint", &q, yes);
                 if yes {
-                    let dn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, CADNodeType::DeformationNode, format!("Deformation/{}", d.constraint_id), d.description.clone());
+                    let dn = node(&nodes, &mut edges, &mut judged_nodes, &mut edge_id, CADNodeType::DeformationNode, format!("Deformation/{}", d.constraint_id), d.description.clone());
                     link(&mut edges, &mut edge_id, cn, dn, CADEdgeType::ConstraintLimitsDeformation, record);
                 }
             }
@@ -2237,11 +2245,12 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
 
     // ── HOOK 2: OnInferRelationships ──
     // 2026-12-18 (master prompt 0.13 B): every proposed relation is voted on, so the structural pass proposes none. The judged pass adds them (`EnrichGraph`), as the edge
-    // this block makes.
-    let (inferred, zs_sem) = if run_judge { executor.infer_semantic_relationships_validated(&nodes).await } else { Default::default() };
+    // this block makes. The nodes the judged pass alone makes are shown to it too (`hook_nodes`), with their shadow ids.
+    let mut hook_nodes = nodes.clone(); hook_nodes.extend(judged_nodes.iter().cloned());
+    let (inferred, zs_sem) = if run_judge { executor.infer_semantic_relationships_validated(&hook_nodes).await } else { Default::default() };
     let zs_accepted = zs_sem.accepted;
     let zs_rejected = zs_sem.rejected;
-    let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+    let valid: std::collections::HashSet<u64> = hook_nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
         if valid.contains(&from) && valid.contains(&to) && from != to {
             edges.push(CADGraphEdge { edge_id, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties: { let mut p = HashMap::new(); p.insert("reason".into(), serde_json::json!(reason)); p }, ..Default::default() });
@@ -2255,9 +2264,21 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: CADAnalysisRes
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
     for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
-    let mut final_graph = CADGraph { graph_id, project_id, source_description: format!("{} {}", analysis.source_format, analysis.source_path.unwrap_or_default()), nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
+    let mut final_graph = CADGraph { graph_id, project_id, source_description: format!("{} {}", analysis.source_format, analysis.source_path.unwrap_or_default()), nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_errors.push(format!("supplied records not drawn: {e}"));
+    }
+    // 2026-12-19 (master prompt 0.13 B): the nodes the judged pass alone makes are numbered after every structural node (the supplied records included), and every
+    // edge end that named a shadow id follows
+    if !judged_nodes.is_empty() {
+        let mut next_node = final_graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        let mut follows: HashMap<u64, u64> = HashMap::new();
+        for n in &mut judged_nodes { follows.insert(n.node_id, next_node); n.node_id = next_node; next_node += 1; }
+        for e in &mut final_graph.edges {
+            if let Some(&id) = follows.get(&e.from_node) { e.from_node = id; }
+            if let Some(&id) = follows.get(&e.to_node) { e.to_node = id; }
+        }
+        final_graph.nodes.append(&mut judged_nodes);
     }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("cad save_graph failed: file=assets/pipelines/modalities/CAD/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
