@@ -2034,7 +2034,13 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
     let region_graph = analysis.region_graph.clone();
     supplied_records::typed(&[("emissivity_map", "EmissivityZoneNode"), ("geo_extent", "GeographicLocationNode")]);
     let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram", "calibration_constants", "emissivity_map", "temperature_log", "spatial_resolution_m", "std_temp_k", "median_temp_k", "atmospheric_correction_applied", "emissivity_correction_applied", "processing_notes"]);
-    let graph_id = executor.generate_id();
+    // 2026-12-19 (master prompt 0.13 B): a type the source did not state is judged in the judged pass. In the structural pass it waits for that pass; only a judged build
+    // that got no label says "not stated".
+    fn shown_type<T: std::fmt::Debug>(v: &T, judged: bool) -> String {
+        if judged || not_stated::is_stated(v) { not_stated::shown(v) } else { graph_enrich::PENDING_LABEL.to_string() }
+    }
+    // 2026-12-19: the judged pass builds under the creation's own id (graph_enrich::build_id), so every node id and path it makes are the creation's own
+    let graph_id = graph_enrich::build_id(executor.generate_id());
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThermalGraphNode> = Vec::new();
     let mut edges: Vec<ThermalGraphEdge> = Vec::new();
@@ -2067,7 +2073,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         );
         nodes.push(ThermalGraphNode {
             node_id: hid, node_type: ThermalNodeType::HotspotNode,
-            content: format!("Hotspot {}: peak={:.1}°C +{:.1}K area={}px power≈{:.1}W", not_stated::shown(&hs.classification), PipelineExecutor::kelvin_to_celsius(hs.peak_temp_k), hs.delta_t_k, hs.area_pixels, power_w),
+            content: format!("Hotspot {}: peak={:.1}°C +{:.1}K area={}px power≈{:.1}W", shown_type(&hs.classification, run_judge), PipelineExecutor::kelvin_to_celsius(hs.peak_temp_k), hs.delta_t_k, hs.area_pixels, power_w),
             temperature_k: Some(hs.peak_temp_k),
             delta_t_k: Some(hs.delta_t_k),
             area_pixels: Some(hs.area_pixels), area_m2: hs.area_m2,
@@ -2114,7 +2120,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         let cid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: cid, node_type: ThermalNodeType::ColdspotNode,
-            content: format!("Coldspot {}: min={:.1}°C {:.1}K below bg area={}px", not_stated::shown(&cs.classification), PipelineExecutor::kelvin_to_celsius(cs.min_temp_k), cs.delta_t_k.abs(), cs.area_pixels),
+            content: format!("Coldspot {}: min={:.1}°C {:.1}K below bg area={}px", shown_type(&cs.classification, run_judge), PipelineExecutor::kelvin_to_celsius(cs.min_temp_k), cs.delta_t_k.abs(), cs.area_pixels),
             temperature_k: Some(cs.min_temp_k), delta_t_k: Some(cs.delta_t_k),
             area_pixels: Some(cs.area_pixels), area_m2: cs.area_m2,
             pixel_location: Some(cs.pixel_location), geo_location: cs.geo_location,
@@ -2172,7 +2178,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         let mid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: mid, node_type: ThermalNodeType::MaterialZoneNode,
-            content: format!("MaterialZone {}: mat={:?} T={:.1}°C ε={:.2} stability={:.2}", not_stated::shown(&mz.material_class), mz.inferred_material.as_deref().unwrap_or("?"), PipelineExecutor::kelvin_to_celsius(mz.mean_temp_k), mz.emissivity_estimate, mz.temp_stability),
+            content: format!("MaterialZone {}: mat={:?} T={:.1}°C ε={:.2} stability={:.2}", shown_type(&mz.material_class, run_judge), mz.inferred_material.as_deref().unwrap_or("?"), PipelineExecutor::kelvin_to_celsius(mz.mean_temp_k), mz.emissivity_estimate, mz.temp_stability),
             temperature_k: Some(mz.mean_temp_k), emissivity: Some(mz.emissivity_estimate),
             area_pixels: Some(mz.area_pixels), pixel_location: Some(mz.representative_pixel),
             thermal_class: (if not_stated::is_stated(&mz.material_class) { Some(format!("{:?}", mz.material_class)) } else { None }),
@@ -2205,7 +2211,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         let aid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: aid, node_type: ThermalNodeType::ThermalAnomalyNode,
-            content: format!("ThermalAnomaly {}: T={:.1}°C ΔT={:.1}K{}", not_stated::shown(&anomaly.anomaly_type), PipelineExecutor::kelvin_to_celsius(anomaly.anomaly_temp_k), anomaly.delta_t_k, anomaly.possible_cause.as_deref().filter(|c| !not_stated::is_unknown_label(c)).map(|c| format!(" cause={c:?}")).unwrap_or_default()),   // 2026-12-16: not stated = left out
+            content: format!("ThermalAnomaly {}: T={:.1}°C ΔT={:.1}K{}", shown_type(&anomaly.anomaly_type, run_judge), PipelineExecutor::kelvin_to_celsius(anomaly.anomaly_temp_k), anomaly.delta_t_k, anomaly.possible_cause.as_deref().filter(|c| !not_stated::is_unknown_label(c)).map(|c| format!(" cause={c:?}")).unwrap_or_default()),   // 2026-12-16: not stated = left out
             temperature_k: Some(anomaly.anomaly_temp_k), delta_t_k: Some(anomaly.delta_t_k),
             pixel_location: Some(anomaly.pixel_location), geo_location: anomaly.geo_location,
             thermal_class: (if not_stated::is_stated(&anomaly.anomaly_type) { Some(format!("{:?}", anomaly.anomaly_type)) } else { None }),
@@ -2227,7 +2233,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         let bid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: bid, node_type: ThermalNodeType::BiologicalSignatureNode,
-            content: format!("BioSig {}: surface={:.1}°C ΔT={:.1}K symmetry={:.2} region={:?} note={:?}", not_stated::shown(&bio.organism_type), PipelineExecutor::kelvin_to_celsius(bio.surface_temp_k), bio.delta_t_k, bio.symmetry_score, bio.body_region.as_deref().unwrap_or("?"), bio.medical_note.as_deref().unwrap_or("none")),
+            content: format!("BioSig {}: surface={:.1}°C ΔT={:.1}K symmetry={:.2} region={:?} note={:?}", shown_type(&bio.organism_type, run_judge), PipelineExecutor::kelvin_to_celsius(bio.surface_temp_k), bio.delta_t_k, bio.symmetry_score, bio.body_region.as_deref().unwrap_or("?"), bio.medical_note.as_deref().unwrap_or("none")),
             temperature_k: Some(bio.surface_temp_k), delta_t_k: Some(bio.delta_t_k),
             pixel_location: Some(bio.pixel_location),
             thermal_class: (if not_stated::is_stated(&bio.organism_type) { Some(format!("{:?}", bio.organism_type)) } else { None }),
@@ -2274,7 +2280,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         let hsid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: hsid, node_type: ThermalNodeType::HeatSourceNode,
-            content: format!("HeatSource: T={:.1}°C P={:.1}W A={:.3}m² ε={:.2} class={}", PipelineExecutor::kelvin_to_celsius(hs.temperature_k), hs.estimated_power_w, hs.area_m2, hs.emissivity, not_stated::shown(&hs.source_class)),
+            content: format!("HeatSource: T={:.1}°C P={:.1}W A={:.3}m² ε={:.2} class={}", PipelineExecutor::kelvin_to_celsius(hs.temperature_k), hs.estimated_power_w, hs.area_m2, hs.emissivity, shown_type(&hs.source_class, run_judge)),
             temperature_k: Some(hs.temperature_k), emissivity: Some(hs.emissivity),
             area_m2: Some(hs.area_m2), pixel_location: Some(hs.pixel_location), geo_location: hs.geo_location,
             thermal_class: (if not_stated::is_stated(&hs.source_class) { Some(format!("{:?}", hs.source_class)) } else { None }),
@@ -2498,7 +2504,9 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
     // Remove cross-modal self-loops that served as placeholders — replace with metadata in properties
     edges.retain(|e| e.from_node != e.to_node || matches!(e.edge_type, ThermalEdgeType::EmissivityCorrelatesWithHSI | ThermalEdgeType::LinkedToBiology | ThermalEdgeType::PlottedOnGeoMap | ThermalEdgeType::ThermalSurface3D | ThermalEdgeType::FusedWithVisible | ThermalEdgeType::GeneratedByFriction | ThermalEdgeType::FeedbackToControl | ThermalEdgeType::CrossFusedWithRadar));
 
-    let mut final_graph = ThermalGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
+    // 2026-12-19 (master prompt 0.13 B): the structural pass states of itself what it is — created, no judgement asked, the judged pass queued. The judged pass's merge
+    // then takes the judged graph's state and keeps both passes' history lines and notes.
+    let mut final_graph = ThermalGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: if run_judge { GraphStateType::SemanticEnriched } else { GraphStateType::Created }, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: if run_judge { "Semantic enrichment complete".to_string() } else { graph_enrich::STRUCTURAL_NOTE.to_string() }, step_index: None, timestamp: now, change_type: if run_judge { ChangeType::EnrichedBySemantic } else { ChangeType::Created } }] };
     if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
         save_error.get_or_insert(format!("supplied records not drawn: {e}"));
     }
@@ -2526,9 +2534,10 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: ThermalAnalysi
         eprintln!("thermal create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
     }
-    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under a provisional id, so nothing above touched the stored graph; the rebuilt
-    // graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
+    // 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored graph. The build ran under the creation's own id, so nothing above touched the stored graph; the
+    // rebuilt graph is merged into the stored one under its own id (shared/graph_enrich.rs) and this returns. A creation persists as before.
     if let Some(existing) = into_graph_id {
+        drop_self_loops_pending(&mut final_graph.nodes, &mut final_graph.edges); // the rule the persist applies to a creation: a self-loop with no target node becomes a keyword on its node
         let built_as = final_graph.graph_id;
         final_graph.graph_id = existing;
         let judged = match serde_json::to_value(&final_graph) {
