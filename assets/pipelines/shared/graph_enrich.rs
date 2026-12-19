@@ -13,24 +13,31 @@
 //! (a cross-modal link, an entry concept, a hook's edge): those are kept, never overwritten.
 //!
 //! THE STRUCTURAL PASS STATES OF ITSELF (each crate, in its own forms): state `Created`, history `Created → Created`, and `STRUCTURAL_NOTE` as its version note.
-//! The judged pass's merge then takes the rebuilt graph's state and keeps both passes' history lines and notes.
+//! Where a node's PRIMARY label is a judged one (a type, a class the source did not state), that node says `PENDING_LABEL` where the label will stand; a
+//! supplementary judged label (one that goes beside what the source states) is covered by the graph's note. The judged pass's merge then takes the rebuilt
+//! graph's state and keeps both passes' history lines and notes.
 //!
 //! THE MERGE (`merge_into_stored`, on the two graphs as JSON):
-//! - a node of the rebuilt graph whose id the stored graph has: every field the rebuilt node states is written into the stored node (a judged fill: a type,
-//!   a label, a length); fields only the stored node has stay, and a stored hotness greater than the rebuilt one's stays (observed use is never written down).
-//!   Before any is written the two must line up (same node type and same materialized path). When they do not, the node ids shifted and NOTHING is written: the
-//!   pass is reported and the stored graph is as it was.
-//! - a node whose id the stored graph does not have is added (a judged node).
-//! - an edge is matched by its two ends and its type, never by its id (a judged edge shifts the ids of the edges after it). A rebuilt edge the stored graph
-//!   lacks is added with a free id; one both have gets the rebuilt edge's fields and keeps its own id.
+//! - every node of the rebuilt graph is paired with ONE node of the stored graph, or is new. It is paired by its id when the two line up (same node type and same
+//!   materialized path), else by its identity (same type and same path under another id). A node without a path can only be paired by its id.
+//! - a paired node: every field the rebuilt node states is written into the stored node (a judged fill: a type, a label, a length); fields only the stored node
+//!   has stay, and a stored hotness greater than the rebuilt one's stays (observed use is never written down).
+//! - a rebuilt node whose id the stored graph has, without lining up, is a SHIFT when that id was there at the creation (`node_ids_at_creation`, read back from
+//!   the file the persist wrote) or when the creation kept no ids: NOTHING is written, the pass is reported and the stored graph is as it was. When the stored
+//!   node at that id came after the creation (a cross-modal link, an entry concept), the rebuilt node is new: it is added beside it with a free id.
+//! - a new node (a judged node) is added, with a free id when its own is taken. A node the creation stored that the stored graph no longer has was removed
+//!   since: it is not brought back.
+//! - an edge's ends follow the pairing (a rebuilt node may have been lined up with, or given, another id). An edge is matched by its two ends and its type,
+//!   never by its id (a judged edge shifts the ids of the edges after it). A rebuilt edge the stored graph lacks is added with a free id; one both have gets
+//!   the rebuilt edge's fields and keeps its own id. An edge with an end on a node the stored graph no longer has is not added.
 //! - whatever only the stored graph has is kept. A node or edge the judged build does NOT make (a placeholder the judged graph would not contain) is kept too.
 //! - every other field of the graph: a list is the union of both, `updated_at` the later, anything else takes the rebuilt graph's value (its final state is
 //!   the one a single judged creation reaches).
 //!
 //! WHY THE IDS LINE UP — checked crate by crate in the code of each build, not assumed (2026-12-19): every node id comes from the build's own counter; a judged
 //! site only fills fields of nodes the structural build also makes, or adds nodes numbered after them (a judged site that would insert a node before later
-//! structural nodes is renumbered in its crate, so it cannot shift them); nodes are made in the order of the analysis lists (no map iteration order in the
-//! build). Where a build does not hold to this, the line-up check refuses and the pass is owed, never guessed.
+//! structural nodes is moved after them in its crate, so it cannot shift them); nodes are made in the order of the analysis lists (no map iteration order in
+//! the build). The pairing rules above hold even where a build does not: a shift of a node the creation stored is refused, never guessed.
 //!
 //! NOT REPEATED on the judged pass: no container is created, and the live node events are not posted (`replaying()`). No vote is timed out here.
 
@@ -45,6 +52,19 @@ static RAW_INPUT: Mutex<Option<String>> = Mutex::new(None);
 static MINTED_ID: Mutex<Option<u64>> = Mutex::new(None);
 /// The id the judged pass builds under: the creation's own, handed over by `read_pending` (`set_build_id`).
 static BUILD_ID: Mutex<Option<u64>> = Mutex::new(None);
+/// The nodes the stored graph had when its creation was persisted, by id (`read_pending` hands them over from the kept record; `finish` gives them to the merge).
+static CREATION_IDS: Mutex<Option<Vec<u64>>> = Mutex::new(None);
+
+/// The nodes the creation's stored graph had (their ids), for the merge of its judged pass. None: not kept.
+pub fn set_creation_ids(ids: Option<Vec<u64>>) {
+    if let Ok(mut slot) = CREATION_IDS.lock() {
+        *slot = ids;
+    }
+}
+
+fn creation_ids() -> Vec<u64> {
+    CREATION_IDS.lock().ok().and_then(|c| c.clone()).unwrap_or_default()
+}
 
 pub fn set_replaying(on: bool) {
     REPLAYING.store(on, Ordering::SeqCst);
@@ -142,7 +162,14 @@ pub fn keep_pending(file_prefix: &str, graph_id: u64, input: &Value) -> Option<S
     }
     // the id the build minted (`build_id`). One equal to the graph's own id names the stored file itself, so it is not kept: the judged pass then mints its own
     let built_as = MINTED_ID.lock().ok().and_then(|m| *m).filter(|b| *b != graph_id);
-    let body = json!({ "modality_file_prefix": file_prefix, "graph_id": graph_id, "kept_at_unix": now_secs(), "built_as": built_as, "input": input });
+    // the nodes the stored graph had when this creation was persisted, read back from the file the persist just wrote. In the merge of the judged pass a rebuilt
+    // node whose id one of THESE has, without lining up, is a shift; an id that is not among them came later, and the rebuilt node goes beside it
+    let node_ids_at_creation: Vec<u64> = std::fs::read_to_string(graph_path(file_prefix, graph_id))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|g| g.get("nodes").and_then(Value::as_array).map(|ns| ns.iter().filter_map(node_id).collect::<Vec<u64>>()))
+        .unwrap_or_default();
+    let body = json!({ "modality_file_prefix": file_prefix, "graph_id": graph_id, "kept_at_unix": now_secs(), "built_as": built_as, "node_ids_at_creation": node_ids_at_creation, "input": input });
     write_whole(&path, body.to_string()).err().map(|e| format!("the judged pass of graph {graph_id} cannot be queued ({e})"))
 }
 
@@ -158,6 +185,7 @@ pub fn read_pending(file_prefix: &str, graph_id: u64) -> Result<Value, String> {
         Err(e) => return Err(format!("the kept creation of graph {graph_id} cannot be read ({}): {e}", path.display())),
     };
     set_build_id(kept.get("built_as").and_then(Value::as_u64).filter(|b| *b != graph_id));
+    set_creation_ids(kept.get("node_ids_at_creation").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()));
     Ok(kept)
 }
 
@@ -194,6 +222,17 @@ pub fn after_creation(file_prefix: &str, success: bool, graph_id: Option<u64>, j
 
 fn node_id(v: &Value) -> Option<u64> {
     v.get("node_id").or_else(|| v.get("id")).and_then(Value::as_u64)
+}
+
+/// Writes a node's id under the key the node uses for it (`node_id`, else `id`).
+fn set_node_id(n: &mut Value, id: u64) {
+    if let Some(o) = n.as_object_mut() {
+        if o.contains_key("node_id") || !o.contains_key("id") {
+            o.insert("node_id".to_string(), json!(id));
+        } else {
+            o.insert("id".to_string(), json!(id));
+        }
+    }
 }
 
 fn edge_id_of(v: &Value) -> Option<u64> {
@@ -238,9 +277,10 @@ pub fn keywords_of(graph: &Value) -> Vec<String> {
     k
 }
 
-/// The rebuilt graph, merged into the stored one (the rules are in the module doc). The stored graph is changed only when every common node lines up. The report
-/// counts what was added and what was filled.
-pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value) -> Result<Value, String> {
+/// The rebuilt graph, merged into the stored one (the rules are in the module doc). `at_creation`: the ids of the nodes the stored graph had when its creation
+/// was persisted (empty when the creation kept none: an id is then never read as "came later"). The stored graph is changed only when nothing shifted. The
+/// report counts what was added and filled, what was left out because it was removed since the creation, and which edges were not added.
+pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value, at_creation: &[u64]) -> Result<Value, String> {
     let (Some(s), Some(r)) = (stored.as_object_mut(), rebuilt.as_object()) else {
         return Err("the stored graph and the rebuilt graph must both be objects".into());
     };
@@ -248,56 +288,136 @@ pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value) -> Result<Value, S
     let r_nodes: Vec<Value> = r.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
     let s_edges: Vec<Value> = s.get("edges").and_then(Value::as_array).cloned().unwrap_or_default();
     let r_edges: Vec<Value> = r.get("edges").and_then(Value::as_array).cloned().unwrap_or_default();
-
-    // 1. every node both graphs have must line up before anything is written
-    for rn in &r_nodes {
-        let Some(id) = node_id(rn) else { continue };
-        if let Some(sn) = s_nodes.iter().find(|n| node_id(n) == Some(id)) {
-            let lined_up = ["node_type", "materialized_path"].iter().all(|f| rn.get(*f).unwrap_or(&Value::Null) == sn.get(*f).unwrap_or(&Value::Null));
-            if !lined_up {
-                return Err(format!(
-                    "node {id} of the graph built with the judge does not line up with node {id} of the stored graph (type {:?} at {:?} against type {:?} at {:?}): the node ids shifted, so nothing was written and the stored graph is as it was",
-                    rn.get("node_type"), rn.get("materialized_path"), sn.get("node_type"), sn.get("materialized_path")
-                ));
-            }
+    for key in ["nodes", "edges"] {
+        if !s.get(key).map(Value::is_array).unwrap_or(false) {
+            s.insert(key.to_string(), Value::Array(Vec::new()));
         }
     }
 
-    // 2. nodes: filled where both have the id, added where only the rebuilt graph has it
-    let mut nodes_added = 0usize;
+    // 0. every rebuilt node is paired with ONE stored node, or is new. It is paired by its id when the two line up (same type and same path), else by its
+    //    identity (same type and same path under another id). A node without a path can only be paired by its id. A rebuilt node whose id the stored graph
+    //    has, without lining up, is a SHIFT when that id was there at the creation (`node_ids_at_creation`) or when the creation kept no ids: nothing is
+    //    written. When the stored node at that id came after the creation (a cross-modal link, an entry concept), the rebuilt node is new and goes beside
+    //    it. A node of the creation that the stored graph no longer has was removed since, and is not brought back.
+    let Some(st) = s.get_mut("nodes").and_then(Value::as_array_mut) else {
+        return Err("the stored graph's nodes are not a list".into());
+    };
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut fresh: Vec<usize> = Vec::new();
+    let mut paired: Vec<usize> = Vec::new();
+    let mut nodes_removed_since = 0usize;
+    for (ri, rn) in r_nodes.iter().enumerate() {
+        let Some(rid) = node_id(rn) else {
+            fresh.push(ri);
+            continue;
+        };
+        let null = Value::Null;
+        let path = rn.get("materialized_path").unwrap_or(&null);
+        let has_path = !path.is_null();
+        let free = |p: usize| !paired.contains(&p);
+        let same_type = |sn: &Value| sn.get("node_type").unwrap_or(&Value::Null) == rn.get("node_type").unwrap_or(&Value::Null);
+        let same_path = |sn: &Value| sn.get("materialized_path").unwrap_or(&Value::Null) == path;
+        let by_id = st.iter().position(|sn| node_id(sn) == Some(rid));
+        let by_identity = if has_path { st.iter().position(|sn| same_type(sn) && same_path(sn)) } else { None };
+        let pair = match (by_id, by_identity) {
+            (Some(p), _) if free(p) && same_type(&st[p]) && same_path(&st[p]) => Some(p),
+            (_, Some(q)) if free(q) => Some(q),
+            (Some(p), None) if !has_path && free(p) && same_type(&st[p]) => Some(p),
+            (Some(p), None) => {
+                if at_creation.contains(&rid) || at_creation.is_empty() {
+                    return Err(format!(
+                        "node {rid} of the graph built with the judge does not line up with node {rid} of the stored graph (type {:?} at {:?} against type {:?} at {:?}): the node ids shifted, so nothing was written and the stored graph is as it was",
+                        rn.get("node_type"), rn.get("materialized_path"), st[p].get("node_type"), st[p].get("materialized_path")
+                    ));
+                }
+                None
+            }
+            (None, None) if at_creation.contains(&rid) => {
+                nodes_removed_since += 1;
+                continue;
+            }
+            _ => None,
+        };
+        match pair {
+            Some(p) => {
+                paired.push(p);
+                pairs.push((ri, p));
+            }
+            None => fresh.push(ri),
+        }
+    }
+
+    // 1. fills: every field the rebuilt node states goes into its stored node
     let mut nodes_updated = 0usize;
-    if let Some(list) = s.get_mut("nodes").and_then(Value::as_array_mut) {
-        for rn in r_nodes {
-            let Some(id) = node_id(&rn) else { continue };
-            match list.iter_mut().find(|n| node_id(n) == Some(id)) {
-                Some(sn) => {
-                    // observed use is never written back down: a stored node's hotness that is greater than the rebuilt one's stays (the rebuilt node starts from
-                    // what the build computes; the stored one may have been used since its creation)
-                    let stored_hotness = sn.get("hotness_score").and_then(Value::as_f64);
-                    let rebuilt_hotness = rn.get("hotness_score").and_then(Value::as_f64);
-                    if overlay(sn, &rn) {
-                        nodes_updated += 1;
-                    }
-                    if let (Some(s), Some(r)) = (stored_hotness, rebuilt_hotness) {
-                        if s > r {
-                            sn["hotness_score"] = json!(s);
-                        }
-                    }
-                }
-                None => {
-                    list.push(rn);
-                    nodes_added += 1;
-                }
+    for (ri, si) in &pairs {
+        let rn = &r_nodes[*ri];
+        let sn = &mut st[*si];
+        // observed use is never written back down: a stored hotness that is greater than the rebuilt one's stays (the rebuilt node starts from
+        // what the build computes; the stored one may have been used since its creation)
+        let stored_hotness = sn.get("hotness_score").and_then(Value::as_f64);
+        let rebuilt_hotness = rn.get("hotness_score").and_then(Value::as_f64);
+        if overlay(sn, rn) {
+            nodes_updated += 1;
+        }
+        if let (Some(used_since), Some(built)) = (stored_hotness, rebuilt_hotness) {
+            if used_since > built {
+                sn["hotness_score"] = json!(used_since);
             }
         }
     }
 
-    // 3. edges: matched by their ends and type; a stored edge keeps its own id
+    // 2. new nodes: added, with a free id when theirs is taken. `id_map` carries every rebuilt id that now names another id
+    let mut nodes_added = 0usize;
+    let mut id_map: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    for (ri, si) in &pairs {
+        if let (Some(built), Some(kept)) = (node_id(&r_nodes[*ri]), node_id(&st[*si])) {
+            if built != kept {
+                id_map.insert(built, kept);
+            }
+        }
+    }
+    let mut used: Vec<u64> = st.iter().filter_map(node_id).collect();
+    for ri in &fresh {
+        let mut n = r_nodes[*ri].clone();
+        let old = node_id(&n);
+        let mut id = old.unwrap_or(0);
+        while used.contains(&id) {
+            id += 1;
+        }
+        used.push(id);
+        set_node_id(&mut n, id);
+        if let Some(old) = old {
+            if old != id {
+                id_map.insert(old, id);
+            }
+        }
+        st.push(n);
+        nodes_added += 1;
+    }
+    let stored_node_ids: Vec<u64> = st.iter().filter_map(node_id).collect();
+
+    // 3. edges: their ends follow the pairing (a rebuilt node may have been lined up with, or given, another id); matched by their ends and type, a stored
+    //    edge keeps its own id. An edge with an end on a node the stored graph no longer has is not added.
     let mut edges_added = 0usize;
     let mut edges_updated = 0usize;
+    let mut edges_not_added = 0usize;
     if let Some(list) = s.get_mut("edges").and_then(Value::as_array_mut) {
         let mut used: Vec<u64> = list.iter().filter_map(edge_id_of).collect();
-        for re in r_edges {
+        for re in &r_edges {
+            let mut re = re.clone();
+            if let Some(o) = re.as_object_mut() {
+                for name in ["from_node", "from", "source", "to_node", "to", "target"] {
+                    if let Some(v) = o.get(name).cloned() {
+                        let mapped = v.as_u64().and_then(|id| id_map.get(&id).copied()).map(Value::from).unwrap_or_else(|| v.clone());
+                        o.insert(name.to_string(), mapped);
+                    }
+                }
+            }
+            let end_missing = ["from_node", "from", "source", "to_node", "to", "target"].iter().any(|name| re.get(*name).and_then(Value::as_u64).map_or(false, |id| !stored_node_ids.contains(&id)));
+            if end_missing {
+                edges_not_added += 1;
+                continue;
+            }
             let key = edge_key(&re);
             match list.iter_mut().find(|e| edge_key(e) == key) {
                 Some(se) => {
@@ -366,8 +486,8 @@ pub fn merge_into_stored(stored: &mut Value, rebuilt: &Value) -> Result<Value, S
     Ok(json!({
         "stored_nodes_before": s_nodes.len(), "stored_edges_before": s_edges.len(),
         "rebuilt_nodes": r_nodes.len(), "rebuilt_edges": r_edges.len(),
-        "nodes_added": nodes_added, "nodes_filled": nodes_updated,
-        "edges_added": edges_added, "edges_filled": edges_updated,
+        "nodes_added": nodes_added, "nodes_filled": nodes_updated, "nodes_removed_since": nodes_removed_since,
+        "edges_added": edges_added, "edges_filled": edges_updated, "edges_not_added": edges_not_added,
     }))
 }
 
@@ -441,7 +561,7 @@ where
     if let Some(o) = rebuilt.as_object_mut() {
         o.insert("graph_id".to_string(), json!(graph_id));
     }
-    let mut report = merge_into_stored(&mut stored, &rebuilt)?;
+    let mut report = merge_into_stored(&mut stored, &rebuilt, &creation_ids())?;
     write_whole(path, serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?)?;
     if let Some(provisional) = provisional {
         let _ = std::fs::remove_file(provisional);
@@ -487,7 +607,7 @@ mod tests {
         let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b"), node(900, "CrossModalLink", "to graph 4")], "edges": [edge(1, 1, 2, "Contains"), edge(50, 1, 900, "LinksTo")], "state": "Created", "updated_at": "2026-12-18T10:00:00Z" });
         // the judged build: the same two nodes, a judged relation edge between them (its id lands on one the stored graph uses), and a judged node
         let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b"), node(3, "JudgedConcept", "c")], "edges": [edge(50, 1, 2, "ScanCoverage"), edge(51, 1, 2, "Contains")], "state": "Finalized", "updated_at": "2026-12-18T10:05:00Z" });
-        let report = merge_into_stored(&mut stored, &rebuilt).unwrap();
+        let report = merge_into_stored(&mut stored, &rebuilt, &[]).unwrap();
         let ids: Vec<u64> = stored["nodes"].as_array().unwrap().iter().map(|n| n["node_id"].as_u64().unwrap()).collect();
         assert_eq!(ids, vec![1, 2, 900, 3], "the other action's node stays, the judged node is added");
         let edges = stored["edges"].as_array().unwrap();
@@ -507,7 +627,7 @@ mod tests {
     fn a_judged_fill_reaches_the_stored_node_and_its_own_fields_stay() {
         let mut stored = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 4, "node_type": "Plane", "content": "plane of Unknown type", "materialized_path": "/Graph_9/Plane/4", "added_by_a_hook": true })], "edges": [] });
         let rebuilt = json!({ "graph_id": 77, "nodes": [json!({ "node_id": 4, "node_type": "Plane", "content": "plane of Wall type", "materialized_path": "/Graph_9/Plane/4", "keywords": ["wall"] })], "edges": [] });
-        let report = merge_into_stored(&mut stored, &rebuilt).unwrap();
+        let report = merge_into_stored(&mut stored, &rebuilt, &[]).unwrap();
         assert_eq!(stored["nodes"][0]["content"], "plane of Wall type");
         assert_eq!(stored["nodes"][0]["keywords"], json!(["wall"]));
         assert_eq!(stored["nodes"][0]["added_by_a_hook"], true, "a field only the stored node had stays");
@@ -520,7 +640,7 @@ mod tests {
         let mut stored = original.clone();
         // the judged build inserted a node in the middle: its node 2 is what the stored graph calls node 1's neighbour
         let shifted = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "JudgedConcept", "inserted"), node(3, "Cluster", "b")], "edges": [] });
-        let err = merge_into_stored(&mut stored, &shifted).unwrap_err();
+        let err = merge_into_stored(&mut stored, &shifted, &[]).unwrap_err();
         assert!(err.contains("does not line up"), "{err}");
         assert_eq!(stored, original, "the stored graph is exactly as it was");
     }
@@ -529,7 +649,7 @@ mod tests {
     fn lists_are_united_and_a_field_only_the_rebuilt_graph_has_is_taken() {
         let mut stored = json!({ "graph_id": 9, "nodes": [], "edges": [], "zero_shot_rejected": ["x"], "notes": ["kept"] });
         let rebuilt = json!({ "graph_id": 77, "nodes": [], "edges": [], "zero_shot_rejected": ["x", "y"], "judged_records": ["r"] });
-        merge_into_stored(&mut stored, &rebuilt).unwrap();
+        merge_into_stored(&mut stored, &rebuilt, &[]).unwrap();
         assert_eq!(stored["zero_shot_rejected"], json!(["x", "y"]), "each item once");
         assert_eq!(stored["notes"], json!(["kept"]), "a list only the stored graph has stays");
         assert_eq!(stored["judged_records"], json!(["r"]));
@@ -624,11 +744,11 @@ mod tests {
         let class = |path: &str| json!({ "node_id": 2, "node_type": "Class", "content": "Class A", "materialized_path": path });
         let mut stored = json!({ "graph_id": 9, "nodes": [class("/Modalities/X/Project_1/Graph_7734/Class/A")], "edges": [] });
         let under_the_creation_s_id = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 2, "node_type": "Class", "content": "Class A (judged)", "materialized_path": "/Modalities/X/Project_1/Graph_7734/Class/A" })], "edges": [] });
-        merge_into_stored(&mut stored, &under_the_creation_s_id).unwrap();
+        merge_into_stored(&mut stored, &under_the_creation_s_id, &[]).unwrap();
         assert_eq!(stored["nodes"][0]["content"], "Class A (judged)");
         let mut stored = json!({ "graph_id": 9, "nodes": [class("/Modalities/X/Project_1/Graph_7734/Class/A")], "edges": [] });
         let under_a_new_id = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 2, "node_type": "Class", "content": "Class A (judged)", "materialized_path": "/Modalities/X/Project_1/Graph_9911/Class/A" })], "edges": [] });
-        let err = merge_into_stored(&mut stored, &under_a_new_id).unwrap_err();
+        let err = merge_into_stored(&mut stored, &under_a_new_id, &[]).unwrap_err();
         assert!(err.contains("does not line up"), "{err}");
         assert_eq!(stored["nodes"][0]["content"], "Class A", "nothing was written");
     }
@@ -637,11 +757,59 @@ mod tests {
     fn a_stored_hotness_is_never_written_back_down() {
         let plane = |hotness: f64, judged: bool| json!({ "node_id": 4, "node_type": "Plane", "content": "plane", "materialized_path": "/Graph_9/Plane/4", "hotness_score": hotness, "keywords": if judged { vec!["wall".to_string()] } else { vec![] } });
         let mut stored = json!({ "graph_id": 9, "nodes": [plane(0.8, false)], "edges": [] });
-        merge_into_stored(&mut stored, &json!({ "graph_id": 77, "nodes": [plane(0.0, true)], "edges": [] })).unwrap();
+        merge_into_stored(&mut stored, &json!({ "graph_id": 77, "nodes": [plane(0.0, true)], "edges": [] }), &[]).unwrap();
         assert_eq!(stored["nodes"][0]["hotness_score"], 0.8, "observed use stays");
         assert_eq!(stored["nodes"][0]["keywords"], json!(["wall"]), "and the judged fill is written");
         let mut stored = json!({ "graph_id": 9, "nodes": [plane(0.2, false)], "edges": [] });
-        merge_into_stored(&mut stored, &json!({ "graph_id": 77, "nodes": [plane(0.9, true)], "edges": [] })).unwrap();
+        merge_into_stored(&mut stored, &json!({ "graph_id": 77, "nodes": [plane(0.9, true)], "edges": [] }), &[]).unwrap();
         assert_eq!(stored["nodes"][0]["hotness_score"], 0.9, "the greater of the two");
+    }
+
+    #[test]
+    fn a_judged_node_whose_id_a_node_added_since_has_taken_goes_beside_it() {
+        // the creation stored nodes 1 and 2; a cross-modal link added node 3 since; the judged build numbers its own new node 3 as well
+        let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b"), node(3, "CrossModalLink", "to graph 4")], "edges": [edge(1, 1, 2, "Contains")] });
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b"), node(3, "Species", "whale")], "edges": [edge(1, 1, 2, "Contains"), edge(2, 2, 3, "SpeciesSignature")] });
+        let report = merge_into_stored(&mut stored, &rebuilt, &[1, 2]).unwrap();
+        let ids: Vec<u64> = stored["nodes"].as_array().unwrap().iter().map(|n| n["node_id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4], "the judged node is added with a free id; the node added since stays");
+        assert_eq!(stored["nodes"][2]["node_type"], "CrossModalLink", "nothing is written into the node added since");
+        assert_eq!(stored["nodes"][3]["node_type"], "Species");
+        let edges = stored["edges"].as_array().unwrap();
+        let signature = edges.iter().find(|e| e["edge_type"] == "SpeciesSignature").unwrap();
+        assert_eq!((signature["from_node"].as_u64(), signature["to_node"].as_u64()), (Some(2), Some(4)), "the edge's ends follow the new id");
+        assert_eq!(report["nodes_added"], 1);
+    }
+
+    #[test]
+    fn a_shifted_node_of_the_creation_is_refused_and_a_removed_one_is_not_brought_back() {
+        // the creation stored nodes 1 and 2; the judged build inserted a node before its node 2
+        let original = json!({ "graph_id": 9, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b")], "edges": [] });
+        let mut stored = original.clone();
+        let shifted = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "JudgedConcept", "inserted"), node(3, "Cluster", "b")], "edges": [] });
+        let err = merge_into_stored(&mut stored, &shifted, &[1, 2]).unwrap_err();
+        assert!(err.contains("does not line up"), "{err}");
+        assert_eq!(stored, original, "the stored graph is exactly as it was");
+        // the creation stored nodes 1 and 2; node 2 was removed since; the judged build still makes it
+        let mut stored = json!({ "graph_id": 9, "nodes": [node(1, "ScanPos", "a")], "edges": [] });
+        let rebuilt = json!({ "graph_id": 77, "nodes": [node(1, "ScanPos", "a"), node(2, "Cluster", "b")], "edges": [edge(1, 1, 1, "JudgedSelf"), edge(2, 1, 2, "Contains")] });
+        let report = merge_into_stored(&mut stored, &rebuilt, &[1, 2]).unwrap();
+        assert_eq!(stored["nodes"].as_array().unwrap().len(), 1, "the removed node is not brought back");
+        assert_eq!(report["nodes_removed_since"], 1);
+        assert_eq!(stored["edges"].as_array().unwrap().len(), 1, "only the edge whose ends both exist is added");
+        assert_eq!(report["edges_not_added"], 1);
+    }
+
+    #[test]
+    fn a_node_is_paired_by_its_identity_when_its_id_differs() {
+        let cluster = |id: u64, content: &str| json!({ "node_id": id, "node_type": "Cluster", "materialized_path": "/Graph_9/Cluster/c1", "content": content });
+        let mut stored = json!({ "graph_id": 9, "nodes": [json!({ "node_id": 1, "node_type": "ScanPos", "materialized_path": "/Graph_9/ScanPos/s1" }), cluster(7, "Cluster [not judged yet]")], "edges": [] });
+        let rebuilt = json!({ "graph_id": 77, "nodes": [json!({ "node_id": 1, "node_type": "ScanPos", "materialized_path": "/Graph_9/ScanPos/s1" }), cluster(2, "Cluster [Wall]")], "edges": [edge(1, 1, 2, "ScanCoverage")] });
+        let report = merge_into_stored(&mut stored, &rebuilt, &[1, 7]).unwrap();
+        let ids: Vec<u64> = stored["nodes"].as_array().unwrap().iter().map(|n| n["node_id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, vec![1, 7], "no node is added: the cluster is the same node");
+        assert_eq!(stored["nodes"][1]["content"], "Cluster [Wall]", "the fill reaches it");
+        assert_eq!(stored["edges"][0]["to_node"], 7, "the edge's end follows the pairing");
+        assert_eq!((report["nodes_added"].as_u64(), report["nodes_filled"].as_u64()), (Some(0), Some(2)), "no node added; both paired nodes were gone over");
     }
 }
