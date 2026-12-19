@@ -268,18 +268,76 @@ PURPOSE: the operator sent ZCode back to the edits on 2026-12-18. Claude Code's 
 - **Call-site worklist** (`docs/CALL_SITE_DISPOSITION_WORKLIST_2026-12-15.md` §E, counted by script): 79 rows in the table; 56 carry the basis `row` (decided from the document; the code not re-read) and 23 the basis `read`.
 - Closed since 12-12 with no note to ZCode: the device key is untracked (`136b8d3`); the model chains and the absent-agent rule are built (`94ce571`); `tools/agent-responder` answers the host's agent model calls without a chat session (`470084e`); a secret-scan pre-commit hook exists (`9360caf`).
 
-#### What ZCode edits in this run (each "written, unrun" until the rebuild)
-- [ ] 1. Shared judge: the three gaps above record what failed.
-- [ ] 2. 0.13 A: the text pipeline's own chunks passed into text `CreateGraph` at `graphs.rs`, `file_reader.rs`, `chat_store.rs`; a test through the HOST payload asserting Sentence nodes; a chunk the host cannot parse is recorded, not dropped (`mod.rs:2501`).
-- [ ] 3. Text graph builder: the four drops kept (a review record, and a judge decides an unrecognised relation type) before item 2 makes them live.
-- [ ] 4. 0.13 B: structural `CreateGraph` returns with no votes; judged enrichment in a resumable worker (text 100, kinematics 121).
-- [ ] 5. 0.13 C: `set_aside_branches` and `restored_branches` in the checkpoint, with the pause / resume / rediscover test.
-- [ ] 6. The twelve trims: each becomes whole text, parts each judged, or a part left out only on a unanimous "no bearing" vote.
-- [ ] 7. Consciousness pass: the caps, the cuts and the seven lossy readers.
-- [ ] 8. The other failed-then-disregarded sites: code `868` / `1379`, AMT `4299` / `4370`, meta-loop `1323` / `1352`, `cross_modal_nodes.rs:65`, chat signal `50` / `55`.
-- [ ] 9. Registry: the 59 `_fill` sites registered one by one; the three unmatched names checked in code.
-- [ ] 10. Worklist: the 56 `row` rows re-read in code.
-- [ ] 11. The remainder of 0.12 and 0.8 A: node links (content fingerprint, stable ids, configured data dir), `CrossModalRef` placeholders, and the rest of that list.
+#### Order (operator, 2026-12-18)
+The operator's order governs over 0.13's "order of work": capture everything, then FIX EVERY EDIT LEFT by editing, in one run. The rebuild-first order in 0.13 waits until the operator says "rebuild". Items that need the rebuild, the running host or the operator are listed here so nothing is lost, and are not worked now.
+
+#### The three-way, identified (call sites; `docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md` rows 1–185, rows 186–211 in the fork and structure records)
+Every static rule gets exactly one verdict: **KEEP STATIC** (a definition, a measurement, a format, a policy: never a judgement) · **NEEDS SITE** (a judgement stands behind it: the rule NOMINATES, a strength-N yes/no that sees the real evidence decides, a NO is recorded) · **ALREADY A CALL SITE** (keep it, and extend it with the context it lacks). Section B of the review lists the surfaces that must stay static (access control, vault, pairing, vocabularies). Section C lists the sites that already exist (rule gate, methodology relevance, capability necessity, `capability_provider_match`, `voice_profile_select`, `resume_resimulation`, the consciousness and jurisdiction reviews, keyword validation, AMT branch discovery, blueprint, simulation).
+
+#### The full work order (everything left, by thread; the source of each item is in brackets)
+**W1. Text is the leverage: the capture must reach the graph** [0.13 A, 0.5 point 5]
+1. The pipeline's own chunks passed into text `CreateGraph` at the three host sites; tests on both sides of the seam (the HOST payload builder; the text crate's real entry `TextModalityInput` → `create_graph` → Sentence nodes).
+2. The text graph builder's four drops kept: a review record, and a relation whose type is not recognised is kept (`RelatesTo`, with the proposed name) and typed by a judge in the enrichment pass.
+3. Structural `CreateGraph` returns with no votes; the judged parts (SupplementarySection, InferredConcept, relation-type resolution) run in a resumable worker [0.13 B].
+4. Every text vote is recorded under the one label `text_vote`; give each site its own label so the registry's text sites can be measured.
+5. The grammar-tree prompt offers all 158 declared types with their definitions: confirm in code [CALIBRATION_PLAN B1, "do this first"].
+6. Rows 1 / 18: the text and math keyword stoplists (measurement floors) give way to word class from the Lexicon.
+**W2. Call sites: the three-way, finished**
+1. The 56 worklist rows with basis `row` re-read in code.
+2. Row 138 is written and unreachable: source-edit judging runs only on `judge: true`, and no caller sends it. Wire it on the host route.
+3. Row 170: the step-E judge ("is this step's output usable as the next step's input") and the auto-run chains through `tools/affinity-runner` (autostart stays `none`).
+4. Row 169 remainder: the per-crate `CrossModalRef` placeholders resolved to real targets (CAD `ProvidesJointGeometry` is `cid → cid`); the declared cross-modal edge types never constructed.
+5. Row 19 remainder: the tool-call reviewer sees a media payload's modality-graph digest.
+6. Row 148 remainder: a judge for the pre-task terms a word match nominates.
+7. Row 13 remainder: substring decisions in `src/` outside `orchestrator` and in the pipeline crates.
+8. Section C's context gaps: the loops' prompts carry their own transport events; the stage-3 gather pulls unrelated security methodologies.
+9. Registries: the 59 `_fill` sites registered one by one; `sound:identify_species`; the three registered names with no code (`web_search:clock_only`, `amt:reexpansion_branch`, `cross_modal:node_pair`) matched to what the code writes; `STATIC_LOGIC_REGISTRY` carries a reason for every KEEP STATIC row.
+10. Row 178: the `id < 256` bound in store-import becomes a type test.
+11. Rows 134–136: the generated tables (de Leva, Winter, P.1546, Crippen, MACCS) as knowledge on the graph with their source.
+12. Row 137: source editing should run on the modality's own graph, not a second shallower one.
+13. After the rebuild: the calibration rows (3, 24, 29, 132, 157, 158, 159, 162, 166); known-answer sets for every site (0.8 D).
+14. Blocked: 126 needs a sound-event detector, 128 needs shear or torque data, 175 / 176 need the operator's paper; the voice track (11, 12, 26–28, 30) and the corpora track (21–23) are decided with that work; 25 is a setting.
+**W3. Context: nothing that does not fit is lost** [0.11, 0.7b, project memory, capless review]
+1. The twelve trims: `amt.rs:989`, `991`, `1464`, `1504`, `1863`, `3237`, `3737`; `stages.rs:1945`, `2692`, `3208`.
+2. `take(` and character slices elsewhere in `src/`; `context_aggregation` (pipeline 21) and its `omitted` ids.
+3. A windowed step carries its work in window/4 (`read_material_in_windows`): keep verbatim extracts per part beside the running work.
+4. Attached files and earlier outputs go whole to every step: a judge selects per step what the step needs.
+5. Set-aside branches in the checkpoint, with the pause / resume / rediscover test [0.13 C].
+6. Set-aside branches shown to the planner without a trim (`stages.rs:1945`).
+7. The consciousness pass: the bounded graph search (depth 2, 10 results, 10 containers, 2 s), the 20-recent-task window, the 80- and 120-character cuts, the seven lossy line readers, the chat signal made durable.
+8. AMT cross-reference: an empty model reply must be re-asked, never end the pass (`amt.rs:4299`, `4370`).
+9. After the rebuild: re-expansion has never run (watch for too many or too few appended steps; improve the vote's evidence, no round cap).
+**W4. Failed, then disregarded** [measured in this section]
+1. The shared judge's three gaps (`judge.rs:103`, `:133`, `:141`).
+2. code `868` / `1379` (an unreadable container is skipped and the graph is quietly partial); methodology meta-loop `1323` / `1352` (a draft is discarded, not reviewed); `cross_modal_nodes.rs:65` (a pair that could not be queued is never linked); `graphs.rs:460`; chat signal `50` / `55`.
+3. A second scanner pass for the same class: a fallible read followed by `unwrap_or_default()`, or an `if let Ok` with no else, on a graph path.
+**W5. Flat → tree → graph** [sections 3d and 4, FULL_REMAINING_PLAN 2.4–2.8, NODE_TYPE_DECISIONS, the catalogue, the relation audit]
+1. Seven 3D node types: `Vertex`, `Edge`, `Face`, `Loop` (decide on-demand addressing first; never a node per vertex), `Spline` (the reader must read each spline), `Lattice`, `FreestyleLineStyle` (need .blend data).
+2. The nested analysis parts still to build: the video `AudioAnalysis` parts.
+3. The edge side re-read crate by crate against the code, not the audit's labels: the discourse types (ledger, or remove after read-and-wire), the cross-modal types (the link step makes them), the computable unbuilt ones (`SimilarTo` for audio, chemistry, image, video), graphs recorded with zero edges (text 4, video 1, crosslink 1).
+4. Readers nothing fills, and readers not yet decoded: XTF reprojection (needs the survey's UTM zone and datum), XTF bathymetry (needs the spec), JSF, SAS image tiles, ERP's epoching window, CoNLL beyond gold spans, BCI `session_id` / `latency_window_s` (the operator's decision).
+5. Unknowns with no site yet: geospatial `SurfaceType`, haptic `TactileSensorModel` / `FTTaskContext`, sonar `BottomType` / `BathyFeatureType`, sound `AcousticEnvironment`, the crates whose `create_graph` has no judge flag (kinematics, eeg, image, 3D, dna, code, math, chemistry); FACT fields no reader can read yet (network `health_status` needs a probe, `trust_level` / `criticality` need a stated tag, `encapsulation` needs a tunnel header, sound `taxonomic_group`); the IMU benchmark sample rate from the sequence's own timestamps.
+6. "Has a construction site" is not "appears in a graph": types that appear only when an input states them. After the rebuild: the node-type value review on real graphs.
+**W6. Cross-modal: how everything links** [section 5, 0.7 rows 3, 6–12, 0.12]
+1. Node-link pairs keyed by a content fingerprint (today a pair is done once and never revisited; a graph that grows is not picked up).
+2. Node ids never fall back to the array index (a graph edit can repoint an existing link).
+3. Node links found through the configured data dir, not only `OZONE_ZSEI_DATA_DIR` (`adapters.rs`, `traversal.rs`, `span_out.rs`).
+4. Other writers that rebuild a whole `context` can still lose an edge: route them through `AddRelationship` (defect 12 remainder); the modality link handlers still write `Manual` for explicit links (defect 6 remainder).
+5. Every new relation name is classified by the host's span-out classifier, or it is stored and never followed.
+6. Nested 3D nodes pick their parent by position: check against a real .blend with several NLA tracks.
+7. Retire the free-list hook in `src/zsei/hooks.rs` only after the new path has run and been gated.
+8. After the rebuild: cost is unmeasured (defect 9); optimize by selection a judge approves, never by cutting.
+**W7. Verification debt** [FULL_REMAINING_PLAN §1, 0.8 C and D] — after "rebuild": back up the graph data; one guarded `-j1` rebuild of the host and all 28 crates and the UI type-check; fix compile errors without deleting functionality; run every test that was never run; the operator launches the host from the repo root; the measurement plan A–I; passes 2 and 3 over every modality; speed last.
+**W8. Only the operator can** [0.8 B, FULL_REMAINING_PLAN §6]: JSF, CST, GRASP, HFSS, NEC2 samples; the XTF bathymetry specification and the survey's zone and datum; the Crippen paper (doi 10.1021/ci990307l); a real BrainVision ASCII export; what counts as one BCI "session"; launching the host, push, EU sync, pairing, `bootstrap_peers`, an absolute `data_dir`, deleting the 2026-12-15 store backup, fork D's scrub (recommended no), the first tag and the workflow dry run, starting document compaction (section 7b).
+**W9. UI, walk animations, deployment guides** [0.8 A6, section 7]: open; the AppImage has never been built with its host, the release workflows have never run. It is the one-fork scope; no fork is authorised now.
+**W10. Older tracks, paused and not finished** [0.8 A7]: the voice box and living baseline; graph-native training G1–G24; the designed-not-built register; generation image ↔ 3D ↔ video; P2P and marketplace; `docs/MASTER_REMAINING_WORK_GUIDE.md` is the older wide index.
+**W11. Open findings kept visible** [FULL_REMAINING_PLAN §4, OPEN_ITEMS_RESOLUTION]: thermal +0.07 to +0.26 K against the held arrays; the whistle parent recording; Luxembourg perimeter 2e-4; the road network on a real OSM extract; the WAV `bext` chunk states no time zone; text `character_count` / `language` re-checked on the rebuild; the unreachable fabricated eeg bodies stay until replaced, run and gated.
+**W12. Records**: this section kept current as items land; `docs/EDITED_NOT_COMPILED_REGISTER_2026-12-15.md` carries a row for every edit of this run; `CHECKLIST.md` is additive; the judge registry; a handoff note in the shared context; ZCode's memory.
+
+#### Progress of this run (each item is "written, unrun" until the rebuild)
+- [x] W4.1 (first of three): `judge::pick_declared` records a failed pick call (2026-12-18). The other two gaps are next.
+- [~] W1.1: the pass-through is written at `graphs.rs`, `file_reader.rs` (`text_chunks_of`) and `chat_store.rs`; a chunk the host cannot parse is recorded at `mod.rs:2501`. Still owed: the tests on both sides of the seam.
+- [ ] W1.2, W1.3, W3.5, then W3.1–W3.8, W4.2–W4.3, W2.1–W2.12, W6.1–W6.5, W5.1–W5.6, W12.
 
 ### 0.12 Final handoff, end of 2026-12-17: everything known that is not yet right
 The last session ended here. This is the complete list of what its author knew or suspected at the end, beyond what is already in 0.7, 0.7b and 0.8. **Nothing below has been observed running; these come from reading code.**
