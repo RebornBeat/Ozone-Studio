@@ -9758,14 +9758,23 @@ RESPOND ONLY WITH JSON."#,
                         id
                     };
                     let (mut subj, mut verb, mut obj): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
+                    // (2026-12-19; operator: nothing limiting per modality) the slots were looked for among TOP-LEVEL leaves only. When the extraction returns its tree under a
+                    // `Sentence` root there are no such leaves, so for that sentence no SubjectOf / ObjectOf / ModifiedBy edge was ever made. The slots are read among the
+                    // direct children of a `Sentence` root too (the sentence's own parts, as the tree states them). A part made a typed node here is not made a second
+                    // time as a constituent in the tree below.
+                    let is_slot = |t: &GrammarNodeType| matches!(t, GrammarNodeType::Subject | GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb | GrammarNodeType::DirectObject);
+                    let mut parts: Vec<(&GrammarNode, bool)> = Vec::new();   // (the node, is it a direct child of a `Sentence` root?)
                     for g in &sentence.grammar_nodes {
-                        if g.text.trim().is_empty() || !g.children.is_empty() { continue; } // trees are built below, whole
+                        if g.children.is_empty() && !g.text.trim().is_empty() { parts.push((g, false)); }
+                        if matches!(g.node_type, GrammarNodeType::Sentence) { parts.extend(g.children.iter().filter(|c| c.children.is_empty() && !c.text.trim().is_empty()).map(|c| (c, true))); }
+                    }
+                    for (g, _) in &parts {
                         match g.node_type {
-                            GrammarNodeType::Subject => subj = Some(ensure(&g.text, TextNodeType::GrammarSubject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)),
+                            GrammarNodeType::Subject => { subj = Some(ensure(&g.text, TextNodeType::GrammarSubject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
                             GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb => {
                                 if verb.is_none() { verb = Some(ensure(&g.text, TextNodeType::GrammarVerb, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
                             }
-                            GrammarNodeType::DirectObject => obj = Some(ensure(&g.text, TextNodeType::GrammarObject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)),
+                            GrammarNodeType::DirectObject => { obj = Some(ensure(&g.text, TextNodeType::GrammarObject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
                             _ => {}
                         }
                     }
@@ -9774,7 +9783,10 @@ RESPOND ONLY WITH JSON."#,
                     {
                         let mut stack: Vec<(u64, &GrammarNode)> = Vec::new();
                         for g in sentence.grammar_nodes.iter().filter(|g| !g.children.is_empty() || matches!(g.node_type, GrammarNodeType::Sentence)) {
-                            if matches!(g.node_type, GrammarNodeType::Sentence) { stack.extend(g.children.iter().rev().map(|c| (sentence_node_id, c))); } else { stack.push((sentence_node_id, g)); }
+                            // (2026-12-19) a leaf child of the `Sentence` root that is made a typed node (a slot; or a modifier the extraction states a target for) is not added again. The
+                            // modifier loop runs after this block, so the rule it will apply is stated here too.
+                            let states_target = |c: &GrammarNode| c.properties.subtype.as_deref().map(|t| matches!(t.trim().to_ascii_lowercase().as_str(), "subject" | "verb" | "object")).unwrap_or(false);
+                            if matches!(g.node_type, GrammarNodeType::Sentence) { stack.extend(g.children.iter().rev().filter(|c| !c.children.is_empty() || !(is_slot(&c.node_type) || states_target(c))).map(|c| (sentence_node_id, c))); } else { stack.push((sentence_node_id, g)); }
                         }
                         while let Some((parent, g)) = stack.pop() {
                             let id = node_id; node_id += 1;
@@ -9797,15 +9809,18 @@ RESPOND ONLY WITH JSON."#,
                         edges.push(Self::text_new_edge(edge_id, o, v, TextEdgeType::ObjectOf, 1.0));
                         edge_id += 1;
                     }
-                    for g in &sentence.grammar_nodes {
-                        if g.text.trim().is_empty() || !g.children.is_empty() || matches!(g.node_type, GrammarNodeType::Sentence | GrammarNodeType::Subject | GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb | GrammarNodeType::DirectObject) { continue; }
-                        let m = ensure(&g.text, TextNodeType::GrammarModifier, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                    for (g, in_tree) in &parts {
+                        if is_slot(&g.node_type) { continue; }
                         let target = match g.properties.subtype.as_deref().map(|t| t.trim().to_ascii_lowercase()).as_deref() {
                             Some("subject") => subj,
                             Some("verb") => verb,
                             Some("object") => obj,
                             _ => None,
                         };
+                        // (2026-12-19) a part of the tree becomes a modifier node only where the extraction STATED what it modifies; otherwise it stays what the tree says it is
+                        // (a constituent with its own grammar type, built above). A top-level leaf is typed as a modifier as before.
+                        if *in_tree && target.is_none() { continue; }
+                        let m = ensure(&g.text, TextNodeType::GrammarModifier, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
                         if let Some(t) = target {
                             if t != m {
                                 edges.push(Self::text_new_edge(edge_id, t, m, TextEdgeType::ModifiedBy, 1.0));
