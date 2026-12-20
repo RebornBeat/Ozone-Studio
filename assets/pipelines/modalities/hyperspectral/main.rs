@@ -2137,11 +2137,15 @@ impl PipelineExecutor {
                 };
                 let mut asked: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
                 for a in &analysis.spectral_signatures {
-                    let nearest = analysis.spectral_signatures.iter()
+                    // (2026-12-19; operator: nothing limiting per modality) the NEAREST other signature only used to be nominated, so a signature with several curves of its
+                    // own kind was asked about one. Every other signature over the same wavelengths whose spectral angle is at most twice the nearest's is nominated now;
+                    // each pair is asked once.
+                    let mut candidates: Vec<(f64, &SpectralSignature)> = analysis.spectral_signatures.iter()
                         .filter(|b| b.signature_id != a.signature_id && b.wavelengths_nm == a.wavelengths_nm)
-                        .filter_map(|b| angle(&a.reflectance_values, &b.reflectance_values).map(|d| (d, b)))
-                        .min_by(|x, y| x.0.total_cmp(&y.0));
-                    let Some((d, b)) = nearest else { continue };
+                        .filter_map(|b| angle(&a.reflectance_values, &b.reflectance_values).map(|d| (d, b))).collect();
+                    candidates.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let Some(&(nearest, _)) = candidates.first() else { continue };
+                    for &(d, b) in candidates.iter().filter(|(d, _)| *d <= nearest * 2.0) {
                     if !asked.insert((a.signature_id.min(b.signature_id), a.signature_id.max(b.signature_id))) { continue; }
                     let find = |id: u64| sig_node_ids.iter().find(|x| x.0 == id).map(|x| x.1);
                     let (Some(an), Some(bn)) = (find(a.signature_id), find(b.signature_id)) else { continue };
@@ -2152,13 +2156,14 @@ impl PipelineExecutor {
                         a.wavelengths_nm.len(), a.wavelengths_nm.first(), a.wavelengths_nm.last(), d, features(a), features(b));
                     let ex = executor;
                     let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
-                    let record = judge::verdict_record("hyperspectral:similar_curve", "nearest signature by spectral angle", &q, yes);
+                    let record = judge::verdict_record("hyperspectral:similar_curve", "a signature by spectral angle (the nearest, or within twice the nearest's angle)", &q, yes);
                     if yes {
                         let mut properties = HashMap::new();
                         properties.insert("spectral_angle_deg".to_string(), serde_json::json!(d));
                         properties.insert("judgement".to_string(), record);
                         edges.push(HyperspectralGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: HyperspectralEdgeType::SimilarSpectralCurve, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
                         edge_id += 1;
+                    }
                     }
                 }
             }
