@@ -3651,8 +3651,15 @@ impl CodeModalityPipeline {
             if let Err(e) = graph_enrich::finish_at(&graph_enrich::graph_path("code", file_id), existing, None, &rebuilt, |q| async move { zsei_query(q).await }).await {
                 return CodeModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() };
             }
-            graph.graph_id = existing;
-            return CodeModalityOutput { success: true, graph_id: Some(existing), graph: Some(graph), ..Default::default() };
+            // 2026-12-19: what this pass returns is the STORED graph after the merge (it returned the rebuilt graph wearing the stored id, so no caller saw what was written).
+            // The stored file holds the graph beside its analysis; the graph is what comes back, as a CodeGraph.
+            let read_back = std::fs::read_to_string(&graph_enrich::graph_path("code", file_id)).map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string()))
+                .and_then(|v| serde_json::from_value::<CodeGraph>(serde_json::json!({ "graph_id": existing, "modality": "code", "nodes": v["nodes"], "edges": v["edges"], "metadata": v.get("metadata").cloned().unwrap_or(serde_json::json!({})) })).map_err(|e| e.to_string()));
+            return match read_back {
+                Ok(stored) => CodeModalityOutput { success: true, graph_id: Some(existing), graph: Some(stored), ..Default::default() },
+                Err(e) => CodeModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was written, and the stored graph could not be read back: {e}")), ..Default::default() },
+            };
         }
         match persist_graph_container(&graph.nodes, &graph.edges, &analysis, graph.graph_id, project_id).await {
             Ok((container_id, keywords, topics)) => {
@@ -3682,6 +3689,8 @@ impl CodeModalityPipeline {
             }
             Err(e) => {
                 eprintln!("Failed to persist code graph to ZSEI (using local id only): {}", e);
+                // 2026-12-19 (master prompt 0.14, no fake success): the failure reaches the graph that still returns (it was only printed, so the creation reported no error)
+                graph.metadata.insert("persist_error".to_string(), serde_json::json!(format!("ZSEI persistence failed: {e}")));
             }
         }
 
@@ -4778,6 +4787,9 @@ async fn build_graph_nodes_edges(
         Some(counts)
     });
     let mut import_nodes: Vec<(u64, String, bool)> = Vec::new();   // (import node, module it names, external?) for the Module nodes below
+    // (2026-12-19; operator: a rule NOMINATES, the judge decides, and nothing a rule derived is written as settled without saying whether it was judged) the imports the
+    // extractor flags external are nominated as the file's dependency on a package (file node, import node, package, module, the items imported); judged below when `judge`.
+    let mut depends_nominations: Vec<(u64, u64, String, String, String)> = Vec::new();
     for import in &analysis.imports {
         let import_node_id = node_id;
         import_nodes.push((import_node_id, import.module.clone(), import.is_external));
@@ -4867,6 +4879,7 @@ async fn build_graph_nodes_edges(
                     props
                 },
             });
+            depends_nominations.push((file_node_id, import_node_id, package.clone(), import.module.clone(), import.items.join(", ")));
         }
 
         node_id += 1;
@@ -5101,6 +5114,7 @@ async fn build_graph_nodes_edges(
         let test_ids: std::collections::HashSet<u64> = nodes.iter().filter(|n| matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && is_test(&n.name)).map(|n| n.node_id).collect();
         let tested: Vec<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, CodeEdgeType::Calls) && test_ids.contains(&e.from_node) && !test_ids.contains(&e.to_node)).map(|e| (e.from_node, e.to_node)).collect();
         let mut seen_pairs: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        let mut tests_nominations: Vec<(u64, u64, String)> = Vec::new();   // (2026-12-19) the name rule's nomination, judged below when `judge`
         for (t, f) in tested {
             if !seen_pairs.insert((t, f)) { continue; }
             edges.push(CodeGraphEdge {
@@ -5114,13 +5128,30 @@ async fn build_graph_nodes_edges(
                     props
                 },
             });
+            let name_of = |id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| n.name.clone()).unwrap_or_default();
+            tests_nominations.push((t, f, format!("The function \"{}\" is named as a test (its name marks it so) and calls the function \"{}\".\nDoes the test function test THAT function (it checks that function's behaviour), and not merely call it on the way (a helper, a fixture, a setup step)?", name_of(t), name_of(f))));
+        }
+        // (2026-12-19) the two nominations above are judged when `judge`: the verdict is written beside each edge, which stays whatever the verdict; a NO is a review row.
+        if judge {
+            let asks: Vec<judge::Nomination> = tests_nominations.iter().enumerate().map(|(i, (_, _, q))| judge::Nomination { id: i as u64, site: "code:tests_function", nominated_by: "a function named as a test calls this function (name = nomination, call = measured)".to_string(), question: q.clone() }).collect();
+            for (i, record, yes) in judge::judge_nominations(&asks, |_site: &str, p: String| async move { llm_zero_shot(&p, 20).await }).await {
+                let Some((t, f, _)) = tests_nominations.get(i as usize) else { continue };
+                if let Some(e) = edges.iter_mut().find(|e| e.from_node == *t && e.to_node == *f && matches!(e.edge_type, CodeEdgeType::Tests)) { e.properties.insert("judged".to_string(), serde_json::json!(yes)); e.properties.insert("judgement".to_string(), record); }
+                if !yes { judge::record_unresolved("code:tests_function", &format!("nodes {t} and {f}"), "the name rule said the first function tests the second; the judge said no"); }
+            }
+            let asks: Vec<judge::Nomination> = depends_nominations.iter().enumerate().map(|(i, (_, _, package, module, items))| judge::Nomination { id: i as u64, site: "code:package_dependency", nominated_by: "the code extractor flags the import external".to_string(), question: format!("A file imports the module \"{module}\" ({items}). The code extractor flags this import as external to the project, and names the package \"{package}\" as the module's first path segment.\nDoes this file DEPEND ON that package (is the module part of another package, not code of this project)?") }).collect();
+            for (i, record, yes) in judge::judge_nominations(&asks, |_site: &str, p: String| async move { llm_zero_shot(&p, 20).await }).await {
+                let Some((file, imp, _, _, _)) = depends_nominations.get(i as usize) else { continue };
+                if let Some(e) = edges.iter_mut().find(|e| e.from_node == *file && e.to_node == *imp && matches!(e.edge_type, CodeEdgeType::DependsOn)) { e.properties.insert("judged".to_string(), serde_json::json!(yes)); e.properties.insert("judgement".to_string(), record); }
+                if !yes { judge::record_unresolved("code:package_dependency", &format!("file node {file}, import node {imp}"), "the extractor's external flag said a package dependency; the judge said no"); }
+            }
         }
         // TEST COVERAGE (spec §8 `QualityMetrics.test_coverage`, 2026-12-01): STRUCTURAL, from the Tests edges above — `tested_by` on each non-test function
         // (distinct test functions that call it) and, on the file, the share of non-test functions with at least one. This is "called from a test in this
         // file", NOT line / branch coverage (stated in `test_coverage_basis`); None when the file has no non-test function.
         {
             let mut by: HashMap<u64, usize> = HashMap::new();
-            for e in &edges { if matches!(e.edge_type, CodeEdgeType::Tests) { *by.entry(e.to_node).or_insert(0) += 1; } }
+            for e in &edges { if matches!(e.edge_type, CodeEdgeType::Tests) && e.properties.get("judged").and_then(|v| v.as_bool()) != Some(false) { *by.entry(e.to_node).or_insert(0) += 1; } }   // (2026-12-19) an edge the judge refused is not coverage
             let mut total = 0usize; let mut covered = 0usize;
             for n in nodes.iter_mut() {
                 if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && !test_ids.contains(&n.node_id) {
@@ -5132,7 +5163,7 @@ async fn build_graph_nodes_edges(
             if total > 0 {
                 if let Some(fnode) = nodes.iter_mut().find(|x| x.node_id == file_node_id) {
                     fnode.properties.insert("test_coverage".to_string(), serde_json::json!(covered as f64 / total as f64));
-                    fnode.properties.insert("test_coverage_basis".to_string(), serde_json::json!("share of non-test functions called by a test-named function in this file (structural; not line or branch coverage)"));
+                    fnode.properties.insert("test_coverage_basis".to_string(), serde_json::json!("share of non-test functions called by a test-named function in this file (structural; not line or branch coverage); a Tests edge the judge refused is not counted"));
                 }
             }
         }
