@@ -98,6 +98,21 @@ where
     out
 }
 
+/// The same judgements, one vote at a time, for a caller whose model call BORROWS (the template crates' `executor`): `ask` need not own what it captures,
+/// and no vote waits beside another. For the template crates' own nominations (`judge_nominations` needs an owned, `Send + 'static` call).
+pub async fn judge_nominations_in_order<F, Fut>(nominations: &[Nomination], ask: F) -> Vec<(u64, serde_json::Value, bool)>
+where
+    F: Fn(&str, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let mut judged = Vec::with_capacity(nominations.len());
+    for n in nominations {
+        let yes = confirm(|p: String| ask(n.site, p), &n.question, true).await;
+        judged.push((n.id, verdict_record(n.site, &n.nominated_by, &n.question, yes), yes));
+    }
+    judged
+}
+
 // ── 2026-12-16: MODEL PROPOSALS ARE NOMINATIONS ──────────────────────────────────────────────────────────────────────────────
 // The typed pipelines asked a model to propose relations and labels and wrote what passed a structural check. A proposal is a
 // nomination like any other: each one is put to the strength-N yes/no before it exists, and every verdict is recorded.

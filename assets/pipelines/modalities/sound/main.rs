@@ -1917,11 +1917,25 @@ async fn create_graph_into(
         edges.push(SoundGraphEdge { edge_id, from_node: root_id, to_node: cid, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; node_id += 1;
     }
+    // (2026-12-19; operator: nothing waits on a judge that does not exist) this edge's basis said "a judge confirms (call site 180)" and `judged: false`, and no judge for it was ever
+    // written. The structural pass keeps the edge with the pending mark; the judged pass asks each pair and writes the verdict beside it (the edge stays whatever the verdict).
+    let mut harmonic_questions: Vec<(usize, String)> = Vec::new();   // (the edge's place in `edges`, the question the judge is asked)
     for (i, j, k, r, frames) in tonal::harmonic_pairs(&analysis.tonal_contours) {
         let mut props = HashMap::new();
         props.insert("basis".to_string(), serde_json::json!({ "multiple": k, "median_ratio": r, "aligned_frames": frames, "rule": "nominated: median ratio within 3 % of an integer >= 2 over the shared time, every aligned frame rounding to the same integer; a judge confirms (call site 180)", "judged": false }));
+        props.insert("judgement".to_string(), serde_json::Value::String(graph_enrich::PENDING_LABEL.to_string()));
+        let (ca, cb) = (&analysis.tonal_contours[i], &analysis.tonal_contours[j]);
+        harmonic_questions.push((edges.len(), format!("Tonal contour A: {:.3}-{:.3} s, {:.0}-{:.0} Hz. Tonal contour B: {:.3}-{:.3} s, {:.0}-{:.0} Hz. Over the {} frames in which the two share time, B's frequency is {} times A's (median ratio {:.3}; every aligned frame rounds to the same whole number).\nIs contour B a HARMONIC of contour A (an overtone of it, A being the fundamental)?", ca.start_s, ca.end_s, ca.low_hz, ca.high_hz, cb.start_s, cb.end_s, cb.low_hz, cb.high_hz, frames, k, r)));
         edges.push(SoundGraphEdge { edge_id, from_node: contour_nid[i], to_node: contour_nid[j], edge_type: SoundEdgeType::HarmonicOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: props, ..Default::default() });
         edge_id += 1;
+    }
+    if run_judge {
+        let asks: Vec<judge::Nomination> = harmonic_questions.iter().enumerate().map(|(n, (_, q))| judge::Nomination { id: n as u64, site: "sound:harmonic_of", nominated_by: "an integer frequency ratio over the shared time (tonal::harmonic_pairs)".to_string(), question: q.clone() }).collect();
+        for (n, record, yes) in judge::judge_nominations_in_order(&asks, |_site: &str, p: String| async move { executor.llm_zero_shot(&p, 20).await }).await {
+            let Some((place, _)) = harmonic_questions.get(n as usize) else { continue };
+            if let Some(e) = edges.get_mut(*place) { e.properties.insert("judged".to_string(), serde_json::json!(yes)); e.properties.insert("judgement".to_string(), record); }
+            if !yes { judge::record_unresolved("sound:harmonic_of", &format!("the harmonic edge at place {place}"), "the ratio rule nominated a harmonic; the judge said no"); }
+        }
     }
 
     // ── VOCALIZATION NODES ──
