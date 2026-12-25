@@ -927,7 +927,8 @@ pub enum ExtractionOutcome {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// 2026-12-25 (W1-T T1): `PartialEq` / `Eq` added: a `TextNodeType` now carries a `GrammarNodeType` (`TextNodeType::Grammar`) and text node types are compared (`node_type == TextNodeType::Sentence`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub enum GrammarNodeType {
     /// One supplied analysis item with no typed node of its own (shared/supplied_records.rs).
     SuppliedRecord,
@@ -2587,7 +2588,11 @@ pub struct TextGraphNode {
     pub cross_modal_refs: Vec<CrossModalRef>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+/// 2026-12-25 (master prompt 0.14, W1-T T1): a tree constituent is typed by its OWN grammar type (`Grammar:NounPhrase`, `Grammar:Adverb`, `Grammar:RelativeClause` ...), so a query can ask for
+/// the relative clauses as a node type. Every constituent used to be one type, `GrammarConstituent`, with its grammar type only a property. The stored form of the new variant is the string
+/// `Grammar:<Type>`; the other variants are stored exactly as before (a plain name), so a graph stored earlier reads as before. `Serialize` / `Deserialize` are written by hand for this
+/// (the derive would store `{"Grammar":"NounPhrase"}`); `GrammarConstituent` stays to read graphs stored before.
+#[derive(Debug, Clone, PartialEq)]
 pub enum TextNodeType {
     Document,
     Section,
@@ -2609,8 +2614,96 @@ pub enum TextNodeType {
     GrammarVerb,
     GrammarModifier,
     /// 2026-12-17: one node of a sentence's grammar tree (clause, phrase, word, mark ...). Its grammar type, span and text are properties; its parent contains it.
+    /// Kept for graphs stored before 2026-12-25; a tree node is now typed by its own grammar type (`Grammar(..)`).
+    GrammarConstituent,
+    /// 2026-12-25 (W1-T T1): a grammar node typed by its own grammar type. Stored as `Grammar:<Type>`; a name this build does not declare reads back as `Grammar:Unknown`
+    /// (the node's `grammar_type` property keeps the name).
+    Grammar(GrammarNodeType),
+    InferredConcept,
+}
+
+/// the variants of `TextNodeType` by name, for its hand-written `Serialize` / `Deserialize` (stored as a plain string, as the derive stored them)
+#[derive(Serialize, Deserialize, Clone, Copy)]
+enum TextNodeTypeName {
+    Document,
+    Section,
+    Paragraph,
+    Sentence,
+    Entity,
+    Topic,
+    Keyword,
+    Reference,
+    Chunk,
+    ModalityReference,
+    TrueTextSpan,
+    FileReference,
+    ChunkReference,
+    SupplementarySection,
+    GrammarSubject,
+    GrammarObject,
+    GrammarVerb,
+    GrammarModifier,
     GrammarConstituent,
     InferredConcept,
+}
+
+impl TextNodeType {
+    /// (W1-T T1) the name a node type is stored under: `Document`, `Sentence`, ... or `Grammar:<Type>`
+    fn stored_name(&self) -> String {
+        match self {
+            TextNodeType::Grammar(t) => format!("Grammar:{t:?}"),
+            other => format!("{other:?}"),
+        }
+    }
+}
+
+impl Serialize for TextNodeType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.stored_name())
+    }
+}
+
+impl<'de> Deserialize<'de> for TextNodeType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        match name.strip_prefix("Grammar:") {
+            // a grammar type this build does not declare stays readable as a grammar node of unknown type (its `grammar_type` property keeps the name); nothing is dropped
+            Some(declared) => Ok(TextNodeType::Grammar(grammar_type_by_name(declared).unwrap_or_default())),
+            None => {
+                let named = TextNodeTypeName::deserialize(serde_json::Value::String(name)).map_err(|e| serde::de::Error::custom(e))?;
+                Ok(match named {
+                    TextNodeTypeName::Document => TextNodeType::Document,
+                    TextNodeTypeName::Section => TextNodeType::Section,
+                    TextNodeTypeName::Paragraph => TextNodeType::Paragraph,
+                    TextNodeTypeName::Sentence => TextNodeType::Sentence,
+                    TextNodeTypeName::Entity => TextNodeType::Entity,
+                    TextNodeTypeName::Topic => TextNodeType::Topic,
+                    TextNodeTypeName::Keyword => TextNodeType::Keyword,
+                    TextNodeTypeName::Reference => TextNodeType::Reference,
+                    TextNodeTypeName::Chunk => TextNodeType::Chunk,
+                    TextNodeTypeName::ModalityReference => TextNodeType::ModalityReference,
+                    TextNodeTypeName::TrueTextSpan => TextNodeType::TrueTextSpan,
+                    TextNodeTypeName::FileReference => TextNodeType::FileReference,
+                    TextNodeTypeName::ChunkReference => TextNodeType::ChunkReference,
+                    TextNodeTypeName::SupplementarySection => TextNodeType::SupplementarySection,
+                    TextNodeTypeName::GrammarSubject => TextNodeType::GrammarSubject,
+                    TextNodeTypeName::GrammarObject => TextNodeType::GrammarObject,
+                    TextNodeTypeName::GrammarVerb => TextNodeType::GrammarVerb,
+                    TextNodeTypeName::GrammarModifier => TextNodeType::GrammarModifier,
+                    TextNodeTypeName::GrammarConstituent => TextNodeType::GrammarConstituent,
+                    TextNodeTypeName::InferredConcept => TextNodeType::InferredConcept,
+                })
+            }
+        }
+    }
+}
+
+/// 2026-12-25 (master prompt 0.14, W1-T T3): what a grammar span is filed under in a sentence. A span the extraction states offsets for is ONE node by those offsets (`At`); a span named by
+/// text only, with no stated offsets to tell it by, is filed by its text (`Text`), as every span was before.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SpanKey {
+    At(usize, usize),
+    Text(String),
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -9671,9 +9764,17 @@ RESPOND ONLY WITH JSON."#,
                 edge_id += 1;
 
                 // Intra-sentence grammar relationships: from_text/to_text
-                // are raw spans, not node ids — dedup per-sentence by exact
-                // text so a repeated phrase reuses one node.
-                let mut span_ids: HashMap<String, u64> = HashMap::new();
+                // are raw spans, not node ids — dedup per-sentence so a
+                // repeated span reuses one node (by its offsets where they
+                // are stated, 2026-12-25; by exact text otherwise).
+                // 2026-12-25 (master prompt 0.14, W1-T T3): a span is ONE node by its OFFSETS, and the node carries them. It was filed, and so merged, by text: two spans with the same text
+                // in one sentence were one node, and none of these nodes carried a position. A relation names its spans by text only, so a span is looked up among the sentence's grammar nodes
+                // (they state offsets): one with that text → filed by its offsets; several, or none stating offsets → the text stays the key and the node says so (`span_note`). Nothing is guessed.
+                let mut sentence_grammar: Vec<&GrammarNode> = Vec::new();
+                for g in &sentence.grammar_nodes {
+                    Self::grammar_nodes_in_order(g, &mut sentence_grammar);
+                }
+                let mut span_ids: HashMap<SpanKey, u64> = HashMap::new();
                 for rel in &sentence.grammar_relationships {
                     // 2026-12-18 (ZCode): a relation whose type this crate does not declare used to be dropped here. The relation is real data (two spans the extraction tied with a
                     // verb), so it is KEPT as `RelatesTo` carrying the proposed name, marked unjudged and listed for review; the enrichment pass (`EnrichGraph`) asks a judge for its type.
@@ -9685,47 +9786,16 @@ RESPOND ONLY WITH JSON."#,
                         }
                     };
 
-                    let from_id = *span_ids.entry(rel.from_text.clone()).or_insert_with(|| {
-                        let id = node_id;
-                        node_id += 1;
-                        nodes.push(Self::text_new_node(
-                            id,
-                            TextNodeType::GrammarSubject,
-                            rel.from_text.clone(),
-                            None,
-                            HashMap::new(),
-                        ));
-                        edges.push(Self::text_new_edge(
-                            edge_id,
-                            sentence_node_id,
-                            id,
-                            TextEdgeType::Contains,
-                            1.0,
-                        ));
-                        edge_id += 1;
-                        id
-                    });
-
-                    let to_id = *span_ids.entry(rel.to_text.clone()).or_insert_with(|| {
-                        let id = node_id;
-                        node_id += 1;
-                        nodes.push(Self::text_new_node(
-                            id,
-                            TextNodeType::GrammarObject,
-                            rel.to_text.clone(),
-                            None,
-                            HashMap::new(),
-                        ));
-                        edges.push(Self::text_new_edge(
-                            edge_id,
-                            sentence_node_id,
-                            id,
-                            TextEdgeType::Contains,
-                            1.0,
-                        ));
-                        edge_id += 1;
-                        id
-                    });
+                    // (W1-T T3) each end is filed by its span. The format declares `from_text` as "subject or source concept" and `to_text` as "object or target concept": that is the node's type
+                    // while only a relation has typed it; a sentence slot or the grammar tree that types the same span states what it IS, and then that is its type.
+                    let (from_key, from_note, from_found) = Self::look_up_span(&rel.from_text, &sentence_grammar);
+                    let from_type = from_found.map(|g| format!("{:?}", g.node_type));
+                    let from_id = Self::span_node(&from_key, TextNodeType::GrammarSubject, &rel.from_text, from_note, from_type.as_deref(), "relation end", sentence_node_id, SpanReuse::Plain, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                    Self::add_to_node_list(&mut nodes, from_id, "relation_ends", "from (subject or source concept)");
+                    let (to_key, to_note, to_found) = Self::look_up_span(&rel.to_text, &sentence_grammar);
+                    let to_type = to_found.map(|g| format!("{:?}", g.node_type));
+                    let to_id = Self::span_node(&to_key, TextNodeType::GrammarObject, &rel.to_text, to_note, to_type.as_deref(), "relation end", sentence_node_id, SpanReuse::Plain, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                    Self::add_to_node_list(&mut nodes, to_id, "relation_ends", "to (object or target concept)");
 
                     let mut props = HashMap::new();
                     props.insert("verb".to_string(), serde_json::json!(rel.verb));
@@ -9747,62 +9817,92 @@ RESPOND ONLY WITH JSON."#,
 
                 // GRAMMAR STRUCTURE (guide: SubjectNode / VerbNode / ObjectNode / ModifierNode; SubjectOf / ObjectOf / ModifiedBy). The grammar
                 // extraction parsed the verb and every modifier (with what it modifies) into `sentence.grammar_nodes`, but only the subject and
-                // object ever became graph nodes (through the relationship loop above). Reuses that loop's nodes by text; adds the verb and the
-                // modifiers; the structural edges are the parse itself (not judged): subject → verb, object → verb, and a ModifiedBy edge only
-                // where the extraction STATED what the modifier modifies.
+                // object ever became graph nodes (through the relationship loop above). Every grammar span is filed by `span_node` (by its
+                // offsets where the extraction states them, W1-T T3), so a relation's end, a sentence slot and a tree constituent that are
+                // the same span are ONE node; the structural edges are the parse itself (not judged): subject → verb, object → verb, a
+                // ModifiedBy edge where the extraction STATED what the modifier modifies, and (W1-T T4, 2026-12-25) from the tree where the
+                // parse places a modifier inside the node it modifies.
                 {
-                    let mut ensure = |text: &str, ntype: TextNodeType, nodes: &mut Vec<TextGraphNode>, edges: &mut Vec<TextGraphEdge>, node_id: &mut u64, edge_id: &mut u64, span_ids: &mut HashMap<String, u64>| -> u64 {
-                        if let Some(id) = span_ids.get(text) { return *id; }
-                        let id = *node_id;
-                        *node_id += 1;
-                        nodes.push(Self::text_new_node(id, ntype, text.to_string(), None, HashMap::new()));
-                        edges.push(Self::text_new_edge(*edge_id, sentence_node_id, id, TextEdgeType::Contains, 1.0));
-                        *edge_id += 1;
-                        span_ids.insert(text.to_string(), id);
-                        id
-                    };
                     let (mut subj, mut verb, mut obj): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
                     // (2026-12-19; operator: nothing limiting per modality) the slots were looked for among TOP-LEVEL leaves only. When the extraction returns its tree under a
                     // `Sentence` root there are no such leaves, so for that sentence no SubjectOf / ObjectOf / ModifiedBy edge was ever made. The slots are read among the
                     // direct children of a `Sentence` root too (the sentence's own parts, as the tree states them). A part made a typed node here is not made a second
-                    // time as a constituent in the tree below.
+                    // time as a constituent in the tree below (it is the same span, so it is the same node).
                     let is_slot = |t: &GrammarNodeType| matches!(t, GrammarNodeType::Subject | GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb | GrammarNodeType::DirectObject);
+                    // (2026-12-25, W1-T T3) every direct child of the `Sentence` root is read as a slot, a leaf or not (a `Subject` that is itself a phrase is the sentence's subject as much as a leaf
+                    // is); only a LEAF can be a modifier here.
                     let mut parts: Vec<(&GrammarNode, bool)> = Vec::new();   // (the node, is it a direct child of a `Sentence` root?)
                     for g in &sentence.grammar_nodes {
                         if g.children.is_empty() && !g.text.trim().is_empty() { parts.push((g, false)); }
-                        if matches!(g.node_type, GrammarNodeType::Sentence) { parts.extend(g.children.iter().filter(|c| c.children.is_empty() && !c.text.trim().is_empty()).map(|c| (c, true))); }
+                        if matches!(g.node_type, GrammarNodeType::Sentence) { parts.extend(g.children.iter().filter(|c| !c.text.trim().is_empty()).map(|c| (c, true))); }
                     }
+                    // (W1-T T3) the graph node of a grammar node, by the grammar node's own address: the slots, the tree and the modifiers never make one grammar node twice
+                    let mut node_of: HashMap<usize, u64> = HashMap::new();
+                    let address = |g: &GrammarNode| g as *const GrammarNode as usize;
                     for (g, _) in &parts {
                         match g.node_type {
-                            GrammarNodeType::Subject => { subj = Some(ensure(&g.text, TextNodeType::GrammarSubject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
-                            GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb => {
-                                if verb.is_none() { verb = Some(ensure(&g.text, TextNodeType::GrammarVerb, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
+                            GrammarNodeType::Subject => {
+                                let id = Self::role_node(g, TextNodeType::GrammarSubject, "grammar slot", sentence_node_id, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                                node_of.insert(address(g), id);
+                                subj = Some(id);
                             }
-                            GrammarNodeType::DirectObject => { obj = Some(ensure(&g.text, TextNodeType::GrammarObject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
+                            GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb => {
+                                if verb.is_none() {
+                                    let id = Self::role_node(g, TextNodeType::GrammarVerb, "grammar slot", sentence_node_id, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                                    node_of.insert(address(g), id);
+                                    verb = Some(id);
+                                }
+                            }
+                            GrammarNodeType::DirectObject => {
+                                let id = Self::role_node(g, TextNodeType::GrammarObject, "grammar slot", sentence_node_id, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                                node_of.insert(address(g), id);
+                                obj = Some(id);
+                            }
                             _ => {}
                         }
                     }
                     // 2026-12-17: GRAMMAR TREES. Only top-level slot nodes used to become graph nodes, so a tree's clauses, phrases and words (and their types) never reached the graph. Every constituent is a node, contained by its parent,
                     // the top ones by the sentence. A `Sentence` root is the sentence node itself, so only its parts are added.
+                    // 2026-12-25 (W1-T T1): a constituent is typed by its OWN grammar type (`Grammar:NounPhrase` ...), not as one `GrammarConstituent` type for all; its type, span and text stay properties as before.
                     {
-                        let mut stack: Vec<(u64, &GrammarNode)> = Vec::new();
+                        // (the container's node, the container's grammar node, the constituent)
+                        let mut stack: Vec<(u64, &GrammarNode, &GrammarNode)> = Vec::new();
                         for g in sentence.grammar_nodes.iter().filter(|g| !g.children.is_empty() || matches!(g.node_type, GrammarNodeType::Sentence)) {
                             // (2026-12-19) a leaf child of the `Sentence` root that is made a typed node (a slot; or a modifier the extraction states a target for) is not added again. The
                             // modifier loop runs after this block, so the rule it will apply is stated here too.
                             let states_target = |c: &GrammarNode| c.properties.subtype.as_deref().map(|t| matches!(t.trim().to_ascii_lowercase().as_str(), "subject" | "verb" | "object")).unwrap_or(false);
-                            if matches!(g.node_type, GrammarNodeType::Sentence) { stack.extend(g.children.iter().rev().filter(|c| !c.children.is_empty() || !(is_slot(&c.node_type) || states_target(c))).map(|c| (sentence_node_id, c))); } else { stack.push((sentence_node_id, g)); }
+                            if matches!(g.node_type, GrammarNodeType::Sentence) {
+                                stack.extend(g.children.iter().rev().filter(|c| !c.children.is_empty() || !(is_slot(&c.node_type) || states_target(c))).map(|c| (sentence_node_id, g, c)));
+                            } else {
+                                stack.push((sentence_node_id, g, g));
+                            }
                         }
-                        while let Some((parent, g)) = stack.pop() {
-                            let id = node_id; node_id += 1;
-                            let mut props = HashMap::new();
-                            props.insert("grammar_type".to_string(), serde_json::json!(format!("{:?}", g.node_type)));
-                            props.insert("span_start".to_string(), serde_json::json!(g.position.start_offset));
-                            props.insert("span_end".to_string(), serde_json::json!(g.position.end_offset));
-                            if let Some(p) = &g.properties.proposed_type { props.insert("proposed_type".to_string(), serde_json::json!(p)); }
-                            nodes.push(Self::text_new_node(id, TextNodeType::GrammarConstituent, g.text.clone(), None, props));
-                            edges.push(Self::text_new_edge(edge_id, parent, id, TextEdgeType::Contains, 1.0));
-                            edge_id += 1;
-                            stack.extend(g.children.iter().rev().map(|c| (id, c)));
+                        while let Some((parent, parent_grammar, g)) = stack.pop() {
+                            let grammar_type = format!("{:?}", g.node_type);
+                            // (W1-T T3) a grammar node that already has a node IS that node: a slot made above (the same grammar node), or a span with stated offsets that a relation's end filed.
+                            // The tree types it (a relation's end only) and hangs the span's children under it. A span with no stated offsets is a new node every time (two words with the
+                            // same text are two nodes, as the tree has them).
+                            let id = match node_of.get(&address(g)).copied() {
+                                Some(id) => id,
+                                None => {
+                                    let reuse = if Self::grammar_span(g).is_some() { SpanReuse::Link } else { SpanReuse::Never };
+                                    Self::span_node(&Self::grammar_key(g), TextNodeType::Grammar(g.node_type.clone()), &g.text, None, Some(grammar_type.as_str()), "grammar tree", parent, reuse, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)
+                                }
+                            };
+                            node_of.insert(address(g), id);
+                            if let Some(p) = &g.properties.proposed_type { Self::add_node_property(&mut nodes, id, "proposed_type", serde_json::json!(p)); }
+                            // 2026-12-25 (W1-T T4): the tree places a modifier-typed constituent INSIDE the node it modifies (a determiner or an adjective in a noun phrase, an adverb phrase in a verb
+                            // phrase, a relative clause in the noun phrase it attaches to): a `ModifiedBy` edge is drawn from the container to it. The types are read from THIS crate's own definitions
+                            // (grammar_type_modifies_container); the head of a phrase is not a modifier of it (grammar_head_of_container). This is a reading of the parse, not a judgement: the edge says
+                            // so (`basis`) and `judged` is null. Before, a ModifiedBy edge was made only where the extraction stated a target (subject / verb / object) for a modifier.
+                            if parent != sentence_node_id && parent != id && Self::grammar_type_modifies_container(&g.node_type) && !Self::grammar_head_of_container(&parent_grammar.node_type, &g.node_type) {
+                                let mut e = Self::text_new_edge(edge_id, parent, id, TextEdgeType::ModifiedBy, 1.0);
+                                e.properties.insert("basis".to_string(), serde_json::json!("the parse places this modifier inside the node it modifies"));
+                                e.properties.insert("judged".to_string(), serde_json::Value::Null);
+                                edges.push(e);
+                                edge_id += 1;
+                            }
+                            stack.extend(g.children.iter().rev().map(|c| (id, g, c)));
                         }
                     }
                     if let (Some(a), Some(v)) = (subj, verb) {
@@ -9824,7 +9924,16 @@ RESPOND ONLY WITH JSON."#,
                         // (2026-12-19) a part of the tree becomes a modifier node only where the extraction STATED what it modifies; otherwise it stays what the tree says it is
                         // (a constituent with its own grammar type, built above). A top-level leaf is typed as a modifier as before.
                         if *in_tree && target.is_none() { continue; }
-                        let m = ensure(&g.text, TextNodeType::GrammarModifier, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                        let typed_by = if target.is_some() { "modifier with a stated target" } else { "other top-level leaf" };
+                        // (W1-T T3) a part that already has a node (a phrase the tree made) is that node; the stated target's ModifiedBy edge goes to it
+                        let m = match node_of.get(&address(g)).copied() {
+                            Some(id) => id,
+                            None => {
+                                let id = Self::role_node(g, TextNodeType::GrammarModifier, typed_by, sentence_node_id, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                                node_of.insert(address(g), id);
+                                id
+                            }
+                        };
                         if let Some(t) = target {
                             if t != m {
                                 edges.push(Self::text_new_edge(edge_id, t, m, TextEdgeType::ModifiedBy, 1.0));
@@ -10293,8 +10402,8 @@ RESPOND ONLY WITH JSON."#,
                             .nodes
                             .iter()
                             .filter(|n| {
-                                format!("{:?}", n.node_type).to_lowercase()
-                                    == type_str.to_lowercase()
+                                // (W1-T T1) the stored name: a tree constituent is `Grammar:<Type>`, so `grammar:relativeclause` is a query for them
+                                n.node_type.stored_name().to_lowercase() == type_str.to_lowercase()
                             })
                             .cloned()
                             .collect()
@@ -10399,7 +10508,7 @@ RESPOND ONLY WITH JSON."#,
         match hook_type {
             ZSEIHookType::OnInferRelationships | ZSEIHookType::OnGraphCreated => {
                 // every node is offered, in overlapping windows sized to the reading model (shared/semantic_relations.rs)
-                let shown: Vec<(u64, String, String)> = graph.nodes.iter().map(|n| (n.node_id, format!("{:?}", n.node_type), n.content.clone())).collect();
+                let shown: Vec<(u64, String, String)> = graph.nodes.iter().map(|n| (n.node_id, n.node_type.stored_name(), n.content.clone())).collect();
                 for (a, b) in semantic_relations::windows_for(&shown.iter().map(|n| n.2.len()).collect::<Vec<usize>>()) {
                     let window = &shown[a..b];
                     nodes_processed += window.len();
@@ -10788,6 +10897,248 @@ Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation":
         }
     }
 
+    /// 2026-12-25 (master prompt 0.14, W1-T T4): is a grammar type, by THIS crate's own definition of it (GRAMMAR_TYPE_DEFINITIONS), something that modifies the element it is placed in: a word,
+    /// phrase or clause that modifies, describes, specifies, limits or adds detail to another element, renames one, negates it, or is an aside? The types whose definition says two things (a
+    /// prepositional phrase "works as a modifier or complement"; a participle is "used in continuous tenses or as an adjective"; a comparative clause "completes a comparison"; an infinitive or
+    /// gerund phrase) and the complements (a predicative adjective "describes the subject", which is not the phrase it sits in) are NOT listed: a `ModifiedBy` edge to the container would claim
+    /// more than the definition states.
+    fn grammar_type_modifies_container(t: &GrammarNodeType) -> bool {
+        matches!(
+            t,
+            GrammarNodeType::Modifier
+                | GrammarNodeType::RelativeClause
+                | GrammarNodeType::AdverbialClause
+                | GrammarNodeType::ConditionalClause
+                | GrammarNodeType::ParentheticalClause
+                | GrammarNodeType::ClauseModifier
+                | GrammarNodeType::AdjectivePhrase
+                | GrammarNodeType::AdverbPhrase
+                | GrammarNodeType::ParticipialPhrase
+                | GrammarNodeType::AbsolutePhrase
+                | GrammarNodeType::AppositivePhrase
+                | GrammarNodeType::ParentheticalPhrase
+                | GrammarNodeType::Determiner
+                | GrammarNodeType::Article
+                | GrammarNodeType::Demonstrative
+                | GrammarNodeType::PossessiveDeterminer
+                | GrammarNodeType::Quantifier
+                | GrammarNodeType::Numeral
+                | GrammarNodeType::DistributiveDeterminer
+                | GrammarNodeType::NegativeDeterminer
+                | GrammarNodeType::Adjective
+                | GrammarNodeType::AttributiveAdjective
+                | GrammarNodeType::ComparativeAdjective
+                | GrammarNodeType::SuperlativeAdjective
+                | GrammarNodeType::Adverb
+                | GrammarNodeType::AdverbOfTime
+                | GrammarNodeType::AdverbOfPlace
+                | GrammarNodeType::AdverbOfManner
+                | GrammarNodeType::AdverbOfDegree
+                | GrammarNodeType::AdverbOfFrequency
+                | GrammarNodeType::SentenceAdverb
+                | GrammarNodeType::RelativeModifier
+                | GrammarNodeType::AdjectivalModifier
+                | GrammarNodeType::AdverbialModifier
+                | GrammarNodeType::NominalModifier
+                | GrammarNodeType::DeterminerModifier
+                | GrammarNodeType::PossessiveModifier
+                | GrammarNodeType::NumericModifier
+                | GrammarNodeType::QuantifierModifier
+                | GrammarNodeType::Apposition
+                | GrammarNodeType::Parenthetical
+                | GrammarNodeType::NegativeMarker
+        )
+    }
+
+    /// (W1-T T4) a modifier-typed constituent that is the HEAD of the node containing it, not a modifier of it: the same type nested (a phrase inside a phrase of the same kind), or the word
+    /// class a phrase type is the phrase of (an adjective in an adjective phrase, an adverb in an adverb phrase).
+    fn grammar_head_of_container(container: &GrammarNodeType, constituent: &GrammarNodeType) -> bool {
+        matches!(
+            (container, constituent),
+            (GrammarNodeType::RelativeClause, GrammarNodeType::RelativeClause)
+                | (GrammarNodeType::AdverbialClause, GrammarNodeType::AdverbialClause)
+                | (GrammarNodeType::ConditionalClause, GrammarNodeType::ConditionalClause)
+                | (GrammarNodeType::ParentheticalClause, GrammarNodeType::ParentheticalClause)
+                | (GrammarNodeType::AdjectivePhrase, GrammarNodeType::AdjectivePhrase)
+                | (GrammarNodeType::AdverbPhrase, GrammarNodeType::AdverbPhrase)
+                | (GrammarNodeType::ParticipialPhrase, GrammarNodeType::ParticipialPhrase)
+                | (GrammarNodeType::AbsolutePhrase, GrammarNodeType::AbsolutePhrase)
+                | (GrammarNodeType::AppositivePhrase, GrammarNodeType::AppositivePhrase)
+                | (GrammarNodeType::ParentheticalPhrase, GrammarNodeType::ParentheticalPhrase)
+                | (GrammarNodeType::AdjectivePhrase, GrammarNodeType::Adjective | GrammarNodeType::AttributiveAdjective | GrammarNodeType::ComparativeAdjective | GrammarNodeType::SuperlativeAdjective)
+                | (GrammarNodeType::AdverbPhrase, GrammarNodeType::Adverb | GrammarNodeType::AdverbOfTime | GrammarNodeType::AdverbOfPlace | GrammarNodeType::AdverbOfManner | GrammarNodeType::AdverbOfDegree | GrammarNodeType::AdverbOfFrequency | GrammarNodeType::SentenceAdverb)
+                | (GrammarNodeType::AppositivePhrase, GrammarNodeType::Apposition)
+                | (GrammarNodeType::ParentheticalPhrase | GrammarNodeType::ParentheticalClause, GrammarNodeType::Parenthetical)
+        )
+    }
+
+    /// (W1-T T3) how `span_node` treats a span that already has a node: never reuse it (a new node every time), reuse it and link the container to it, or reuse it with no new edge
+    #[derive(Clone, Copy, PartialEq)]
+    enum SpanReuse {
+        Never,
+        Link,
+        Plain,
+    }
+
+    /// (W1-T T3) the offsets a grammar node states, when it states any: `0, 0` is the default of a node the extraction gave no position
+    fn grammar_span(g: &GrammarNode) -> Option<(usize, usize)> {
+        let (s, e) = (g.position.start_offset, g.position.end_offset);
+        if s == 0 && e == 0 { None } else { Some((s, e)) }
+    }
+
+    /// (W1-T T3) a grammar node's span as it is filed: by its stated offsets, else by its text
+    fn grammar_key(g: &GrammarNode) -> SpanKey {
+        match Self::grammar_span(g) {
+            Some((s, e)) => SpanKey::At(s, e),
+            None => SpanKey::Text(g.text.trim().to_string()),
+        }
+    }
+
+    /// (W1-T T3) every grammar node of a tree, the root first and then its descendants in the tree's own order
+    fn grammar_nodes_in_order<'a>(g: &'a GrammarNode, out: &mut Vec<&'a GrammarNode>) {
+        out.push(g);
+        for c in &g.children {
+            Self::grammar_nodes_in_order(c, out);
+        }
+    }
+
+    /// (W1-T T3) where a span named by TEXT is in the sentence. One grammar node with that text states offsets → filed by them. Otherwise the text is the key and the note says why no
+    /// position is stated: the relation names it by an empty text; no grammar node has the text; the nodes with it state no offsets; or the text is at several stated spans and the
+    /// relation does not say which. Nothing is guessed.
+    fn look_up_span<'a>(text: &str, grammar: &[&'a GrammarNode]) -> (SpanKey, Option<String>, Option<&'a GrammarNode>) {
+        let wanted = text.trim();
+        if wanted.is_empty() {
+            return (SpanKey::Text(String::new()), Some("no position stated: the relation names this span by an empty text".to_string()), None);
+        }
+        let found: Vec<&'a GrammarNode> = grammar.iter().copied().filter(|g| g.text.trim() == wanted).collect();
+        let stated: Vec<&'a GrammarNode> = found.iter().copied().filter(|g| Self::grammar_span(g).is_some()).collect();
+        if stated.len() == 1 {
+            let one = stated[0];
+            return (SpanKey::At(one.position.start_offset, one.position.end_offset), None, Some(one));
+        }
+        let note = match (found.len(), stated.len()) {
+            (0, _) => format!("no position stated: no grammar node of the sentence has the text \"{wanted}\""),
+            (_, 0) => format!("no position stated: {} grammar node(s) of the sentence have this text and none states offsets", found.len()),
+            (several, _) => {
+                let spans = stated.iter().map(|g| format!("{}-{}", g.position.start_offset, g.position.end_offset)).collect::<Vec<_>>().join(", ");
+                format!("no position stated: this text is at {several} spans in the sentence's grammar ({spans}) and the relation does not say which")
+            }
+        };
+        (SpanKey::Text(wanted.to_string()), Some(note), None)
+    }
+
+    /// (W1-T T3) a property on a node that is not there yet (a value the span already has is kept)
+    fn add_node_property(nodes: &mut [TextGraphNode], id: u64, key: &str, value: Value) {
+        let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) else { return };
+        if !n.properties.contains_key(key) {
+            n.properties.insert(key.to_string(), value);
+        }
+    }
+
+    /// (W1-T T3) a value added to a list property of a node (the list is made when the node has none; a value already in it is not repeated)
+    fn add_to_node_list(nodes: &mut [TextGraphNode], id: u64, key: &str, value: &str) {
+        let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) else { return };
+        let mut list: Vec<String> = n.properties.get(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        if list.iter().any(|v| v == value) {
+            return;
+        }
+        list.push(value.to_string());
+        n.properties.insert(key.to_string(), serde_json::json!(list));
+    }
+
+    /// 2026-12-25 (master prompt 0.14, W1-T T3): the node a grammar span is filed under: the one already made for its key, else a new one contained by `container`. A NEW node carries the
+    /// span: its `position` and its `span_start` / `span_end` when the offsets are stated, else `span_note` (why no position is stated). A grammar node's own type is its `grammar_type`.
+    /// `typed_by` says what typed the node: a relation's end, a sentence slot the extraction states (subject / verb / object), the grammar tree, a modifier with a stated target. The slot's and
+    /// the tree's types are statements about the span itself, so where a node was first typed as a relation's end and a slot or the tree then types the same span, THAT is the node's type; the
+    /// relation end it is stays recorded (`relation_ends`), and a second grammar type for the span is kept beside the first (`also_typed`).
+    #[allow(clippy::too_many_arguments)]
+    fn span_node(
+        key: &SpanKey,
+        ntype: TextNodeType,
+        text: &str,
+        note: Option<String>,
+        grammar_type: Option<&str>,
+        typed_by: &'static str,
+        container: u64,
+        reuse: SpanReuse,
+        nodes: &mut Vec<TextGraphNode>,
+        edges: &mut Vec<TextGraphEdge>,
+        node_id: &mut u64,
+        edge_id: &mut u64,
+        span_ids: &mut HashMap<SpanKey, u64>,
+    ) -> u64 {
+        if reuse != SpanReuse::Never {
+            if let Some(id) = span_ids.get(key).copied() {
+                let typed_by_relation = nodes.iter().find(|n| n.node_id == id).map(|n| n.properties.get("typed_by").and_then(|v| v.as_str()) == Some("relation end")).unwrap_or(false);
+                if typed_by_relation && typed_by != "relation end" {
+                    if let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) {
+                        n.node_type = ntype;
+                        n.properties.insert("typed_by".to_string(), serde_json::json!(typed_by));
+                    }
+                }
+                if let Some(t) = grammar_type {
+                    let previous = nodes.iter().find(|n| n.node_id == id).and_then(|n| n.properties.get("grammar_type")).and_then(|v| v.as_str()).map(String::from);
+                    match previous.as_deref() {
+                        None => Self::add_node_property(nodes, id, "grammar_type", serde_json::json!(t)),
+                        Some(p) if p != t => Self::add_to_node_list(nodes, id, "also_typed", t),
+                        _ => {}
+                    }
+                }
+                if let Some(n) = note {
+                    Self::add_node_property(nodes, id, "span_note", serde_json::json!(n));
+                }
+                if reuse == SpanReuse::Link && container != id {
+                    edges.push(Self::text_new_edge(*edge_id, container, id, TextEdgeType::Contains, 1.0));
+                    *edge_id += 1;
+                }
+                return id;
+            }
+        }
+        let id = *node_id;
+        *node_id += 1;
+        let mut props: HashMap<String, Value> = HashMap::new();
+        let position = match key {
+            SpanKey::At(s, e) => {
+                props.insert("span_start".to_string(), serde_json::json!(s));
+                props.insert("span_end".to_string(), serde_json::json!(e));
+                Some(TextPosition { start_offset: *s, end_offset: *e, ..Default::default() })
+            }
+            SpanKey::Text(_) => None,
+        };
+        if let Some(n) = note {
+            props.insert("span_note".to_string(), serde_json::json!(n));
+        }
+        if let Some(t) = grammar_type {
+            props.insert("grammar_type".to_string(), serde_json::json!(t));
+        }
+        props.insert("typed_by".to_string(), serde_json::json!(typed_by));
+        nodes.push(Self::text_new_node(id, ntype, text.to_string(), position, props));
+        edges.push(Self::text_new_edge(*edge_id, container, id, TextEdgeType::Contains, 1.0));
+        *edge_id += 1;
+        if reuse != SpanReuse::Never {
+            span_ids.insert(key.clone(), id);
+        }
+        id
+    }
+
+    /// (W1-T T3) the node of a grammar node the extraction gives a place in the sentence (its subject, verb or object; a modifier): filed by its span, typed by that place, its own grammar
+    /// type kept as a property
+    #[allow(clippy::too_many_arguments)]
+    fn role_node(
+        g: &GrammarNode,
+        role: TextNodeType,
+        typed_by: &'static str,
+        sentence_node_id: u64,
+        nodes: &mut Vec<TextGraphNode>,
+        edges: &mut Vec<TextGraphEdge>,
+        node_id: &mut u64,
+        edge_id: &mut u64,
+        span_ids: &mut HashMap<SpanKey, u64>,
+    ) -> u64 {
+        let grammar_type = format!("{:?}", g.node_type);
+        Self::span_node(&Self::grammar_key(g), role, &g.text, None, Some(grammar_type.as_str()), typed_by, sentence_node_id, SpanReuse::Plain, nodes, edges, node_id, edge_id, span_ids)
+    }
+
     fn text_new_node(
         node_id: u64,
         node_type: TextNodeType,
@@ -10913,7 +11264,7 @@ Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation":
     fn node_to_core(node: &TextGraphNode) -> NodeCore {
         NodeCore {
             node_id: node.node_id,
-            node_type: format!("{:?}", node.node_type),
+            node_type: node.node_type.stored_name(),
             label: node.content.chars().take(60).collect(),
             content: node.content.clone(),
             provisional: node.provisional,
