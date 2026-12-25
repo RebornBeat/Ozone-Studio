@@ -1,0 +1,691 @@
+diff --git a/client/src/api/client.js b/client/src/api/client.js
+index a3a76d2..329ecc0 100644
+--- a/client/src/api/client.js
++++ b/client/src/api/client.js
+@@ -38,6 +38,17 @@ class BrowserFarmClient {
+     const client = this.getClient(serverId);
+     // Use a short timeout for health checks to prevent UI freezing
+     const { data } = await client.get("/health", { timeout: 5000 });
++    // /health is open (so "unreachable" and "wrong key" can be told apart); the key itself is proven here, on connection and on every poll
++    try {
++      await client.get("/auth/check", { timeout: 5000 });
++    } catch (err) {
++      if (err?.response?.status === 401) {
++        const e = new Error("Invalid API key");
++        e.code = "INVALID_KEY";
++        throw e;
++      }
++      if (err?.response?.status !== 404) throw err; // 404 = an older farm without key checking: treat as open
++    }
+     return data;
+   }
+ 
+@@ -331,14 +342,14 @@ class BrowserFarmClient {
+     const server = this.servers.get(serverId);
+     if (!server) return null;
+     const wsUrl = server.url.replace("http", "ws");
+-    return `${wsUrl}/profiles/${profileId}/stream`;
++    return `${wsUrl}/profiles/${profileId}/stream?api_key=${encodeURIComponent(server.apiKey || "")}`;
+   }
+ 
+   getControlUrl(serverId, profileId) {
+     const server = this.servers.get(serverId);
+     if (!server) return null;
+     const wsUrl = server.url.replace("http", "ws");
+-    return `${wsUrl}/profiles/${profileId}/control`;
++    return `${wsUrl}/profiles/${profileId}/control?api_key=${encodeURIComponent(server.apiKey || "")}`;
+   }
+ }
+ 
+diff --git a/client/src/components/ServerList.jsx b/client/src/components/ServerList.jsx
+index 84950a6..4ca10ed 100644
+--- a/client/src/components/ServerList.jsx
++++ b/client/src/components/ServerList.jsx
+@@ -19,7 +19,25 @@ function ServerList() {
+   // Note: We removed the local useEffect for loading servers.
+   // The Context Provider handles loading servers on app startup.
+ 
++  const [addError, setAddError] = useState("");
++
+   const addServer = async () => {
++    // Prove the key BEFORE saving: a wrong key is refused here, with a reason
++    setAddError("");
++    const probeId = `probe_${Date.now()}`;
++    apiClient.addServer(probeId, newServer.url, newServer.apiKey);
++    try {
++      await apiClient.getHealth(probeId);
++    } catch (err) {
++      setAddError(
++        err?.code === "INVALID_KEY"
++          ? "Invalid API key: the farm refused it."
++          : "Cannot reach the farm at that URL.",
++      );
++      return;
++    } finally {
++      apiClient.removeServer(probeId);
++    }
+     const server = {
+       id: `server_${Date.now()}`,
+       ...newServer,
+@@ -104,6 +122,9 @@ function ServerList() {
+                     )}
+                   </h3>
+                   <p className="text-sm text-dark-400">{server.url}</p>
++                  {health?.status === "invalid_key" && (
++                    <p className="text-sm text-error-500">Invalid API key: the farm refused it</p>
++                  )}
+                 </div>
+               </div>
+ 
+@@ -194,9 +215,16 @@ function ServerList() {
+               </div>
+             </div>
+ 
++            {addError && (
++              <p className="text-sm text-error-500 mt-4">{addError}</p>
++            )}
++
+             <div className="flex space-x-3 mt-6">
+               <button
+-                onClick={() => setShowAddModal(false)}
++                onClick={() => {
++                  setAddError("");
++                  setShowAddModal(false);
++                }}
+                 className="btn btn-secondary flex-1"
+               >
+                 Cancel
+diff --git a/client/src/context/ServerHealthContext.jsx b/client/src/context/ServerHealthContext.jsx
+index 4e3325d..5b50496 100644
+--- a/client/src/context/ServerHealthContext.jsx
++++ b/client/src/context/ServerHealthContext.jsx
+@@ -59,9 +59,9 @@ export const ServerHealthProvider = ({ children }) => {
+             ...data,
+           };
+         } catch (error) {
+-          // If error (timeout, network, 500), mark as offline
++          // A wrong key is not "offline": say so (the farm is reachable, it refused the key)
+           newHealthData[server.id] = {
+-            status: "offline",
++            status: error?.code === "INVALID_KEY" ? "invalid_key" : "offline",
+           };
+         }
+       }),
+diff --git a/server/src/script_runner.py b/server/src/script_runner.py
+index 1dd5246..689d7a0 100644
+--- a/server/src/script_runner.py
++++ b/server/src/script_runner.py
+@@ -8,6 +8,7 @@ from pathlib import Path
+ from typing import Dict, List, Optional
+ from playwright.async_api import BrowserContext
+ from .models import ProfileStatus, ProfileMode
++from .api_key import auth_headers, local_base_url
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -18,7 +19,7 @@ async def _get_shared_state(key: str):
+     """Helper to get state from the server's internal key-value store."""
+     try:
+         async with aiohttp.ClientSession() as session:
+-            async with session.get(f"http://localhost:8080/state/{key}") as resp:
++            async with session.get(f"{local_base_url()}/state/{key}", headers=auth_headers()) as resp:
+                 if resp.status == 200:
+                     return await resp.json()
+                 return {}
+@@ -30,7 +31,7 @@ async def _set_shared_state(key: str, value: dict):
+     """Helper to set state in the server's internal key-value store."""
+     try:
+         async with aiohttp.ClientSession() as session:
+-            async with session.post(f"http://localhost:8080/state/{key}", json=value) as resp:
++            async with session.post(f"{local_base_url()}/state/{key}", json=value, headers=auth_headers()) as resp:
+                 return await resp.json()
+     except Exception as e:
+         logger.error(f"Failed to set shared state: {e}")
+diff --git a/server/src/server.py b/server/src/server.py
+index d0fc94c..e1c484e 100644
+--- a/server/src/server.py
++++ b/server/src/server.py
+@@ -1,6 +1,7 @@
+ import asyncio
+ import logging
+ import argparse
++import os
+ import time
+ from pathlib import Path
+ from typing import Dict, List, Optional, Any
+@@ -21,6 +22,7 @@ from .context_manager import ContextManager
+ from .xvfb_manager import XvfbManager
+ from .vnc_handler import VNCHandler
+ from .utils import generate_api_key, get_memory_usage, get_cached_cpu_usage
++from .api_key import resolve_api_key, keys_match, set_current, KEY_MODES
+ 
+ # Database Imports
+ from .database import get_db, init_db, AsyncSessionLocal
+@@ -34,7 +36,10 @@ logging.basicConfig(
+ logger = logging.getLogger(__name__)
+ 
+ # Global state
+-API_KEY = generate_api_key()
++# The API key is resolved ONCE at startup (see api_key.py: keep / new / ephemeral) and checked on every endpoint and every websocket.
++API_KEY: Optional[str] = None
++KEY_SOURCE: Optional[str] = None
++KEY_PATH = None
+ START_TIME = time.time()
+ context_manager: Optional[ContextManager] = None
+ xvfb: Optional[XvfbManager] = None
+@@ -89,7 +94,16 @@ async def initialize_profile_task(profile_id: str, profile_pydantic: Profile, ac
+ @asynccontextmanager
+ async def lifespan(app: FastAPI):
+     """Startup and shutdown events"""
+-    global context_manager, xvfb, command_center_id
++    global context_manager, xvfb, command_center_id, API_KEY, KEY_SOURCE, KEY_PATH
++
++    # 0. The API key (before anything is served)
++    API_KEY, KEY_SOURCE, KEY_PATH = resolve_api_key(
++        os.environ.get("BROWSER_FARM_KEY_MODE", "keep"), os.environ.get("BROWSER_FARM_API_KEY"), os.environ.get("BROWSER_FARM_KEY_FILE")
++    )
++    set_current(API_KEY)   # profile scripts (in this process) present it when they call /state
++    logger.info(f"✓ API key ready (source: {KEY_SOURCE}" + (f", file: {KEY_PATH}" if KEY_PATH else "") + "); every endpoint and websocket requires it")
++    if os.environ.get("BROWSER_FARM_PRINT_KEY") == "1":
++        logger.info(f"  key: {API_KEY}")
+ 
+     # Startup
+     logger.info("Starting Browser Farm server...")
+@@ -129,7 +143,6 @@ async def lifespan(app: FastAPI):
+             logger.info(f"Restored Command Center reference: {command_center_id}")
+ 
+     logger.info(f"✓ Server running")
+-    logger.info(f"✓ API Key: {API_KEY}")
+ 
+     yield
+ 
+@@ -160,28 +173,45 @@ app.add_middleware(
+ 
+ 
+ def verify_api_key(x_api_key: Optional[str] = Header(None)):
+-    """Verify API key"""
+-    if x_api_key != API_KEY:
++    """Verify the API key sent in the X-API-Key header (constant-time). Used as Depends(verify_api_key) on every endpoint."""
++    if API_KEY is None:
++        raise HTTPException(status_code=503, detail="Server is still starting")
++    if not keys_match(x_api_key, API_KEY):
+         raise HTTPException(status_code=401, detail="Invalid API key")
+ 
+ 
++async def ws_authorized(websocket: WebSocket) -> bool:
++    """Websockets cannot send headers from a browser: the key comes in the URL (?api_key=...) or the X-API-Key header. Checked BEFORE the connection is accepted; a wrong or missing key is refused (close 1008)."""
++    supplied = websocket.query_params.get("api_key") or websocket.headers.get("x-api-key")
++    if API_KEY is not None and keys_match(supplied, API_KEY):
++        return True
++    await websocket.close(code=1008)
++    return False
++
++
++@app.get("/auth/check")
++async def auth_check(_=Depends(verify_api_key)):
++    """Clients call this (with their key) to prove the key is right: on connection and on every health poll. /health itself stays open so a client can tell 'unreachable' from 'wrong key'."""
++    return {"ok": True}
++
++
+ # ---------------------------------------------------------
+ # SHARED STATE ENDPOINTS (Inter-Profile Communication)
+ # ---------------------------------------------------------
+ 
+ @app.post("/state/{key}")
+-async def set_shared_state(key: str, value: Dict[Any, Any], _=verify_api_key):
++async def set_shared_state(key: str, value: Dict[Any, Any], _=Depends(verify_api_key)):
+     """Set a value in the shared state"""
+     shared_state_data[key] = value
+     return {"status": "ok"}
+ 
+ @app.get("/state/{key}")
+-async def get_shared_state(key: str, _=verify_api_key):
++async def get_shared_state(key: str, _=Depends(verify_api_key)):
+     """Get a value from the shared state"""
+     return shared_state_data.get(key, {})
+ 
+ @app.delete("/state/{key}")
+-async def delete_shared_state(key: str, _=verify_api_key):
++async def delete_shared_state(key: str, _=Depends(verify_api_key)):
+     """Delete a value from the shared state"""
+     if key in shared_state_data:
+         del shared_state_data[key]
+@@ -211,14 +241,14 @@ async def health():
+ 
+ 
+ @app.post("/proxies")
+-async def register_proxy(proxy: ProxyConfig, _=verify_api_key):
++async def register_proxy(proxy: ProxyConfig, _=Depends(verify_api_key)):
+     """Register a proxy configuration"""
+     context_manager.register_proxy(proxy)
+     return {"status": "ok"}
+ 
+ 
+ @app.get("/profiles")
+-async def list_profiles(_=verify_api_key, db: AsyncSession = Depends(get_db)):
++async def list_profiles(_=Depends(verify_api_key), db: AsyncSession = Depends(get_db)):
+     """List all profiles with their status and metrics"""
+     result = await db.execute(select(DbProfile))
+     db_profiles = result.scalars().all()
+@@ -245,7 +275,7 @@ async def list_profiles(_=verify_api_key, db: AsyncSession = Depends(get_db)):
+ 
+ 
+ @app.post("/profiles")
+-async def create_profile(data: ProfileCreate, _=verify_api_key, db: AsyncSession = Depends(get_db)):
++async def create_profile(data: ProfileCreate, _=Depends(verify_api_key), db: AsyncSession = Depends(get_db)):
+     """Create a new profile"""
+     global command_center_id
+ 
+@@ -299,7 +329,7 @@ async def create_profile(data: ProfileCreate, _=verify_api_key, db: AsyncSession
+     return {"id": profile_id, "status": "created"}
+ 
+ @app.get("/profiles/{profile_id}")
+-async def get_profile(profile_id: str, _=verify_api_key, db: AsyncSession = Depends(get_db)):
++async def get_profile(profile_id: str, _=Depends(verify_api_key), db: AsyncSession = Depends(get_db)):
+     """Get detailed profile information"""
+     result = await db.execute(select(DbProfile).where(DbProfile.id == profile_id))
+     profile = result.scalar_one_or_none()
+@@ -342,7 +372,7 @@ async def start_profile(
+     profile_id: str,
+     accounts: Dict[str, dict],
+     background_tasks: BackgroundTasks,
+-    _=verify_api_key,
++    _=Depends(verify_api_key),
+     db: AsyncSession = Depends(get_db)
+ ):
+     """
+@@ -404,7 +434,7 @@ async def start_profile(
+ 
+ 
+ @app.post("/profiles/{profile_id}/pause")
+-async def pause_profile(profile_id: str, _=verify_api_key, db: AsyncSession = Depends(get_db)):
++async def pause_profile(profile_id: str, _=Depends(verify_api_key), db: AsyncSession = Depends(get_db)):
+     """Pause a profile"""
+     result = await db.execute(select(DbProfile).where(DbProfile.id == profile_id))
+     profile = result.scalar_one_or_none()
+@@ -421,7 +451,7 @@ async def pause_profile(profile_id: str, _=verify_api_key, db: AsyncSession = De
+ 
+ 
+ @app.post("/profiles/{profile_id}/stop")
+-async def stop_profile(profile_id: str, _=verify_api_key, db: AsyncSession = Depends(get_db)):
++async def stop_profile(profile_id: str, _=Depends(verify_api_key), db: AsyncSession = Depends(get_db)):
+     """Stop a profile"""
+     global command_center_id
+ 
+@@ -445,7 +475,7 @@ async def stop_profile(profile_id: str, _=verify_api_key, db: AsyncSession = Dep
+ 
+ 
+ @app.delete("/profiles/{profile_id}")
+-async def delete_profile(profile_id: str, _=verify_api_key, db: AsyncSession = Depends(get_db)):
++async def delete_profile(profile_id: str, _=Depends(verify_api_key), db: AsyncSession = Depends(get_db)):
+     """Delete a profile"""
+     global command_center_id
+ 
+@@ -476,7 +506,7 @@ async def delete_profile(profile_id: str, _=verify_api_key, db: AsyncSession = D
+ # ---------------------------------------------------------
+ 
+ @app.post("/profiles/{profile_id}/navigate")
+-async def navigate_profile(profile_id: str, url: str, _=verify_api_key):
++async def navigate_profile(profile_id: str, url: str, _=Depends(verify_api_key)):
+     """
+     Navigate the active page to a specific URL.
+     Used for Manual mode control.
+@@ -503,7 +533,7 @@ async def navigate_profile(profile_id: str, url: str, _=verify_api_key):
+ 
+ 
+ @app.post("/profiles/{profile_id}/refresh")
+-async def refresh_profile(profile_id: str, _=verify_api_key):
++async def refresh_profile(profile_id: str, _=Depends(verify_api_key)):
+     """Refresh the current page."""
+     if profile_id not in context_manager.contexts:
+         raise HTTPException(status_code=404, detail="Profile not running")
+@@ -520,7 +550,7 @@ async def refresh_profile(profile_id: str, _=verify_api_key):
+ 
+ 
+ @app.post("/profiles/{profile_id}/go_back")
+-async def go_back_profile(profile_id: str, _=verify_api_key):
++async def go_back_profile(profile_id: str, _=Depends(verify_api_key)):
+     """Go back in browser history."""
+     if profile_id not in context_manager.contexts:
+         raise HTTPException(status_code=404, detail="Profile not running")
+@@ -547,7 +577,7 @@ async def record_proxy_history(
+     account_id: str,
+     proxy_id: str,
+     website: str,
+-    _=verify_api_key,
++    _=Depends(verify_api_key),
+     db: AsyncSession = Depends(get_db)
+ ):
+     """
+@@ -589,7 +619,7 @@ async def record_proxy_history(
+ # ---------------------------------------------------------
+ 
+ @app.get("/profiles/{profile_id}/screen")
+-async def get_screen(profile_id: str, _=verify_api_key):
++async def get_screen(profile_id: str, _=Depends(verify_api_key)):
+     """Get live screenshot (with crash protection)"""
+     if profile_id not in context_manager.contexts:
+         raise HTTPException(status_code=404, detail="Profile not running")
+@@ -608,6 +638,8 @@ async def get_screen(profile_id: str, _=verify_api_key):
+ @app.websocket("/profiles/{profile_id}/stream")
+ async def stream_screen(websocket: WebSocket, profile_id: str):
+     """Stream live screenshots via WebSocket (with crash protection)"""
++    if not await ws_authorized(websocket):
++        return
+     await websocket.accept()
+ 
+     try:
+@@ -636,6 +668,8 @@ async def stream_screen(websocket: WebSocket, profile_id: str):
+ @app.websocket("/profiles/{profile_id}/control")
+ async def control_screen(websocket: WebSocket, profile_id: str):
+     """Control browser via WebSocket with system-level input."""
++    if not await ws_authorized(websocket):
++        return
+     await websocket.accept()
+ 
+     if profile_id not in context_manager.contexts:
+@@ -679,7 +713,7 @@ async def control_screen(websocket: WebSocket, profile_id: str):
+ 
+ 
+ @app.post("/profiles/{profile_id}/screenshot")
+-async def take_screenshot(profile_id: str, _=verify_api_key):
++async def take_screenshot(profile_id: str, _=Depends(verify_api_key)):
+     """Take and save screenshot"""
+     if profile_id not in context_manager.contexts:
+         raise HTTPException(status_code=404, detail="Profile not running")
+@@ -693,7 +727,7 @@ async def take_screenshot(profile_id: str, _=verify_api_key):
+ 
+ 
+ @app.get("/profiles/{profile_id}/screenshots")
+-async def list_screenshots(profile_id: str, _=verify_api_key):
++async def list_screenshots(profile_id: str, _=Depends(verify_api_key)):
+     """List all screenshots for profile"""
+     screenshot_dir = context_manager.data_dir / "screenshots"
+     files = sorted(screenshot_dir.glob(f"{profile_id}_*.png"), reverse=True)
+@@ -711,7 +745,7 @@ async def list_screenshots(profile_id: str, _=verify_api_key):
+ 
+ 
+ @app.get("/screenshots/{filename}")
+-async def get_screenshot(filename: str, _=verify_api_key):
++async def get_screenshot(filename: str, _=Depends(verify_api_key)):
+     """Get screenshot file"""
+     filepath = context_manager.data_dir / "screenshots" / filename
+ 
+@@ -722,7 +756,7 @@ async def get_screenshot(filename: str, _=verify_api_key):
+ 
+ 
+ @app.post("/profiles/{profile_id}/recording/start")
+-async def start_recording(profile_id: str, _=verify_api_key):
++async def start_recording(profile_id: str, _=Depends(verify_api_key)):
+     """Start video recording for a profile."""
+     if profile_id not in context_manager.contexts:
+         raise HTTPException(status_code=404, detail="Profile not running")
+@@ -734,7 +768,7 @@ async def start_recording(profile_id: str, _=verify_api_key):
+ 
+ 
+ @app.post("/profiles/{profile_id}/recording/stop")
+-async def stop_recording(profile_id: str, _=verify_api_key):
++async def stop_recording(profile_id: str, _=Depends(verify_api_key)):
+     """Stop video recording for a profile."""
+     if profile_id not in context_manager.recorders:
+         raise HTTPException(status_code=404, detail="Profile not found")
+@@ -743,7 +777,7 @@ async def stop_recording(profile_id: str, _=verify_api_key):
+ 
+ 
+ @app.get("/profiles/{profile_id}/recording/status")
+-async def get_recording_status(profile_id: str, _=verify_api_key):
++async def get_recording_status(profile_id: str, _=Depends(verify_api_key)):
+     """Get recording status for a profile."""
+     if profile_id not in context_manager.recorders:
+         return {"recording": False}
+@@ -751,7 +785,7 @@ async def get_recording_status(profile_id: str, _=verify_api_key):
+ 
+ 
+ @app.delete("/screenshots/{filename}")
+-async def delete_screenshot(filename: str, _=verify_api_key):
++async def delete_screenshot(filename: str, _=Depends(verify_api_key)):
+     """Delete a screenshot file."""
+     # Security: prevent path traversal
+     if "/" in filename or ".." in filename:
+@@ -763,7 +797,7 @@ async def delete_screenshot(filename: str, _=verify_api_key):
+ 
+ 
+ @app.delete("/videos/{profile_id}/{filename}")
+-async def delete_video(profile_id: str, filename: str, _=verify_api_key):
++async def delete_video(profile_id: str, filename: str, _=Depends(verify_api_key)):
+     """Delete a video file."""
+     if "/" in filename or ".." in filename:
+         raise HTTPException(status_code=400, detail="Invalid filename")
+@@ -774,14 +808,14 @@ async def delete_video(profile_id: str, filename: str, _=verify_api_key):
+ 
+ 
+ @app.get("/profiles/{profile_id}/videos")
+-async def list_videos(profile_id: str, _=verify_api_key):
++async def list_videos(profile_id: str, _=Depends(verify_api_key)):
+     """List all video recordings for a profile."""
+     videos = context_manager.get_profile_videos(profile_id)
+     return {"videos": videos}
+ 
+ 
+ @app.get("/videos/{profile_id}/{filename}")
+-async def get_video(profile_id: str, filename: str, _=verify_api_key):
++async def get_video(profile_id: str, filename: str, _=Depends(verify_api_key)):
+     """Serve a specific video file."""
+     if "/" in filename or ".." in filename:
+         raise HTTPException(status_code=400, detail="Invalid filename")
+@@ -795,7 +829,7 @@ async def get_video(profile_id: str, filename: str, _=verify_api_key):
+ 
+ 
+ @app.get("/profiles/{profile_id}/metrics")
+-async def get_metrics(profile_id: str, _=verify_api_key):
++async def get_metrics(profile_id: str, _=Depends(verify_api_key)):
+     """Get profile metrics"""
+     if profile_id not in context_manager.contexts:
+         raise HTTPException(status_code=404, detail="Profile not running")
+@@ -815,8 +849,19 @@ def main():
+     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")
+     parser.add_argument("--port", default=8080, type=int, help="Port to bind to")
+     parser.add_argument("--dev", action="store_true", help="Development mode")
++    parser.add_argument("--key-mode", choices=KEY_MODES, default=None, help="keep (default): reuse the stored key, create it the first time; new: make and store a fresh key now; ephemeral: a fresh key for this run only, nothing stored")
++    parser.add_argument("--key-file", default=None, help="where the key is kept (default ~/.browser-farm/api_key, mode 0600)")
++    parser.add_argument("--print-key", action="store_true", help="print the key in the startup log (off by default: a key does not belong in a log)")
+ 
+     args = parser.parse_args()
++    os.environ["BROWSER_FARM_PORT"] = str(args.port)   # in-process scripts reach /state on the port the server really uses
++    # the app module reads these when it starts (uvicorn imports it by name), so they travel as settings, not as the key itself
++    if args.key_mode:
++        os.environ["BROWSER_FARM_KEY_MODE"] = args.key_mode
++    if args.key_file:
++        os.environ["BROWSER_FARM_KEY_FILE"] = args.key_file
++    if args.print_key:
++        os.environ["BROWSER_FARM_PRINT_KEY"] = "1"
+ 
+     import uvicorn
+     uvicorn.run(
+--- /dev/null
++++ b/server/src/api_key.py
+@@ -0,0 +1,91 @@
++"""API key handling for the Browser Farm server: where the key comes from, how it is kept, how it is compared. Standard library only.
++
++Key mode (--key-mode, or env BROWSER_FARM_KEY_MODE):
++  keep       (default) reuse the key stored in the key file; create and store one the first time. A restart keeps the SAME key.
++  new        make a fresh key now and store it (replacing the old one): clients must be given the new key.
++  ephemeral  make a fresh key for this run only; nothing is stored (the behaviour before this module existed).
++An explicit key in env BROWSER_FARM_API_KEY always wins (and is never written anywhere by the server).
++Key file: --key-file / env BROWSER_FARM_KEY_FILE, default ~/.browser-farm/api_key, mode 0600, one line.
++"""
++import os
++import re
++import secrets
++import string
++from pathlib import Path
++from typing import Optional, Tuple
++
++KEY_MODES = ("keep", "new", "ephemeral")
++KEY_RE = re.compile(r"[A-Za-z0-9_-]{16,128}")
++
++
++def generate_key() -> str:
++    alphabet = string.ascii_letters + string.digits
++    return "bf_" + "".join(secrets.choice(alphabet) for _ in range(32))
++
++
++def default_key_file() -> Path:
++    return Path(os.environ.get("BROWSER_FARM_KEY_FILE") or (Path.home() / ".browser-farm" / "api_key"))
++
++
++def valid_key(k: Optional[str]) -> bool:
++    return bool(k) and bool(KEY_RE.fullmatch(k))
++
++
++def _write_private(path: Path, key: str) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".tmp")
++    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
++    with os.fdopen(fd, "w") as f:
++        f.write(key + "\n")
++    os.replace(tmp, path)
++    os.chmod(path, 0o600)
++
++
++def resolve_api_key(mode: str = "keep", env_key: Optional[str] = None, key_file: Optional[str] = None) -> Tuple[str, str, Optional[Path]]:
++    """(key, source, path). source: env | file | created | new | ephemeral. Raises ValueError for an unusable setting or a damaged key file (never silently replaces a key you did not ask to replace)."""
++    if mode not in KEY_MODES:
++        raise ValueError(f"key mode must be one of {KEY_MODES}, not {mode!r}")
++    if env_key:
++        if not valid_key(env_key):
++            raise ValueError("BROWSER_FARM_API_KEY must be 16-128 characters of letters, digits, _ or -")
++        return env_key, "env", None
++    path = Path(key_file) if key_file else default_key_file()
++    if mode == "ephemeral":
++        return generate_key(), "ephemeral", None
++    if mode == "keep" and path.exists():
++        k = path.read_text().strip()
++        if not valid_key(k):
++            raise ValueError(f"the key file {path} is damaged (not a valid key): fix it, delete it, or start with --key-mode new")
++        return k, "file", path
++    k = generate_key()
++    _write_private(path, k)
++    return k, ("new" if mode == "new" else "created"), path
++
++
++def keys_match(supplied: Optional[str], expected: Optional[str]) -> bool:
++    """Constant-time comparison; a missing key on either side never matches."""
++    if not supplied or not expected:
++        return False
++    return secrets.compare_digest(str(supplied).encode(), str(expected).encode())
++
++
++# ---- the running server's own key, for code inside the server process (profile scripts call the server's /state API over HTTP and must present it like any other client)
++_CURRENT = {"key": None}
++
++
++def set_current(key: Optional[str]) -> None:
++    _CURRENT["key"] = key
++
++
++def current() -> Optional[str]:
++    return _CURRENT["key"]
++
++
++def auth_headers() -> dict:
++    k = _CURRENT["key"]
++    return {"X-API-Key": k} if k else {}
++
++
++def local_base_url() -> str:
++    """Where in-process code reaches the server: BROWSER_FARM_PORT (set by main() from --port; default 8080)."""
++    return f"http://127.0.0.1:{os.environ.get('BROWSER_FARM_PORT') or '8080'}"
+--- /dev/null
++++ b/server/tests/test_api_key.py
+@@ -0,0 +1,90 @@
++"""Tests for the API key handling (src/api_key.py): standard library only.   python3 -B -I -m unittest discover -s server/tests -p 'test_api_key.py'   (run from the repo root)"""
++import importlib.util
++import os
++import stat
++import tempfile
++import unittest
++from pathlib import Path
++
++_spec = importlib.util.spec_from_file_location("api_key", str(Path(__file__).resolve().parents[1] / "src" / "api_key.py"))
++ak = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(ak)
++
++
++class KeyTests(unittest.TestCase):
++    def setUp(self):
++        self.d = tempfile.TemporaryDirectory()
++        self.f = str(Path(self.d.name) / "sub" / "api_key")
++
++    def tearDown(self):
++        self.d.cleanup()
++
++    def test_keep_creates_once_then_returns_the_same_key(self):
++        k1, s1, p = ak.resolve_api_key("keep", None, self.f)
++        k2, s2, _ = ak.resolve_api_key("keep", None, self.f)
++        self.assertEqual((s1, s2), ("created", "file"))
++        self.assertEqual(k1, k2)
++        self.assertTrue(ak.valid_key(k1) and k1.startswith("bf_") and len(k1) == 35)
++        self.assertEqual(stat.S_IMODE(os.stat(self.f).st_mode), 0o600)
++        self.assertEqual(Path(self.f).read_text().strip(), k1)
++
++    def test_new_replaces_the_stored_key(self):
++        k1, _, _ = ak.resolve_api_key("keep", None, self.f)
++        k2, s, _ = ak.resolve_api_key("new", None, self.f)
++        self.assertEqual(s, "new")
++        self.assertNotEqual(k1, k2)
++        self.assertEqual(ak.resolve_api_key("keep", None, self.f)[0], k2)
++
++    def test_ephemeral_stores_nothing_and_never_touches_the_file(self):
++        k1, _, _ = ak.resolve_api_key("keep", None, self.f)
++        k2, s, p = ak.resolve_api_key("ephemeral", None, self.f)
++        self.assertEqual((s, p), ("ephemeral", None))
++        self.assertNotEqual(k1, k2)
++        self.assertEqual(Path(self.f).read_text().strip(), k1)
++        self.assertNotEqual(ak.resolve_api_key("ephemeral", None, str(Path(self.d.name) / "none"))[0], ak.resolve_api_key("ephemeral", None, str(Path(self.d.name) / "none"))[0])
++        self.assertFalse((Path(self.d.name) / "none").exists())
++
++    def test_an_explicit_env_key_wins_and_is_validated_and_not_written(self):
++        k, s, p = ak.resolve_api_key("keep", "my-own-key-0123456789", self.f)
++        self.assertEqual((k, s, p), ("my-own-key-0123456789", "env", None))
++        self.assertFalse(Path(self.f).exists())
++        for bad in ("short", "has space in it 123456789", "x" * 200):
++            with self.assertRaises(ValueError):
++                ak.resolve_api_key("keep", bad, self.f)
++
++    def test_a_damaged_key_file_is_an_error_not_a_silent_replacement(self):
++        Path(self.f).parent.mkdir(parents=True)
++        Path(self.f).write_text("not a key !!\n")
++        with self.assertRaises(ValueError):
++            ak.resolve_api_key("keep", None, self.f)
++        self.assertEqual(Path(self.f).read_text(), "not a key !!\n")      # untouched
++        self.assertEqual(ak.resolve_api_key("new", None, self.f)[1], "new")  # replacing needs an explicit ask
++
++    def test_bad_modes_are_refused(self):
++        with self.assertRaises(ValueError):
++            ak.resolve_api_key("sometimes", None, self.f)
++
++    def test_comparison_is_exact_and_missing_never_matches(self):
++        self.assertTrue(ak.keys_match("bf_abc", "bf_abc"))
++        for a, b in (("bf_abc", "bf_abd"), ("", ""), (None, "x"), ("x", None), (None, None), ("bf_abc ", "bf_abc")):
++            self.assertFalse(ak.keys_match(a, b), (a, b))
++
++
++class InProcessTests(unittest.TestCase):
++    def test_scripts_inside_the_server_get_the_current_key_and_the_real_port(self):
++        ak.set_current(None)
++        self.assertEqual(ak.auth_headers(), {})
++        ak.set_current("bf_abcdefghijklmnopqrstuvwxyz012345")
++        self.assertEqual(ak.auth_headers(), {"X-API-Key": "bf_abcdefghijklmnopqrstuvwxyz012345"})
++        os.environ.pop("BROWSER_FARM_PORT", None)
++        self.assertEqual(ak.local_base_url(), "http://127.0.0.1:8080")
++        os.environ["BROWSER_FARM_PORT"] = "9099"
++        try:
++            self.assertEqual(ak.local_base_url(), "http://127.0.0.1:9099")
++        finally:
++            os.environ.pop("BROWSER_FARM_PORT", None)
++            ak.set_current(None)
++
++
++if __name__ == "__main__":
++    unittest.main()

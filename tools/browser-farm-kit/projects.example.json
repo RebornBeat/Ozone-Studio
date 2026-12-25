@@ -1,0 +1,16 @@
+{
+  "projects": {
+    "fx": {
+      "root": "/home/you/Projects/Ozone-Studio/fandom-x",
+      "bootstrap": "scripts/fx_bootstrap.py",
+      "root_var": "FX_ROOT",
+      "max_workers": 6
+    },
+    "demo": {
+      "root": "/home/you/Projects/another-project",
+      "bootstrap": "scripts/demo_bootstrap.py",
+      "root_var": "DEMO_ROOT",
+      "max_workers": 2
+    }
+  }
+}
