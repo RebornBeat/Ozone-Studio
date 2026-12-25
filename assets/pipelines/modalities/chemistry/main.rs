@@ -111,15 +111,21 @@ pub enum ChemistryAction {
     },
 
     /// Predict molecular properties
+    /// 2026-12-25 (master prompt 0.14, W1.3e): `judge` asks each computed value at `chemistry:computed_property` (default false: the values are returned and say they were not judged)
     PredictProperties {
         molecule: MoleculeData,
         properties: Vec<PropertyType>,
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Find substructure matches
+    /// 2026-12-25 (master prompt 0.14, W1.3e): `judge` asks each match at `chemistry:substructure_match`; the matches stay whatever the verdict
     FindSubstructure {
         molecule: MoleculeData,
-        pattern: String, // SMARTS pattern
+        pattern: String, // a pattern in SMILES syntax (SMARTS-only query syntax is refused by name; nothing is approximated)
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Compare molecular similarity
@@ -358,6 +364,10 @@ pub struct MoleculeAnalysis {
     /// 2026-12-16: stereocentres, double-bond stereo, tautomer sites, fragments, pharmacophore features (structure.rs); absent for formula-only input
     #[serde(default)]
     pub structure: Option<structure::StructureFeatures>,
+    /// 2026-12-25 (master prompt 0.14, W1.3e): every claim this analysis derives by rule, each with the judge's verdict when the call asked for the judge
+    /// (`AnalyzeMolecule`); empty when it did not, and the notes then say the claims were not judged
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claim_judgements: Vec<ClaimJudgement>,
     /// Computed properties
     pub properties: MolecularProperties,
     /// 2026-12-16: true only when the property calculations were run (a default 0 in `properties` is then a stated computation, not an absent one)
@@ -682,6 +692,10 @@ pub struct ReactionAnalysis {
     /// True when the element balance could actually be computed.
     #[serde(default)]
     pub balance_determined: bool,
+    /// 2026-12-25 (master prompt 0.14, W1.3e): the verdict on each claim the rules derived here (the nominated atom mapping as a whole and pair by pair, the
+    /// reaction class), each beside what it is about; the claims themselves are not changed by a verdict
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claim_judgements: Vec<ClaimJudgement>,
     #[serde(default)]
     pub notes: Vec<String>,
 }
@@ -818,12 +832,28 @@ pub struct PropertyPredictions {
     /// Requested properties that cannot be computed here, with the reason (never filled with defaults).
     #[serde(default)]
     pub unavailable: Vec<UnavailableProperty>,
+    /// 2026-12-25 (master prompt 0.14, W1.3e): the verdict on each computed value, when the call asks for the judge (`PredictProperties`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claim_judgements: Vec<ClaimJudgement>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct UnavailableProperty {
     pub property: PropertyType,
     pub reason: String,
+}
+
+/// 2026-12-25 (master prompt 0.14, W1.3e): the verdict on one claim a rule derived in an analysis action, kept in the result beside the list the claim is in (`of` names
+/// that list and `index` the item's place in it; a property names itself). The claim itself stays whatever the verdict. `judged` is None when no verdict came back.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ClaimJudgement {
+    pub of: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    pub site: String,
+    pub claim: String,
+    pub judged: Option<bool>,
+    pub judgement: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -840,6 +870,9 @@ pub struct SubstructureResult {
     pub pattern: String,
     pub matches: Vec<SubstructureMatch>,
     pub total_matches: usize,
+    /// 2026-12-25 (master prompt 0.14, W1.3e): the verdict on each match, when the call asks for the judge (`FindSubstructure`); the matches stay whatever the verdict
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claim_judgements: Vec<ClaimJudgement>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1203,13 +1236,13 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             ("AnalyzeReaction", ChemistryResult::Reaction(analysis))
         }
 
-        ChemistryAction::PredictProperties { molecule, properties } => {
-            let predictions = predict_properties(&molecule, &properties).await?;
+        ChemistryAction::PredictProperties { molecule, properties, judge } => {
+            let predictions = predict_properties(&molecule, &properties, judge).await?;
             ("PredictProperties", ChemistryResult::Properties(predictions))
         }
 
-        ChemistryAction::FindSubstructure { molecule, pattern } => {
-            let result = find_substructure(&molecule, &pattern).await?;
+        ChemistryAction::FindSubstructure { molecule, pattern, judge } => {
+            let result = find_substructure(&molecule, &pattern, judge).await?;
             ("FindSubstructure", ChemistryResult::Substructure(result))
         }
 
@@ -1401,6 +1434,7 @@ fn analysis_from_formula(
         } else {
             None
         },
+        claim_judgements: Vec::new(),
         notes,
     }
 }
@@ -1617,6 +1651,7 @@ fn analysis_from_parsed(
         ring_count,
         geometry,
         structure_3d_absent_reason,
+        claim_judgements: Vec::new(),
         notes,
     }
 }
@@ -1631,8 +1666,19 @@ async fn analyze_molecule(
     let id = format!("mol_{}", generate_graph_id());
     match load_molecule(molecule)? {
         Loaded::Mol(mut m, smiles) => {
-            judge_borderline_bonds(&mut m, judge).await;
-            Ok(analysis_from_parsed(&m, id, compute_properties, find_functional_groups, generate_3d, smiles))
+            let mut verdicts = judge_borderline_bonds(&mut m, judge).await;
+            let mut analysis = analysis_from_parsed(&m, id, compute_properties, find_functional_groups, generate_3d, smiles);
+            // 2026-12-25 (master prompt 0.14, W1.3e): the action judged one thing (a borderline bond) and returned every other claim its rules derive as settled. Now every
+            // claim is asked at the site the graph build asks it at, with the molecule beside it, and each verdict is kept beside its claim. Without the judge the claims
+            // stand and the notes say they were not judged.
+            if judge {
+                judge_molecule_claims(&mut analysis).await;
+            } else {
+                let derived = molecule_claims(&analysis).len();
+                if derived > 0 { analysis.notes.push(format!("{derived} claim(s) of this analysis are derived by rules and were NOT judged: the call did not ask for the judge")); }
+            }
+            analysis.claim_judgements.append(&mut verdicts);
+            Ok(analysis)
         }
         Loaded::Formula(counts, src) => Ok(analysis_from_formula(counts, src, id, generate_3d)),
     }
@@ -1642,7 +1688,9 @@ async fn analyze_molecule(
 /// cutoff is BORDERLINE and, when judging is asked, is judged "is there a covalent bond?" (strength-N yes/no; the elements, distance, radii
 /// sum and cutoff in the question). YES adds / keeps the bond, NO removes / leaves it out. Every borderline pair is reported in the notes
 /// (judged or not), so a rule decision near its edge is never presented as certain.
-async fn judge_borderline_bonds(m: &mut molparse::ParsedMol, judge_on: bool) {
+/// 2026-12-25 (master prompt 0.14, W1.3e): returns the verdict on each pair, kept beside the claim in the result's `claim_judgements`.
+async fn judge_borderline_bonds(m: &mut molparse::ParsedMol, judge_on: bool) -> Vec<ClaimJudgement> {
+    let mut verdicts: Vec<ClaimJudgement> = Vec::new();
     let pairs = std::mem::take(&mut m.borderline_bonds);
     for (a, b, d, cutoff) in pairs {
         let (ea, eb) = (m.atoms[a].element.clone(), m.atoms[b].element.clone());
@@ -1655,7 +1703,8 @@ async fn judge_borderline_bonds(m: &mut molparse::ParsedMol, judge_on: bool) {
             "In a molecular geometry, atom {a} ({ea}) and atom {b} ({eb}) are {d:.3} Å apart. The distance rule bonds atoms closer than the sum of \
              their covalent radii + 0.45 Å = {cutoff:.3} Å here, so this pair sits at the edge of the rule. Is there a COVALENT BOND between them?");
         let yes = judge::confirm(|p: String| model_call::ask("chemistry", "borderline_bond", p, 20), &q, true).await;
-        let _ = judge::verdict_record("chemistry:borderline_bond", "interatomic distance within 0.15 A of the covalent-radius cutoff", &q, yes);   // 2026-12-16: the verdict was never recorded
+        // 2026-12-16: the verdict was never recorded. 2026-12-25: it is kept beside the claim in the result as well (`claim_judgements`).
+        let record = judge::verdict_record("chemistry:borderline_bond", "interatomic distance within 0.15 A of the covalent-radius cutoff", &q, yes);
         match (yes, present) {
             (true, None) => {
                 if m.bond_dir.len() == m.bonds.len() && !m.bond_dir.is_empty() { m.bond_dir.push(None); } // keep the per-bond table aligned
@@ -1667,9 +1716,122 @@ async fn judge_borderline_bonds(m: &mut molparse::ParsedMol, judge_on: bool) {
             }
             _ => {}
         }
+        verdicts.push(ClaimJudgement { of: format!("bonds between atoms {a} and {b}"), index: None, site: "chemistry:borderline_bond".to_string(), claim: q, judged: Some(yes), judgement: record });
         m.notes.push(format!("borderline distance {ea}{a}–{eb}{b} = {d:.3} Å (rule cutoff {cutoff:.3} Å): judged {} (strength {})",
             if yes { "BONDED" } else { "NOT bonded" }, k_validation::configured_strength()));
     }
+    verdicts
+}
+
+/// 2026-12-25 (master prompt 0.14, W1.3e): the computed properties of a molecule analysis as the graph build states them: (name, value, unit, method). They are
+/// calculations with a stated method, not measurements. Empty when the properties were not computed.
+fn computed_property_items(molecule: &MoleculeAnalysis) -> Vec<(&'static str, Value, &'static str, &'static str)> {
+    let mut items: Vec<(&'static str, Value, &'static str, &'static str)> = Vec::new();
+    if !molecule.properties_computed { return items; }
+    let pr = &molecule.properties;
+    let note_has = |s: &str| molecule.notes.iter().any(|n| n.starts_with(s));
+    if let Some(v) = pr.log_p { items.push(("log_p", Value::from(v), "log10 (dimensionless)", "Wildman-Crippen atom contributions, typed by SMARTS (crippen.rs): a sum over atoms")); }
+    if let Some(v) = pr.molar_refractivity { items.push(("molar_refractivity", Value::from(v), "cm3/mol", "Wildman-Crippen atom contributions (crippen.rs): a sum over atoms")); }
+    if let Some(v) = pr.tpsa { items.push(("tpsa", Value::from(v), "angstrom^2", "Ertl 2000 polar-fragment table (molparse::tpsa): a sum over polar atoms")); }
+    if !note_has("h_bond_donors not computed") { items.push(("h_bond_donors", Value::from(pr.h_bond_donors), "count", "nitrogen / oxygen atoms bearing at least one hydrogen")); }
+    items.push(("h_bond_acceptors", Value::from(pr.h_bond_acceptors), "count", "all nitrogen and oxygen atoms"));
+    if !note_has("rotatable_bonds not computed") { items.push(("rotatable_bonds", Value::from(pr.rotatable_bonds), "count", "single non-ring bonds between non-terminal heavy atoms, from perceived bond orders")); }
+    items.push(("heavy_atom_count", Value::from(pr.heavy_atom_count), "count", "atoms that are not hydrogen"));
+    items.push(("total_charge", Value::from(pr.total_charge), "elementary charge", "sum of the formal charges"));
+    items
+}
+
+/// 2026-12-25 (master prompt 0.14, W1.3e): every claim an analysis derives by rule, in the order of the result: (the site it is asked at, where it is in the result,
+/// the claim, the claim's own atoms). What the input states (an element, a formal charge, a stated parity, an aromatic flag) is not a claim and is not listed.
+fn molecule_claims(a: &MoleculeAnalysis) -> Vec<(&'static str, String, String, Vec<usize>)> {
+    let mut c: Vec<(&'static str, String, String, Vec<usize>)> = Vec::new();
+    let list = |s: &str, i: usize| format!("{s}[{i}]");
+    let shown = |i: usize| a.atoms.get(i).map(|x| format!("{}{}", x.element, if x.formal_charge != 0 { format!("({:+})", x.formal_charge) } else { String::new() })).unwrap_or_default();
+    for (i, x) in a.functional_groups.iter().enumerate() {
+        c.push(("chemistry:functional_group", list("functional_groups", i), format!("Atoms {} of this molecule form the functional group {} (class {}; the library's definition is the SMARTS {})", x.atoms.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "), x.name, x.group_class, x.smarts), x.atoms.clone()));
+    }
+    for (name, value, unit, method) in computed_property_items(a) {
+        c.push(("chemistry:computed_property", format!("properties.{name}"), format!("The {name} of this molecule is {value} {unit}, calculated as: {method}"), Vec::new()));
+    }
+    for (i, ring) in a.rings.iter().enumerate() {
+        let contested = ring.atoms.iter().any(|&k| a.atoms.get(k).map(|x| x.formal_charge != 0 || matches!(x.element.as_str(), "S" | "Se" | "P" | "As")).unwrap_or(false));
+        c.push(("chemistry:ring_aromaticity", list("rings", i), format!("A ring of {} atoms ({}) in this molecule. A rule based on the Hückel 4n+2 count on the stated bonds says this ring is {}aromatic{}", ring.size, ring.atoms.iter().map(|&k| shown(k)).collect::<Vec<_>>().join(" "), if ring.is_aromatic { "" } else { "not " }, if contested { ", but the ring has a charged atom or an S / P / Se / As atom, where the rule leans on an assumption about its electrons" } else { "" }), ring.atoms.clone()));
+    }
+    for (i, x) in a.atoms.iter().enumerate() {
+        if !matches!(x.hybridization, Hybridization::Unspecified) {
+            let bonds = a.bonds.iter().filter(|b| b.atom1_id == i || b.atom2_id == i).map(|b| format!("{}{:?}", if b.is_aromatic { "aromatic " } else { "" }, b.bond_type)).collect::<Vec<_>>().join(", ");
+            c.push(("chemistry:hybridization", list("atoms", i), format!("Atom {} is {} by the perception rule on its stated bonds ({}{}){}.", shown(i), format!("{:?}", x.hybridization), bonds, if x.implicit_hydrogens > 0 { format!("; {} implicit H", x.implicit_hydrogens) } else { String::new() }, if bonds.is_empty() { " (an isolated atom: the rule names its hybridization from its element)" } else { "" }), vec![i]));
+        }
+        if a.hydrogens_resolved {
+            c.push(("chemistry:implicit_hydrogens", list("atoms", i), format!("Atom {} carries {} implicit hydrogen(s) by the valence rule on its stated bonds.", shown(i), x.implicit_hydrogens), vec![i]));
+        }
+    }
+    for (i, b) in a.bonds.iter().enumerate() {
+        if b.bond_order > 0.0 {
+            c.push(("chemistry:rotatable_bond", list("bonds", i), format!("The bond between atoms {} and {} is {}rotatable, by the definition (a single bond, not in a ring, between two non-terminal heavy atoms).", shown(b.atom1_id), shown(b.atom2_id), if b.is_rotatable { "" } else { "not " }), vec![b.atom1_id, b.atom2_id]));
+        }
+    }
+    if let Some(st) = &a.structure {
+        for (i, x) in st.stereocentres.iter().enumerate() {
+            c.push(("chemistry:stereocentre", list("structure.stereocentres", i), format!("This molecule has a stereocentre: tetrahedral {} atom {}: four constitutionally different substituents{}.", x.element, x.atom, x.stated_parity.as_ref().map(|p| format!("; the file states parity {p}")).unwrap_or_else(|| "; the file states no parity".into())), vec![x.atom]));
+        }
+        for (i, x) in st.resonance_sites.iter().enumerate() {
+            c.push(("chemistry:resonance_site", list("structure.resonance_sites", i), format!("This molecule has a resonance site: the pair on atom {} delocalises over atom {} = atom {} ({}).", x.donor, x.middle, x.acceptor, x.kind), vec![x.donor, x.middle, x.acceptor]));
+        }
+        if let Some(forms) = st.resonance_forms.as_ref() {
+            if let Some(listed) = forms["other_forms"].as_array() {
+                for (i, f) in listed.iter().enumerate() {
+                    c.push(("chemistry:resonance_form", format!("structure.resonance_forms.other_forms[{i}]"), format!("Under the stated convention ({}), this molecule has another resonance form beside the drawn one; the bonds and charges that differ from the drawn form: {f}.", forms["convention"].as_str().unwrap_or("")), Vec::new()));
+                }
+            }
+        }
+        for (i, x) in st.double_bond_stereo.iter().enumerate() {
+            c.push(("chemistry:stereo_double_bond", list("structure.double_bond_stereo", i), format!("This molecule has a stereo double bond: double bond {}={} with two different substituents on each end{}.", x.a, x.b, x.stated.as_ref().map(|s| format!("; the file states {s}")).unwrap_or_else(|| "; the file states no configuration".into())), vec![x.a, x.b]));
+        }
+        for (i, x) in st.tautomer_sites.iter().enumerate() {
+            c.push(("chemistry:tautomer_site", list("structure.tautomer_sites", i), format!("This molecule has a tautomer site: H on atom {} could shift to atom {} across atom {} ({}){}.", x.donor, x.acceptor, x.middle, x.kind, if x.degenerate == Some(true) { "; the move gives the same compound" } else { "" }), vec![x.donor, x.middle, x.acceptor]));
+        }
+        if st.fragments.len() > 1 {
+            for (i, x) in st.fragments.iter().enumerate() {
+                c.push(("chemistry:fragment", list("structure.fragments", i), format!("This record has several components. A component of {} atoms, net charge {:+}{}{}.", x.atoms.len(), x.net_charge, x.formula.as_ref().map(|f| format!(" ({f})")).unwrap_or_default(), if x.nominated_parent { " (nominated parent: the component with the most heavy atoms)" } else { "" }), x.atoms.clone()));
+            }
+        }
+        for (i, x) in st.features.iter().enumerate() {
+            c.push(("chemistry:pharmacophore_feature", list("structure.features", i), format!("This molecule has a pharmacophore feature: {} on atom(s) {:?}.", x.kind, x.atoms), x.atoms.clone()));
+        }
+        for (i, x) in st.smarts_groups.iter().enumerate() {
+            c.push(("chemistry:smarts_group", list("structure.smarts_groups", i), format!("The group {} is present: the library's SMARTS {} starts at atom(s) {} of this molecule.", x.name, x.smarts, x.anchors.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")), x.anchors.clone()));
+        }
+        if let Some(mx) = &st.maccs {
+            for key in &mx.computed {
+                let set = mx.bits.contains(key);
+                let how = match *key { 125 => "more than one ring whose atoms are all aromatic".to_string(), 166 => "more than one connected component".to_string(), _ => crate::maccs::MACCS.iter().find(|e| e.0 == *key).map(|e| format!("its SMARTS {}", e.1)).unwrap_or_else(|| "the published definition".to_string()) };
+                c.push(("chemistry:maccs_key", format!("structure.maccs (key {key})"), format!("MACCS key {key} of this molecule is {} ({how}).", if set { "SET" } else { "NOT set" }), Vec::new()));
+            }
+        }
+    }
+    c
+}
+
+/// 2026-12-25 (master prompt 0.14, W1.3e): every claim is asked at its site with the molecule beside it (the graph build's question), and the verdict is kept beside
+/// the claim in `claim_judgements`. A claim that got no verdict keeps `judged: None` (never an invented one).
+async fn judge_molecule_claims(a: &mut MoleculeAnalysis) {
+    let claims = molecule_claims(a);
+    let noms: Vec<judge::Nomination> = claims.iter().enumerate().map(|(i, (site, _, question, focus))| {
+        judge::Nomination { id: i as u64, site: *site, nominated_by: "a rule of this pipeline on the parsed structure".to_string(), question: format!("{question}.\n{}\nIs this claim correct for this molecule as stated?", molecule_context(a, focus)) }
+    }).collect();
+    let mut rows: Vec<ClaimJudgement> = claims.iter().map(|(site, of, question, _)| {
+        ClaimJudgement { of: of.clone(), index: None, site: site.to_string(), claim: question.clone(), judged: None, judgement: serde_json::json!({ "verdict": "none", "note": "no verdict came back; the claim is unchanged and says it was not judged" }) }
+    }).collect();
+    let ask = |site: &str, p: String| { let site = site.to_string(); async move { model_call::ask("chemistry", &site, p, 20).await } };
+    for (id, verdict, yes) in judge::judge_nominations(&noms, ask).await {
+        if let Some(row) = rows.get_mut(id as usize) { row.judged = Some(yes); row.judgement = verdict; }
+    }
+    let asked = rows.len();
+    let answered = rows.iter().filter(|r| r.judged.is_some()).count();
+    let refused = rows.iter().filter(|r| r.judged == Some(false)).count();
+    a.notes.push(format!("{asked} claim(s) derived by rules were each asked at their site with the molecule beside them: {answered} got a verdict, {refused} of those NO (each verdict is beside its claim in claim_judgements; the claims themselves are unchanged)"));
+    a.claim_judgements = rows;
 }
 
 fn element_counts_of(m: &MoleculeData) -> Result<(std::collections::BTreeMap<String, u32>, bool), String> {
@@ -1758,6 +1920,49 @@ fn balanced_equation(reaction: &ReactionData) -> Result<String, String> {
     Err(why)
 }
 
+/// 2026-12-25 (master prompt 0.14, W1.3e): the heavy-atom bonds of one atom in words ("C1 single, O2 double"), for the judges of an atom mapping and of the reaction class.
+fn bond_words(m: &molparse::ParsedMol, atom: usize) -> String {
+    m.bonds.iter().filter(|b| b.a == atom || b.b == atom).filter_map(|b| {
+        let j = if b.a == atom { b.b } else { b.a };
+        let e = m.atoms.get(j).map(|a| a.element.as_str()).unwrap_or("");
+        (e != "H").then(|| format!("{e}{j} {}", if b.aromatic { "aromatic".to_string() } else if (b.order - 1.0).abs() < 1e-6 { "single".to_string() } else if (b.order - 2.0).abs() < 1e-6 { "double".to_string() } else if (b.order - 3.0).abs() < 1e-6 { "triple".to_string() } else { format!("order {}", b.order) }))
+    }).collect::<Vec<_>>().join(", ")
+}
+
+/// 2026-12-25 (master prompt 0.14, W1.3e): the reaction centres in words, for the judge of the reaction class and for the result's reader: for each centre, the atom and
+/// its heavy-atom bonds on the reactant side and on the product side, under the mapping. `by_map` says the centres are atom-map numbers the reaction SMILES states;
+/// else they are 1-based positions in `mapping`.
+fn centre_words(reactants: &[molparse::ParsedMol], products: &[molparse::ParsedMol], mapping: &[AtomMapping], centres: &[usize], by_map: bool) -> Vec<String> {
+    let with_map = |side: &[molparse::ParsedMol], n: usize| -> Option<(usize, usize)> {
+        let want = format!("map:{n}");
+        side.iter().enumerate().find_map(|(s, m)| m.atoms.iter().position(|a| a.label.as_deref() == Some(want.as_str())).map(|i| (s, i)))
+    };
+    let show = |side: &[molparse::ParsedMol], species: usize, atom: usize| -> String {
+        let Some(m) = side.get(species) else { return "an atom of a species that is not a SMILES".to_string() };
+        let Some(a) = m.atoms.get(atom) else { return "no such atom".to_string() };
+        let found = bond_words(m, atom);
+        let bonds = if found.is_empty() { "none to a heavy atom".to_string() } else { found };
+        format!("{}{atom} with bonds [{bonds}]", a.element)
+    };
+    let mut out: Vec<String> = Vec::new();
+    for &c in centres {
+        let placed: Option<(usize, usize, usize, usize)> = if by_map {
+            match (with_map(reactants, c), with_map(products, c)) {
+                (Some((rs, ri)), Some((ps, pi))) => Some((rs, ri, ps, pi)),
+                (Some((rs, ri)), None) => { out.push(format!("atom-map {c}: {} on the reactant side, gone on the product side", show(reactants, rs, ri))); None }
+                (None, Some((ps, pi))) => { out.push(format!("atom-map {c}: new on the product side, {}", show(products, ps, pi))); None }
+                (None, None) => None,
+            }
+        } else {
+            mapping.get(c.checked_sub(1).unwrap_or(usize::MAX)).map(|x| (x.reactant_molecule, x.reactant_atom, x.product_molecule, x.product_atom))
+        };
+        if let Some((rs, ri, ps, pi)) = placed {
+            out.push(format!("{} on the reactant side; the same atom on the product side: {}", show(reactants, rs, ri), show(products, ps, pi)));
+        }
+    }
+    out
+}
+
 async fn analyze_reaction(
     reaction: &ReactionData,
     balance: bool,
@@ -1775,7 +1980,8 @@ async fn analyze_reaction(
     if compute_thermodynamics {
         notes.push("thermodynamics and kinetics not computed: need computed or experimental data".to_string());
     }
-    notes.push("reaction class is not computed".to_string());
+    // 2026-12-25 (master prompt 0.14, W1.3e): "reaction class is not computed" was written even when the judge then picked a class. The notes say what happened in each case.
+    let mut claim_judgements: Vec<ClaimJudgement> = Vec::new();
 
     let side = |list: &[MoleculeData]| -> Result<(std::collections::BTreeMap<String, u32>, bool), String> {
         let mut total: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
@@ -1830,15 +2036,19 @@ async fn analyze_reaction(
     };
     // 2026-12-16 (call site 185): atom mapping and reaction centres from the atom-map numbers the reaction SMILES STATES ([CH3:1]); none stated = none computed (a mapping by maximum common
     // substructure would be nominated and judged, never assumed). reaction_centers holds the MAP NUMBERS of the atoms whose set of bonds differs between the sides.
+    // 2026-12-25 (master prompt 0.14, W1.3e): whether the mapping is the input's (atom-map numbers the reaction SMILES states; never voted) or the rule's nomination (judged)
+    let (mut stated_maps, mut nominated) = (false, false);
+    let parsed = |list: &[MoleculeData]| -> Option<Vec<molparse::ParsedMol>> { list.iter().map(|m| match m { MoleculeData::SMILES(s) => molparse::parse_smiles(s).ok(), _ => None }).collect() };
     let (mut mapping, mut centres) = {
-        let parse = |list: &[MoleculeData]| -> Option<Vec<molparse::ParsedMol>> { list.iter().map(|m| match m { MoleculeData::SMILES(s) => molparse::parse_smiles(s).ok(), _ => None }).collect() };
+        let parse = parsed;
         match (parse(&reaction.reactants), parse(&reaction.products)) {
             (Some(r), Some(p)) => match structure::reaction_centres(&r, &p) {
-                Some((c, m)) => { notes.push("reaction centres are atom-map numbers of atoms whose bonds change, from the maps the reaction SMILES states".to_string()); (Some(m.into_iter().map(|(rm, ra, pm, pa)| AtomMapping { reactant_molecule: rm, reactant_atom: ra, product_molecule: pm, product_atom: pa }).collect::<Vec<_>>()), c.into_iter().map(|n| n as usize).collect::<Vec<usize>>()) }
+                Some((c, m)) => { stated_maps = true; notes.push("reaction centres are atom-map numbers of atoms whose bonds change, from the maps the reaction SMILES states".to_string()); (Some(m.into_iter().map(|(rm, ra, pm, pa)| AtomMapping { reactant_molecule: rm, reactant_atom: ra, product_molecule: pm, product_atom: pa }).collect::<Vec<_>>()), c.into_iter().map(|n| n as usize).collect::<Vec<usize>>()) }
                 None => match structure::mcs_mapping(&r, &p, 2000) {
                     Some(map) => {
+                        nominated = true;
                         let c = structure::centres_from_mapping(&r, &p, &map);
-                        notes.push("atom mapping NOMINATED by greedy common-substructure extension (call site 185): not proven maximal and NOT judged; reaction_centers are 1-based positions in atom_mapping, not atom-map numbers".to_string());
+                        notes.push("atom mapping NOMINATED by greedy common-substructure extension (call site 185): not proven maximal; judged only when the call asks for the judge (chemistry:mapping_review on the whole mapping, chemistry:mapping_pair on each pair); reaction_centers are 1-based positions in atom_mapping, not atom-map numbers".to_string());
                         (Some(map.into_iter().map(|(rm, ra, pm, pa)| AtomMapping { reactant_molecule: rm, reactant_atom: ra, product_molecule: pm, product_atom: pa }).collect::<Vec<_>>()), c)
                     }
                     None => { notes.push("atom mapping and reaction centres not computed: the reaction states no atom-map numbers and no common substructure was found".to_string()); (None, vec![]) }
@@ -1848,7 +2058,7 @@ async fn analyze_reaction(
         }
     };
     // 2026-12-16: the nominated mapping goes to its judge when judging is asked. NO withdraws it (the proposal stays readable in the notes); a mapping the input states is never put to a vote.
-    if judge_on && notes.iter().any(|n| n.starts_with("atom mapping NOMINATED")) {
+    if judge_on && nominated {
         if let Some(map) = &mapping {
             let element = |list: &[MoleculeData], mol: usize, atom: usize| -> String {
                 match list.get(mol) { Some(MoleculeData::SMILES(s)) => molparse::parse_smiles(s).ok().and_then(|m| m.atoms.get(atom).map(|a| a.element.clone())).unwrap_or_else(|| "?".into()), _ => "?".into() }
@@ -1856,26 +2066,50 @@ async fn analyze_reaction(
             let pairs: Vec<String> = map.iter().map(|x| format!("{}[{}] {} -> {}[{}] {}", x.reactant_molecule, x.reactant_atom, element(&reaction.reactants, x.reactant_molecule, x.reactant_atom), x.product_molecule, x.product_atom, element(&reaction.products, x.product_molecule, x.product_atom))).collect();
             let q = format!("Reaction: {reaction_smiles}\nProposed atom mapping (species[atom index, from 0] element, reactant -> product):\n{}\nReaction centres it implies (1-based positions in the list above): {:?}\nIs this atom mapping chemically plausible: every atom keeps its element, and bonds change only where the reaction acts?", pairs.join("\n"), centres);
             let yes = judge::confirm(|p: String| model_call::ask("chemistry", "mapping_review", p, 20), &q, true).await;
-            let _ = judge::verdict_record("mapping_review", "greedy common-substructure extension", &q, yes);
+            // 2026-12-16: the verdict was recorded under no crate's name and never kept in the result. Now it is `chemistry:mapping_review` and it is kept.
+            let record = judge::verdict_record("chemistry:mapping_review", "greedy common-substructure extension", &q, yes);
+            claim_judgements.push(ClaimJudgement { of: "atom_mapping".to_string(), index: None, site: "chemistry:mapping_review".to_string(), claim: q.clone(), judged: Some(yes), judgement: record });
             if yes {
-                notes.push("the nominated atom mapping was judged plausible (site mapping_review)".to_string());
+                notes.push("the nominated atom mapping was judged plausible (site chemistry:mapping_review)".to_string());
+                // 2026-12-25 (master prompt 0.14, W1.3e): the whole-mapping vote was the only one. Now each pair is also asked on its own, with both atoms' own bonds beside
+                // it (chemistry:mapping_pair). The mapping is kept whatever the verdicts; each verdict is beside its pair in `claim_judgements`.
+                if let (Some(r), Some(p)) = (parsed(&reaction.reactants), parsed(&reaction.products)) {
+                    let said = |side: &[molparse::ParsedMol], species: usize, atom: usize, list: &[MoleculeData]| -> String {
+                        match (side.get(species), list.get(species)) {
+                            (Some(m), Some(MoleculeData::SMILES(s))) => { let (el, bonds, sm) = (m.atoms.get(atom).map(|a| a.element.clone()).unwrap_or_default(), bond_words(m, atom), s.trim()); format!("{el}{atom} of {sm} with bonds [{bonds}]") }
+                            _ => "an atom of a species that is not a SMILES".to_string(),
+                        }
+                    };
+                    let mut disputed = 0usize;
+                    for (i, x) in map.iter().enumerate() {
+                        let q = format!("Reaction: {reaction_smiles}\nUnder a proposed atom mapping, reactant atom {} is the SAME atom as product atom {}. Is this correspondence right (the same atom before and after the reaction, its bonds changing only where the reaction acts)?", said(&r, x.reactant_molecule, x.reactant_atom, &reaction.reactants), said(&p, x.product_molecule, x.product_atom, &reaction.products));
+                        let verdict = judge::confirm(|p: String| model_call::ask("chemistry", "mapping_pair", p, 20), &q, true).await;
+                        let record = judge::verdict_record("chemistry:mapping_pair", "one pair of the mapping nominated by greedy common-substructure extension", &q, verdict);
+                        if !verdict { disputed += 1; }
+                        claim_judgements.push(ClaimJudgement { of: "atom_mapping".to_string(), index: Some(i), site: "chemistry:mapping_pair".to_string(), claim: q, judged: Some(verdict), judgement: record });
+                    }
+                    notes.push(format!("the nominated atom mapping's {} pair(s) were each asked at chemistry:mapping_pair with both atoms' bonds beside them: {disputed} judged NOT the same atom (the mapping is kept; each verdict is beside its pair in claim_judgements)", map.len()));
+                }
             } else {
-                notes.push(format!("the nominated atom mapping was judged NOT plausible (site mapping_review) and is withdrawn; the proposal was: {}", pairs.join("; ")));
+                notes.push(format!("the nominated atom mapping was judged NOT plausible (site chemistry:mapping_review) and is withdrawn; the proposal was: {}", pairs.join("; ")));
                 mapping = None;
                 centres = Vec::new();
             }
         }
     }
-    // 2026-12-16: the reaction CLASS (rule nominates, judge decides): when judging is asked, one of the declared classes is picked on the reaction SMILES and its computed reaction centres, then voted (site reaction_type).
-    // No pick, a pick off the list, or a NO leaves the class Unknown (a row goes to the review store); it is never guessed from the name.
+    // 2026-12-25 (master prompt 0.14, W1.3e): the evidence told the judge HOW MANY centres there are. Now it says which atoms they are and what each one's bonds are
+    // before and after; the verdict is kept beside the class in `claim_judgements`; without the judge the notes say the class was not computed.
+    let centre_list: Vec<String> = match (&parsed(&reaction.reactants), &parsed(&reaction.products), &mapping) { (Some(r), Some(p), Some(map)) => centre_words(r, p, map, &centres, stated_maps), _ => Vec::new() };
     let reaction_type = if judge_on {
-        let evidence = format!("reaction SMILES {reaction_smiles}; reaction centres (atoms whose bonds change): {} found; balanced: {is_balanced}", centres.len());
+        let evidence = format!("reaction SMILES {reaction_smiles}; balanced: {is_balanced}{}; reaction centres (atoms whose bonds change): {}{}{}", balanced.as_ref().map(|b| format!("; balanced equation {b}")).unwrap_or_default(), centres.len(), if centre_list.is_empty() { String::new() } else { ": ".to_string() }, if centre_list.is_empty() { "none described".to_string() } else { centre_list.join("; ") });
         let variants = ["Substitution", "Addition", "Elimination", "Rearrangement", "Oxidation", "Reduction", "Condensation", "Hydrolysis", "Polymerization", "Isomerization", "Cyclization", "Coupling", "Protection", "Deprotection"];
-        match judge::pick_declared("reaction_type", &evidence, &variants, |p: String| model_call::ask("chemistry", "reaction_type", p, 20)).await {
-            Some(n) => serde_json::from_value::<ReactionType>(serde_json::json!(n)).unwrap_or(ReactionType::Unknown),
-            None => ReactionType::Unknown,
-        }
-    } else { ReactionType::Unknown };
+        let picked = judge::pick_declared("chemistry:reaction_type", &evidence, &variants, |p: String| model_call::ask("chemistry", "reaction_type", p, 20)).await;
+        claim_judgements.push(ClaimJudgement { of: "reaction_type".to_string(), index: None, site: "chemistry:reaction_type".to_string(), claim: evidence, judged: Some(picked.is_some()), judgement: serde_json::json!({ "site": "chemistry:reaction_type", "label": picked, "note": "a label the judge picked from the declared list and confirmed with a strength-N vote; null means no label was picked and confirmed (the review store says which was refused, or that none fits, or that no model answered)" }) });
+        match picked { Some(n) => serde_json::from_value::<ReactionType>(serde_json::json!(n)).unwrap_or(ReactionType::Unknown), None => ReactionType::Unknown }
+    } else {
+        notes.push("reaction class not computed: the call did not ask for the judge".to_string());
+        ReactionType::Unknown
+    };
     Ok(ReactionAnalysis {
         reaction_id: format!("rxn_{}", generate_graph_id()),
         reaction_smiles,
@@ -1889,11 +2123,15 @@ async fn analyze_reaction(
         kinetics: None,
         reaction_centers: centres,
         balance_determined,
+        claim_judgements,
         notes,
     })
 }
 
-async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType]) -> Result<PropertyPredictions, String> {
+/// 2026-12-25 (master prompt 0.14, W1.3e): LogP and TPSA were REFUSED here as "needs a trained model" while this same function computed both for its own analysis, and
+/// `method` named no rule. Now they are returned with the method that produced them, Lipinski's Rule of 5 is the count of its violations, and with `judge` every value
+/// is asked at `chemistry:computed_property` with the molecule beside it (the verdict beside the value; the value stays whatever the verdict). Nothing is filled with a default.
+async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType], judge: bool) -> Result<PropertyPredictions, String> {
     let id = format!("mol_{}", generate_graph_id());
     let analysis = match load_molecule(molecule)? {
         Loaded::Mol(m, s) => analysis_from_parsed(&m, id.clone(), true, false, false, s),
@@ -1901,25 +2139,60 @@ async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType]
     };
     let has_atoms = !analysis.atoms.is_empty();
     let orders_perceived = has_atoms && !analysis.bonds.is_empty() && analysis.bonds.iter().all(|b| b.bond_order > 0.0);
+    let items = computed_property_items(&analysis);
+    // (value, unit, method) of a computed property by the name the graph gives it; a Crippen note (atoms outside the table) is part of the method
+    let stated = |name: &str| -> Option<(f64, &'static str, String)> {
+        items.iter().find(|(n, _, _, _)| *n == name).map(|(_, v, u, m)| (v.as_f64().unwrap_or(0.0), *u, format!("{m}{}", if matches!(name, "log_p" | "molar_refractivity") { analysis.notes.iter().find(|n| n.starts_with("Crippen:")).map(|n| format!(" [{n}]")).unwrap_or_default() } else { String::new() })))
+    };
+    // why a property is absent: the analysis's own note when it has one
+    let why = |prefix: &str, fallback: &str| -> String {
+        analysis.notes.iter().find(|n| n.starts_with(prefix)).map(|n| n[prefix.len()..].trim_start_matches(':').trim().to_string()).unwrap_or_else(|| fallback.to_string())
+    };
     let mut predictions: Vec<PropertyPrediction> = Vec::new();
     let mut unavailable: Vec<UnavailableProperty> = Vec::new();
-    let computed = |p: &PropertyType, value: f64, unit: &str| PropertyPrediction {
-        property: p.clone(),
-        value,
-        unit: unit.to_string(),
-        method: "computed from the parsed structure (no model)".to_string(),
+    let mut rows: Vec<ClaimJudgement> = Vec::new();
+    // one computed value with its method, and its claim beside it (asked at chemistry:computed_property when the call asks for the judge); `said` replaces the standard
+    // claim sentence when the value is not of the form "the {name} of this molecule is {value} {unit}"
+    let mut give = |p: &PropertyType, value: f64, unit: &str, method: &str, name: &str, said: Option<String>| {
+        predictions.push(PropertyPrediction { property: p.clone(), value, unit: unit.to_string(), method: method.to_string() });
+        rows.push(ClaimJudgement { of: format!("predictions[{}]", predictions.len() - 1), index: None, site: "chemistry:computed_property".to_string(), claim: said.unwrap_or_else(|| format!("The {name} of this molecule is {value} {unit}, calculated as: {method}")), judged: None, judgement: serde_json::json!({ "verdict": "none", "note": "not judged: the call did not ask for the judge" }) });
     };
+    let undetermined = "the structure does not determine it here (formula-only input, unresolved hydrogens, unperceived bond orders or an atom outside a table)".to_string();
     for p in properties {
         match p {
-            PropertyType::MolecularWeight if analysis.mass_resolved => predictions.push(computed(p, analysis.molecular_weight, "g/mol")),
-            PropertyType::HBondAcceptors if has_atoms => predictions.push(computed(p, analysis.properties.h_bond_acceptors as f64, "count")),
-            PropertyType::HBondDonors if has_atoms && analysis.hydrogens_resolved => predictions.push(computed(p, analysis.properties.h_bond_donors as f64, "count")),
-            PropertyType::RotatableBonds if orders_perceived => predictions.push(computed(p, analysis.properties.rotatable_bonds as f64, "count")),
-            PropertyType::MolecularWeight | PropertyType::HBondAcceptors | PropertyType::HBondDonors | PropertyType::RotatableBonds => {
-                unavailable.push(UnavailableProperty {
-                    property: p.clone(),
-                    reason: "the structure does not determine it (unresolved hydrogens, unperceived bond orders, formula-only input or unknown element)".to_string(),
-                })
+            PropertyType::MolecularWeight if analysis.mass_resolved => give(p, analysis.molecular_weight, "g/mol", "a sum of the table's average atomic masses over the formula (molparse::masses)", "molecular_weight", None),
+            PropertyType::MolecularWeight => unavailable.push(UnavailableProperty { property: p.clone(), reason: why("hydrogens are unresolved", &why("an element is missing", &undetermined)) }),
+            PropertyType::LogP => match stated("log_p") {
+                Some((v, u, m)) => give(p, v, u, &m, "log_p", None),
+                None => unavailable.push(UnavailableProperty { property: p.clone(), reason: why("log_p / molar_refractivity not computed", &undetermined) }),
+            },
+            PropertyType::TPSA => match stated("tpsa") {
+                Some((v, u, m)) => give(p, v, u, &m, "tpsa", None),
+                None => unavailable.push(UnavailableProperty { property: p.clone(), reason: why("tpsa not computed", &undetermined) }),
+            },
+            PropertyType::HBondAcceptors if has_atoms => match stated("h_bond_acceptors") {
+                Some((v, u, m)) => give(p, v, u, &m, "h_bond_acceptors", None),
+                None => unavailable.push(UnavailableProperty { property: p.clone(), reason: undetermined.clone() }),
+            },
+            PropertyType::HBondDonors if has_atoms && analysis.hydrogens_resolved => match stated("h_bond_donors") {
+                Some((v, u, m)) => give(p, v, u, &m, "h_bond_donors", None),
+                None => unavailable.push(UnavailableProperty { property: p.clone(), reason: why("h_bond_donors not computed", &undetermined) }),
+            },
+            PropertyType::RotatableBonds if orders_perceived => match stated("rotatable_bonds") {
+                Some((v, u, m)) => give(p, v, u, &m, "rotatable_bonds", None),
+                None => unavailable.push(UnavailableProperty { property: p.clone(), reason: why("rotatable_bonds not computed", &undetermined) }),
+            },
+            PropertyType::HBondAcceptors | PropertyType::HBondDonors | PropertyType::RotatableBonds => unavailable.push(UnavailableProperty { property: p.clone(), reason: why("h_bond_donors not computed", &why("rotatable_bonds not computed", &undetermined)) }),
+            PropertyType::Lipinski => {
+                // the Rule of 5 is a rule: the number of its conditions this molecule breaks, from the four values above
+                let parts = (analysis.mass_resolved.then_some(analysis.molecular_weight), stated("log_p").map(|(v, _, _)| v), analysis.hydrogens_resolved.then_some(analysis.properties.h_bond_donors as f64), has_atoms.then_some(analysis.properties.h_bond_acceptors as f64));
+                match parts {
+                    (Some(mw), Some(lp), Some(hbd), Some(hba)) => {
+                        let broken: Vec<&str> = [("molecular weight > 500", mw > 500.0), ("logP > 5", lp > 5.0), ("H-bond donors > 5", hbd > 5.0), ("H-bond acceptors > 10", hba > 10.0)].iter().filter(|(_, b)| *b).map(|(w, _)| *w).collect();
+                        give(p, broken.len() as f64, "count of Rule of 5 violations", "Lipinski's Rule of 5: the number of conditions broken among molecular weight > 500, logP > 5, H-bond donors > 5, H-bond acceptors > 10", "lipinski", Some(format!("This molecule breaks {} of Lipinski's Rule of 5 conditions (molecular weight {mw:.1} g/mol, logP {lp:.2}, H-bond donors {hbd}, H-bond acceptors {hba}){}.", broken.len(), if broken.is_empty() { String::new() } else { format!(": {}", broken.join(", ")) })));
+                    }
+                    _ => unavailable.push(UnavailableProperty { property: p.clone(), reason: "needs the molecular weight, the Crippen logP and both hydrogen counts to be determined, and one of them is not (the reasons are beside the other requested properties)".to_string() }),
+                }
             }
             other => unavailable.push(UnavailableProperty {
                 property: other.clone(),
@@ -1927,28 +2200,64 @@ async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType]
             }),
         }
     }
-    Ok(PropertyPredictions { molecule_id: analysis.molecule_id, predictions, unavailable })
+    if judge {
+        let noms: Vec<judge::Nomination> = rows.iter().enumerate().map(|(i, row)| judge::Nomination { id: i as u64, site: "chemistry:computed_property", nominated_by: "a calculation with a stated method (not a measurement)".to_string(), question: format!("{}.\n{}\nIs this claim correct for this molecule as stated?", row.claim, molecule_context(&analysis, &[])) }).collect();
+        let ask = |site: &str, p: String| { let site = site.strip_prefix("chemistry:").unwrap_or(site).to_string(); async move { model_call::ask("chemistry", &site, p, 20).await } };
+        for (id, verdict, yes) in judge::judge_nominations(&noms, ask).await {
+            if let Some(row) = rows.get_mut(id as usize) { row.judged = Some(yes); row.judgement = verdict; }
+        }
+        for row in rows.iter_mut().filter(|r| r.judged.is_none()) { row.judgement = serde_json::json!({ "verdict": "none", "note": "no verdict came back; the value is unchanged" }); }
+    }
+    Ok(PropertyPredictions { molecule_id: analysis.molecule_id, predictions, unavailable, claim_judgements: rows })
 }
 
 /// NATIVE (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): substructure search with a pattern in SMILES syntax (molparse::substructure_matches). SMARTS-only query syntax is refused
 /// BY NAME (never approximated); a search that exhausts its budget is an error saying so (undecided), never a partial list presented as complete.
-async fn find_substructure(molecule: &MoleculeData, pattern: &str) -> Result<SubstructureResult, String> {
+/// 2026-12-25 (master prompt 0.14, W1.3e): with `judge` each match is asked at `chemistry:substructure_match` with the atoms it names beside it; the matches stay whatever the verdict.
+async fn find_substructure(molecule: &MoleculeData, pattern: &str, judge: bool) -> Result<SubstructureResult, String> {
     let smarts_only: Vec<&str> = ["#", "~", "*", ";", ",", "!", "$(", "&"].into_iter().filter(|t| { let inside: String = pattern.split('[').skip(1).filter_map(|x| x.split(']').next()).collect::<Vec<_>>().join(" "); match *t { "~" | "*" | "$(" => pattern.contains(t), "#" => inside.contains('#'), _ => inside.contains(t) } }).collect();
     if !smarts_only.is_empty() { return Err(format!("pattern uses SMARTS query syntax {:?}, which is not native yet (patterns in SMILES syntax are); no matches are fabricated", smarts_only)); }
     let pat = molparse::parse_smiles(pattern).map_err(|e| format!("pattern: {e}"))?;
     let Loaded::Mol(tgt, sm) = load_molecule(molecule)? else { return Err("substructure search needs a structure (SMILES / Molfile / XYZ / PDB), not a formula".into()) };
     let matches = molparse::substructure_matches(&pat, &tgt, 20_000_000).ok_or_else(|| "substructure search budget (20 000 000 steps) exhausted — undecided; no partial list is returned".to_string())?;
     let id = sm.unwrap_or_else(|| tgt.source.clone());
-    Ok(SubstructureResult { pattern: pattern.to_string(), total_matches: matches.len(), matches: matches.into_iter().map(|a| SubstructureMatch { molecule_id: id.clone(), atom_indices: a }).collect() })
+    let total_matches = matches.len();
+    let matches: Vec<SubstructureMatch> = matches.into_iter().map(|a| SubstructureMatch { molecule_id: id.clone(), atom_indices: a }).collect();
+    let mut claim_judgements: Vec<ClaimJudgement> = Vec::new();
+    if judge {
+        // each match is asked with the atoms it names (element, index, charge) and the bonds among them beside it
+        let noms: Vec<judge::Nomination> = matches.iter().enumerate().map(|(i, m)| {
+            let atoms: Vec<String> = m.atom_indices.iter().filter_map(|&k| tgt.atoms.get(k).map(|a| format!("{}{k}{}", a.element, if a.charge != 0 { format!(" ({:+})", a.charge) } else { String::new() }))).collect();
+            let bonds: Vec<String> = tgt.bonds.iter().filter(|b| m.atom_indices.contains(&b.a) && m.atom_indices.contains(&b.b)).map(|b| format!("{}{}{}{}{} {}", tgt.atoms[b.a].element, b.a, if b.aromatic { ":" } else { "-" }, tgt.atoms[b.b].element, b.b, if b.aromatic { "aromatic".to_string() } else { format!("order {}", b.order) })).collect();
+            judge::Nomination { id: i as u64, site: "chemistry:substructure_match", nominated_by: "an exact subgraph isomorphism of the pattern in the molecule (molparse::substructure_matches)".to_string(), question: format!("In the molecule (SMILES {id}), the pattern {pattern} (a SMILES substructure) matches atoms {}. The bonds among them (a:b is an aromatic bond): {}. Is this match correct: these atoms, joined as the pattern joins them, are that substructure?", atoms.join(", "), if bonds.is_empty() { "none among the matched atoms".to_string() } else { bonds.join(", ") }) }
+        }).collect();
+        let ask = |site: &str, p: String| { let site = site.strip_prefix("chemistry:").unwrap_or(site).to_string(); async move { model_call::ask("chemistry", &site, p, 20).await } };
+        claim_judgements = noms.iter().map(|n| ClaimJudgement { of: "matches".to_string(), index: None, site: n.site.to_string(), claim: n.question.clone(), judged: None, judgement: serde_json::json!({ "verdict": "none", "note": "no verdict came back; the match is unchanged" }) }).collect();
+        for (i, verdict, yes) in judge::judge_nominations(&noms, ask).await {
+            if let Some(row) = claim_judgements.get_mut(i as usize) { row.judged = Some(yes); row.judgement = verdict; }
+        }
+    } else {
+        claim_judgements.push(ClaimJudgement { of: "matches".to_string(), index: None, site: "chemistry:substructure_match".to_string(), claim: format!("{total_matches} match(es) of the pattern, each an exact subgraph isomorphism"), judged: None, judgement: serde_json::json!({ "verdict": "none", "note": "not judged: the call did not ask for the judge" }) });
+    }
+    Ok(SubstructureResult { pattern: pattern.to_string(), matches, total_matches, claim_judgements })
 }
 
 /// NATIVE (EDITED 2026-11-26, compiles, unit tests pass 2026-12-14): similarity of two structures from the native circular fingerprint (molparse::circular_fingerprint, radius 2) as SET
-/// measures: Tanimoto |A∩B|/|A∪B|, Dice 2|A∩B|/(|A|+|B|), cosine |A∩B|/√(|A||B|); ECFP4 = Tanimoto on these radius-2 identifiers. MACCS needs the 166 SMARTS keys → refused
-/// by name. Values compare within this engine only (not RDKit-identical — stated in `common_substructures[0]`).
+/// measures: Tanimoto |A∩B|/|A∪B|, Dice 2|A∩B|/(|A|+|B|), cosine |A∩B|/√(|A||B|); ECFP4 = Tanimoto on these radius-2 identifiers. MACCS (2026-12-25): Tanimoto over the
+/// 166 published keys maccs.rs evaluates for both molecules, with the gaps named. Values compare within this engine only (not RDKit-identical — stated in `common_substructures[0]`).
 async fn compare_molecules(molecule1: &MoleculeData, molecule2: &MoleculeData, method: SimilarityMethod) -> Result<SimilarityResult, String> {
-    if matches!(method, SimilarityMethod::MACCS) { return Err("MACCS keys need the 166 SMARTS key definitions and a SMARTS engine, which are not native yet; no value is fabricated".into()); }
     let load = |m: &MoleculeData| -> Result<(molparse::ParsedMol, String), String> { match load_molecule(m)? { Loaded::Mol(p, sm) => { let id = sm.unwrap_or_else(|| p.source.clone()); Ok((p, id)) } Loaded::Formula(..) => Err("similarity needs a structure, not a formula".into()) } };
     let ((a, ida), (b, idb)) = (load(molecule1)?, load(molecule2)?);
+    // 2026-12-25 (master prompt 0.14, W1.3e): MACCS was refused as "not native yet" while maccs.rs computes the 166 published keys (a named gap for every key the engine
+    // cannot evaluate). It is computed now: Tanimoto over the keys evaluated for BOTH molecules; the result says how many were evaluated, how many are gaps, and the keys set.
+    if matches!(method, SimilarityMethod::MACCS) {
+        let (ma, mb) = (crate::maccs::compute(&a), crate::maccs::compute(&b));
+        let both: Vec<u16> = ma.computed.iter().copied().filter(|k| mb.computed.contains(k)).collect();
+        let (sa, sb, shared) = (both.iter().filter(|k| ma.bits.contains(k)).count(), both.iter().filter(|k| mb.bits.contains(k)).count(), both.iter().filter(|k| ma.bits.contains(k) && mb.bits.contains(k)).count());
+        if sa + sb == 0 { return Err(format!("MACCS similarity undefined: {} key(s) are evaluated for both molecules and none is set in either", both.len())); }
+        let similarity = shared as f64 / (sa + sb - shared) as f64;
+        return Ok(SimilarityResult { molecule1_id: ida, molecule2_id: idb, method, similarity, common_substructures: vec![format!("basis: the 166 public MACCS keys (maccs.rs, the published definitions): Tanimoto |A and B| / |A or B| over the {} key(s) evaluated for both molecules ({} of the 166 are gaps for at least one molecule and are left out of both counts); key(s) set: {sa} and {sb}, shared {shared}", both.len(), 166 - both.len())] });
+    }
     let (fa, fb) = (molparse::circular_fingerprint(&a, 2), molparse::circular_fingerprint(&b, 2));
     let (i, na, nb) = (fa.intersection(&fb).count() as f64, fa.len() as f64, fb.len() as f64);
     if na == 0.0 || nb == 0.0 { return Err("a molecule has no heavy atoms — similarity undefined".into()); }
@@ -2078,6 +2387,9 @@ async fn create_graph(
     // is written beside the claim. The claim itself is never removed by a verdict: a signal-derived value stays (the operator's literal-honesty ruling).
     let mut nominations: Vec<judge::Nomination> = Vec::new();
     let mut edge_nominations: Vec<judge::Nomination> = Vec::new();
+    // 2026-12-25 (master prompt 0.14, W1.3e): claims that ride on a node carrying several (an atom's hybridization and implicit hydrogens, a bond's rotatable flag, the
+    // molecule's resonance forms, SMARTS-group hits and MACCS keys): (node, site, where it is on the node, the question). The verdicts are kept on the node.
+    let mut riders: Vec<(u64, &'static str, String, String)> = Vec::new();
 
     // Create molecule nodes
     for molecule in &analysis.molecules {
@@ -2283,18 +2595,8 @@ async fn create_graph(
         }
         // ── PROPERTY NODES (2026-12-16): one per COMPUTED property, with the method it came from. They are calculations, not measurements. The values also stay on the molecule's analysis (nothing moved). ──
         if molecule.properties_computed {
-            let pr = &molecule.properties;
-            let note_has = |s: &str| molecule.notes.iter().any(|n| n.starts_with(s));
-            let mut items: Vec<(&str, Value, &str, &str)> = Vec::new();
-            if let Some(v) = pr.log_p { items.push(("log_p", Value::from(v), "log10 (dimensionless)", "Wildman-Crippen atom contributions, typed by SMARTS (crippen.rs): a sum over atoms")); }
-            if let Some(v) = pr.molar_refractivity { items.push(("molar_refractivity", Value::from(v), "cm3/mol", "Wildman-Crippen atom contributions (crippen.rs): a sum over atoms")); }
-            if let Some(v) = pr.tpsa { items.push(("tpsa", Value::from(v), "angstrom^2", "Ertl 2000 polar-fragment table (molparse::tpsa): a sum over polar atoms")); }
-            if !note_has("h_bond_donors not computed") { items.push(("h_bond_donors", Value::from(pr.h_bond_donors), "count", "nitrogen / oxygen atoms bearing at least one hydrogen")); }
-            items.push(("h_bond_acceptors", Value::from(pr.h_bond_acceptors), "count", "all nitrogen and oxygen atoms"));
-            if !note_has("rotatable_bonds not computed") { items.push(("rotatable_bonds", Value::from(pr.rotatable_bonds), "count", "single non-ring bonds between non-terminal heavy atoms, from perceived bond orders")); }
-            items.push(("heavy_atom_count", Value::from(pr.heavy_atom_count), "count", "atoms that are not hydrogen"));
-            items.push(("total_charge", Value::from(pr.total_charge), "elementary charge", "sum of the formal charges"));
-            for (name, value, unit, method) in items {
+            // 2026-12-25: one list, shared with the analysis actions (`computed_property_items`), so both state a property's method the same way
+            for (name, value, unit, method) in computed_property_items(molecule) {
                 let mut props: HashMap<String, Value> = HashMap::new();
                 props.insert("property".to_string(), Value::from(name));
                 props.insert("value".to_string(), value.clone());
@@ -2359,6 +2661,20 @@ async fn create_graph(
             }
             for (x, y, d) in &st.feature_distances { if let (Some(&a), Some(&b)) = (feat_ids.get(*x), feat_ids.get(*y)) { let mut properties = HashMap::new(); properties.insert("distance_angstrom".to_string(), Value::from(*d)); properties.insert("basis".to_string(), Value::from("measured between the features' centres from the file's coordinates")); edges.push(ChemistryGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: ChemistryEdgeType::DistanceTo, weight: 1.0, properties }); } }
             if !st.notes.is_empty() { if let Some(mn) = nodes.iter_mut().find(|n| n.node_id == mol_node_id) { mn.properties.insert("structure_notes".to_string(), pj(serde_json::to_value(&st.notes))); } }
+        }
+        // ── CLAIMS THAT RIDE ON A NODE CARRYING SEVERAL (2026-12-25, master prompt 0.14, W1.3e) ──
+        // An atom's hybridization and implicit hydrogens, a bond's rotatable flag and the molecule's resonance forms, SMARTS-group hits and MACCS keys sat on their
+        // nodes as settled facts and no judge saw them. Each is asked at its site with the molecule beside it; the verdicts are kept on the node (`claim_judgements`).
+        for (site, of, question, focus) in molecule_claims(molecule) {
+            let node = match site {
+                "chemistry:hybridization" | "chemistry:implicit_hydrogens" => focus.first().map(|&k| atom_node(k)),
+                "chemistry:rotatable_bond" => nodes.iter().find(|n| matches!(n.node_type, ChemistryNodeType::Bond) && n.properties.get("atom1").and_then(Value::as_u64) == focus.first().map(|&k| k as u64) && n.properties.get("atom2").and_then(Value::as_u64) == focus.get(1).map(|&k| k as u64)).map(|n| n.node_id),
+                "chemistry:resonance_form" | "chemistry:smarts_group" | "chemistry:maccs_key" => Some(mol_node_id),
+                _ => None,   // every other claim has a node of its own, nominated where that node is made (a ring is judged just below)
+            };
+            if let Some(node) = node {
+                riders.push((node, site, of, format!("{question}.\n{}\nIs this claim correct for this molecule as stated?", molecule_context(molecule, &focus))));
+            }
         }
         // rings: the minimum cycle basis; aromaticity is the Hückel rule's NOMINATION, judged where the rule leans on an assumption (a charged ring atom, S / P / Se / As past its lowest valence)
         let mut ring_nodes: Vec<(u64, Vec<usize>)> = Vec::new();
@@ -2685,11 +3001,38 @@ async fn create_graph(
         for (id, verdict, yes) in judge::judge_nominations(&edge_nominations, ask).await {
             if let Some(e) = final_graph.edges.iter_mut().find(|e| e.edge_id == id) { e.properties.insert("judged".to_string(), Value::from(yes)); e.properties.insert("judgement".to_string(), verdict); }
         }
+        if !riders.is_empty() {
+            // the claims that ride on a node carrying several: one question each, every verdict kept on its node
+            let list: Vec<judge::Nomination> = riders.iter().enumerate().map(|(i, (_, site, _, question))| judge::Nomination { id: i as u64, site: *site, nominated_by: "a rule of this pipeline on the parsed structure".to_string(), question: question.clone() }).collect();
+            let mut rows: Vec<Value> = riders.iter().map(|(_, site, of, _)| serde_json::json!({ "site": site, "of": of, "judged": null, "judgement": { "verdict": "none", "note": "no verdict came back; the claim is unchanged and says it was not judged" } })).collect();
+            for (id, verdict, yes) in judge::judge_nominations(&list, ask).await {
+                if let Some(row) = rows.get_mut(id as usize) { row["judged"] = Value::from(yes); row["judgement"] = verdict; }
+            }
+            let mut done: Vec<u64> = Vec::new();
+            for (node, _, _, _) in &riders {
+                if done.contains(node) { continue; }
+                done.push(*node);
+                if let Some(n) = final_graph.nodes.iter_mut().find(|x| x.node_id == *node) {
+                    let mine: Vec<Value> = rows.iter().zip(&riders).filter(|(_, (r, _, _, _))| r == node).map(|(row, _)| row.clone()).collect();
+                    n.properties.insert("claim_judgements".to_string(), Value::Array(mine));
+                }
+            }
+        }
     } else {
         // the structural pass: each nominated node and edge says its judgement waits for the judged pass
         let waiting = || Value::String(graph_enrich::PENDING_LABEL.to_string());
         for n in &nominations { if let Some(node) = final_graph.nodes.iter_mut().find(|x| x.node_id == n.id) { node.properties.insert("judged".to_string(), Value::Null); node.properties.insert("judgement".to_string(), waiting()); } }
         for n in &edge_nominations { if let Some(edge) = final_graph.edges.iter_mut().find(|x| x.edge_id == n.id) { edge.properties.insert("judged".to_string(), Value::Null); edge.properties.insert("judgement".to_string(), waiting()); } }
+        // and each claim that rides on a node says so on its node
+        for (node, site, of, _) in &riders {
+            if let Some(x) = final_graph.nodes.iter_mut().find(|x| x.node_id == *node) {
+                x.properties.insert("judged".to_string(), Value::Null);
+                match x.properties.entry("claim_judgements".to_string()).or_insert_with(|| Value::Array(Vec::new())) {
+                    Value::Array(items) => items.push(serde_json::json!({ "site": site, "of": of, "judged": null, "judgement": waiting() })),
+                    _ => {}
+                }
+            }
+        }
     }
     // the counts say what the graph holds after the additions above (they were taken before them)
     final_graph.metadata.node_count = final_graph.nodes.len();
@@ -3190,8 +3533,12 @@ mod tests {
         let out = execute(serde_json::json!({"action": {"type": "PredictProperties", "molecule": {"SMILES": "CCO"},
             "properties": ["MolecularWeight", "LogP", "HBondDonors", "Toxicity"]}})).await.unwrap();
         let p = &out["result"];
-        assert_eq!(p["predictions"].as_array().unwrap().len(), 2);
-        assert_eq!(p["unavailable"].as_array().unwrap().len(), 2);
+        // 2026-12-25 (master prompt 0.14, W1.3e): LogP is computed here (Wildman-Crippen) and was refused as "needs a trained model"; only Toxicity is unavailable.
+        // The call states no judge, so each value's claim says it was not judged.
+        assert_eq!(p["predictions"].as_array().unwrap().len(), 3);
+        assert_eq!(p["unavailable"].as_array().unwrap().len(), 1);
+        assert!(p["predictions"].as_array().unwrap().iter().any(|x| x["property"] == "LogP"), "{p}");
+        assert!(p["claim_judgements"].as_array().map_or(false, |a| a.len() == 3 && a.iter().all(|r| r["judged"].is_null())), "{p}");
     }
 }
 

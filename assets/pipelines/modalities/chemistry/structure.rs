@@ -17,7 +17,8 @@
 //!     rings, formal charges as written; with coordinates, the centre of each feature and the distance between every pair. RELEVANCE of a feature set to a target is a
 //!     judgement that needs the target; none is made here.
 //!   * reaction centres (185): from the atom-map numbers a reaction SMILES STATES ([CH3:1]); an atom whose set of bonds (neighbour map and order) differs between the
-//!     reactant and the product side. Without stated maps nothing is computed (a mapping by maximum common substructure would be nominated and judged, not assumed).
+//!     reactant and the product side. Without stated maps a mapping is NOMINATED by `mcs_mapping` below and, when the caller is asked to judge, judged there
+//!     (`chemistry:mapping_review` on the whole mapping, `chemistry:mapping_pair` on each pair); it is never assumed.
 use crate::molparse::{self, PBond, ParsedMol};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -362,8 +363,8 @@ pub fn hydrophobic_regions(m: &ParsedMol) -> Vec<PharmFeature> {
 }
 
 /// A functional-group LIBRARY written as SMARTS (native subset: no ring closures, no recursion). The engine reports where a match STARTS (the pattern's first atom), so a hit carries the anchor atoms, not the
-/// whole atom set; the hand-written `molparse::functional_groups` keeps the full atom sets. A pattern the subset cannot parse is listed in the gaps, never skipped silently. MACCS keys (166 published
-/// patterns) are NOT here: they are not reproduced from memory (they would be invented); they need the published definition file, held out until supplied.
+/// whole atom set; the hand-written `molparse::functional_groups` keeps the full atom sets. A pattern the subset cannot parse is listed in the gaps, never skipped silently. MACCS keys
+/// (166 published patterns) are in maccs.rs, computed from the published file (2026-12-25: this line still said they were held out).
 pub const GROUP_LIBRARY: &[(&str, &str)] = &[
     ("carboxylic acid", "[CX3](=O)[OH]"), ("carboxylate", "[CX3](=O)[O-]"), ("aldehyde", "[CX3H1](=O)[#6]"), ("ketone", "[#6][CX3](=O)[#6]"),
     ("ester", "[#6][CX3](=O)[OX2][#6]"), ("amide", "[CX3](=O)[NX3]"), ("primary amine", "[CX4][NX3;H2]"), ("nitrile", "[CX2]#[NX1]"),
@@ -386,7 +387,8 @@ pub fn smarts_groups(m: &ParsedMol) -> (Vec<GroupHit>, Vec<String>) {
 
 /// ATOM MAPPING by greedy common-substructure extension (call site 185, second half). NOMINATES a mapping when the reaction states none: heavy atoms are paired by element and aromaticity, seeds are
 /// tried in turn (up to `budget`), each extended along bonds of equal order to an unmapped neighbour of the same element; the best-extended seed wins and the remaining heavy atoms are paired by element
-/// in index order. NOT proven maximal and NOT judged: the caller says so. None when a side has no heavy atom or the budget is 0.
+/// in index order. NOT proven maximal. Not judged here: `analyze_reaction` puts the nomination to its judges when the call asks for the judge
+/// (`chemistry:mapping_review` on the whole mapping, `chemistry:mapping_pair` on each pair). None when a side has no heavy atom or the budget is 0.
 pub fn mcs_mapping(reactants: &[ParsedMol], products: &[ParsedMol], budget: u64) -> Option<Vec<(usize, usize, usize, usize)>> {
     type At = (usize, usize);
     let heavy = |ms: &[ParsedMol]| -> Vec<At> { ms.iter().enumerate().flat_map(|(s, mm)| (0..mm.atoms.len()).filter(move |&i| mm.atoms[i].element != "H").map(move |i| (s, i))).collect() };

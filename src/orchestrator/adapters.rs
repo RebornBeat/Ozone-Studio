@@ -87,7 +87,10 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ReadKgml", "AnalyzeSpatialTranscriptomics", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeReaction", "IdentifyMaterial", "SegmentNetwork", "ModelPropagation", "ClassifySignature", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups", "ReadUniProt",
             // 2026-12-25 (master prompt 0.14, W1.3e, geospatial): `ComputeRoute` joins each waypoint to the network at the nearest candidate within twice the nearest
             // node's distance, asked at geo:route_snap (the action's own `judge` field; default false when the caller states none).
-            "ComputeRoute"];
+            "ComputeRoute",
+            // 2026-12-25 (master prompt 0.14, W1.3e, chemistry): `PredictProperties` asks each computed value at chemistry:computed_property and `FindSubstructure` each
+            // match at chemistry:substructure_match (each action's own `judge` field; default false when the caller states none).
+            "PredictProperties", "FindSubstructure"];
             let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
             let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
             if let Some(a) = target {
