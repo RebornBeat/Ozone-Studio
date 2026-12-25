@@ -84,7 +84,10 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
         if (100..=140).contains(&pipeline_id) && std::env::var("OZONE_JUDGE_INJECT").map(|v| v != "0").unwrap_or(true) {
             // 2026-12-25 (master prompt 0.14, W1.3e): `ReadKgml` (signal order read from a directed relation's direction) and `AnalyzeSpatialTranscriptomics` (k-means domains and their marker
             // genes) gained judged sites in the biology pipeline; both are creations that are judged in the call itself, as `ReadRegulatoryNetwork` is.
-            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ReadKgml", "AnalyzeSpatialTranscriptomics", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeReaction", "IdentifyMaterial", "SegmentNetwork", "ModelPropagation", "ClassifySignature", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups", "ReadUniProt"];
+            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ReadKgml", "AnalyzeSpatialTranscriptomics", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeReaction", "IdentifyMaterial", "SegmentNetwork", "ModelPropagation", "ClassifySignature", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups", "ReadUniProt",
+            // 2026-12-25 (master prompt 0.14, W1.3e, geospatial): `ComputeRoute` joins each waypoint to the network at the nearest candidate within twice the nearest
+            // node's distance, asked at geo:route_snap (the action's own `judge` field; default false when the caller states none).
+            "ComputeRoute"];
             let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
             let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
             if let Some(a) = target {

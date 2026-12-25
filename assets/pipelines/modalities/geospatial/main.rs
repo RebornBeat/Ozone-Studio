@@ -140,12 +140,16 @@ pub enum GeoModalityAction {
         lat: f64, lon: f64,
         radius_m: f64,
     },
-    /// Compute route between points
+    /// Compute route between points.
+    /// 2026-12-25 (master prompt 0.14, W1.3e): the route follows `ConnectsTo` edges only, and each waypoint is joined to the network at a node within twice the distance of
+    /// the nearest one; `judge` asks each candidate at `geo:route_snap` and the nearest confirmed one is the snap (default false: the nearest one, and the result says so).
     ComputeRoute {
         graph_id: u64,
         waypoints: Vec<GeoPoint>,
         mode: RoutingMode,
         options: RouteOptions,
+        #[serde(default)]
+        judge: bool,
     },
     /// Spatial query: find features within area
     SpatialQuery {
@@ -678,6 +682,10 @@ pub struct GeocodedPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub importance: Option<f32>,
     pub bounding_box: Option<GeoBoundingBox>,
+    /// 2026-12-25 (master prompt 0.14, W1.3e): the passage of the text the reference was read from, kept on each result, so the judged pass can ask whether the text means THIS result
+    /// (the geocoder answers one name with several places, and nobody chose)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1178,6 +1186,9 @@ pub fn point_in_polygon(point: &GeoPoint, ring: &[GeoPoint]) -> bool {
 // PIPELINE EXECUTOR
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-25 (master prompt 0.14, W1.3e): `Clone`, so a builder that holds the executor by reference can still ask its nominations through the shared
+/// `judge_nominations` (each vote needs a call that owns what it captures): the clone is an owned copy of two paths.
+#[derive(Clone)]
 struct PipelineExecutor { zsei_path: String, prompt_pipeline_path: String }
 
 impl PipelineExecutor {
@@ -1521,7 +1532,9 @@ Return ONLY valid JSON array:
             }
             if cost > *dist.get(&node).unwrap_or(&u64::MAX) { continue; }
 
-            for edge in edges.iter().filter(|e| e.from_node == node || (!matches!(e.edge_type, GeoEdgeType::RoutesThrough) && e.to_node == node)) {
+            // 2026-12-25 (master prompt 0.14, W1.3e): the search walked EVERY edge type as if it were a road (a `Contains`, a `NearTo`, a `Within`), so a "route" could pass
+            // through the scene root or hop between places that are merely near each other. Only `ConnectsTo` edges are links a route can follow.
+            for edge in edges.iter().filter(|e| matches!(e.edge_type, GeoEdgeType::ConnectsTo) && (e.from_node == node || e.to_node == node)) {
                 let next = if edge.from_node == node { edge.to_node } else { edge.from_node };
                 if !valid_ids.contains(&next) { continue; }
                 // Compute edge cost from haversine distance
@@ -1728,6 +1741,10 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     let mut edges: Vec<GeoGraphEdge> = Vec::new();
     let mut node_id: u64 = 1;
     let mut edge_id: u64 = 1;
+    // 2026-12-25 (master prompt 0.14, W1.3e): what a RULE derives in this builder and no judge saw. Each is asked at its own site with its context; the edge stays whatever the
+    // verdict, which is written on it. The structural pass marks each as waiting.
+    let mut edge_nominations: Vec<judge::Nomination> = Vec::new();
+    let mut node_nominations: Vec<judge::Nomination> = Vec::new();
 
     // ── ROOT ──
     let root_id = node_id;
@@ -1848,7 +1865,14 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                     // If rj admin level > ri, rj is inside ri (higher admin_level = smaller unit)
                     if let (Some(al_i), Some(al_j)) = (ri.admin_level, rj.admin_level) {
                         if al_j > al_i && point_in_polygon(&rj.polygon.centroid, &ri.polygon.exterior) {
-                            edges.push(GeoGraphEdge { edge_id, from_node: nid_j, to_node: nid_i, edge_type: GeoEdgeType::AdministrativePartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+                            // 2026-12-25 (W1.3e): "a deeper admin level, and the centroid inside the other's outline" is a rule's nomination (an enclave's centroid lies inside the
+                            // country around it too). Asked in the judged pass with both regions named; the edge stays whatever the verdict.
+                            let mut properties = HashMap::new();
+                            properties.insert("basis".to_string(), serde_json::json!("the inner region's admin level is deeper and its centroid lies inside the outer region's outline"));
+                            if !run_judge { properties.insert("judged".to_string(), serde_json::Value::Null); properties.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
+                            edges.push(GeoGraphEdge { edge_id, from_node: nid_j, to_node: nid_i, edge_type: GeoEdgeType::AdministrativePartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties, ..Default::default() });
+                            edge_nominations.push(judge::Nomination { id: edge_id, site: "geo:administrative_part_of", nominated_by: "a deeper admin level and the centroid inside the other's outline (rule)".to_string(),
+                                question: format!("Region \"{}\" (admin level {}) has its centroid inside region \"{}\" (admin level {}). Is the first an ADMINISTRATIVE PART of the second (as a county is of a state), rather than an enclave or an independent unit inside its outline?", rj.name.as_deref().unwrap_or("unnamed"), al_j, ri.name.as_deref().unwrap_or("unnamed"), al_i) });
                             edge_id += 1;
                         }
                     }
@@ -1916,12 +1940,12 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: lid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
 
-        // Location inside which regions
+        // Location inside which regions. 2026-12-25 (master prompt 0.14, W1.3e): EVERY region that contains the point, holes honoured (it was the FIRST in analysis order only, holes
+        // ignored), as routes and trajectories already were.
         for (reg_data, &(_, reg_nid)) in analysis.regions.iter().zip(region_node_ids.iter()) {
-            if point_in_polygon(&loc.point, &reg_data.polygon.exterior) {
+            if point_in_polygon(&loc.point, &reg_data.polygon.exterior) && !reg_data.polygon.holes.iter().any(|h| h.len() >= 3 && point_in_polygon(&loc.point, h)) {
                 edges.push(GeoGraphEdge { edge_id, from_node: lid, to_node: reg_nid, edge_type: GeoEdgeType::LocatedIn, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
                 edge_id += 1;
-                break; // associate with most specific region (first match; could be improved with area sort)
             }
         }
 
@@ -1972,12 +1996,11 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             });
         }
 
-        // POI inside which region
+        // POI inside which regions. 2026-12-25 (W1.3e): EVERY region that contains the point, holes honoured (it was the first in analysis order only, holes ignored).
         for (reg_data, &(_, reg_nid)) in analysis.regions.iter().zip(region_node_ids.iter()) {
-            if point_in_polygon(&poi.point, &reg_data.polygon.exterior) {
+            if point_in_polygon(&poi.point, &reg_data.polygon.exterior) && !reg_data.polygon.holes.iter().any(|h| h.len() >= 3 && point_in_polygon(&poi.point, h)) {
                 edges.push(GeoGraphEdge { edge_id, from_node: reg_nid, to_node: pid, edge_type: GeoEdgeType::ContainsPOI, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
                 edge_id += 1;
-                break;
             }
         }
         node_id += 1;
@@ -2068,10 +2091,25 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: tmid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
 
-        // Routes affected by terrain
-        for &(_, route_nid) in &route_node_ids {
-            edges.push(GeoGraphEdge { edge_id, from_node: tmid, to_node: route_nid, edge_type: GeoEdgeType::ElevationAffects, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
+        // Routes affected by terrain. 2026-12-25 (W1.3e): it joined EVERY route to EVERY terrain model, near or far, and no judge saw it. A route is nominated only when the model's
+        // extent covers part of it (a route point inside the model's bounding box); each pair is asked in the judged pass and the edge stays whatever the verdict. A route
+        // outside the extent gets no edge, and is counted on the model's node.
+        let mut outside = 0usize;
+        let in_box = |p: &GeoPoint| p.lon >= terrain.bounding_box.min_lon && p.lon <= terrain.bounding_box.max_lon && p.lat >= terrain.bounding_box.min_lat && p.lat <= terrain.bounding_box.max_lat;
+        for (route_data, &(_, route_nid)) in analysis.routes.iter().zip(route_node_ids.iter()) {
+            if !route_data.geometry.points.iter().any(|p| in_box(p)) { outside += 1; continue; }
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!("part of the route lies inside the terrain model's extent"));
+            if !run_judge { properties.insert("judged".to_string(), serde_json::Value::Null); properties.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
+            edges.push(GeoGraphEdge { edge_id, from_node: tmid, to_node: route_nid, edge_type: GeoEdgeType::ElevationAffects, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties, ..Default::default() });
+            edge_nominations.push(judge::Nomination { id: edge_id, site: "geo:elevation_affects", nominated_by: "part of the route lies inside the terrain model's bounding box (rule)".to_string(),
+                question: format!("Terrain model {:?} (elevation {:.0} to {:.0} m over its extent, resolution {:.1} m) covers part of route \"{}\" ({:.0} m long). Does this terrain's relief AFFECT this route (its grade, its passability, its course)?", terrain.model_type, terrain.min_elevation_m, terrain.max_elevation_m, terrain.resolution_m, route_data.name.as_deref().unwrap_or("unnamed"), route_data.length_m) });
             edge_id += 1;
+        }
+        if outside > 0 {
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == tmid) {
+                n.attributes.insert("routes_outside_extent".to_string(), serde_json::json!(format!("{outside} route(s) lie outside this model's extent: no ElevationAffects edge is drawn for them")));
+            }
         }
 
         // Terrain cross-modal: → Depth (115) DSM/DTM
@@ -2180,6 +2218,15 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             hotness_score: 0.0,
             ..Default::default()
         });
+        // 2026-12-25 (W1.3e): the geocoder answers one name with several places, and the rule kept them all with equal standing; nobody asked which one the text means. A result
+        // that carries its passage is asked in the judged pass (the node stays whatever the verdict, which goes on it); in the structural pass it waits.
+        if let Some(passage) = place.context.as_ref() {
+            if !run_judge {
+                if let Some(n) = nodes.last_mut() { n.attributes.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
+            }
+            node_nominations.push(judge::Nomination { id: pid, site: "geo:place_reference_resolves_to", nominated_by: "the geocoder's result for a name the text contains (rule)".to_string(),
+                question: format!("A text says: \"{}\". The geocoder was asked for \"{}\"; this result is \"{}\" ({}) at lat {:.6}, lon {:.6}. Does the text's reference mean THIS place?", passage, place.query, place.display_name, place.place_type, place.point.lat, place.point.lon) });
+        }
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: pid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
         // Cross-modal: geocoded from text (100)
@@ -2194,6 +2241,18 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let exact: HashMap<u64, Vec<[f64; 2]>> = region_node_ids.iter().filter_map(|(rid, nid)| analysis.regions.iter().find(|r| r.region_id == *rid).map(|r| (*nid, r.polygon.exterior.iter().map(|p| [p.lon, p.lat]).collect()))).collect();
         // 2026-12-05: the same regions' polygons, to measure how much boundary a contacting pair SHARES (Borders versus Adjacent below)
         let polys: HashMap<u64, &GeoPolygon> = region_node_ids.iter().filter_map(|(rid, nid)| analysis.regions.iter().find(|r| r.region_id == *rid).map(|r| (*nid, &r.polygon))).collect();
+        // 2026-12-25 (W1.3e): a relation read from two BOUNDING BOXES alone (a pair without exact outlines) is a nomination, not a measurement. Each edge says so, waits for the
+        // judged pass, and is asked with both nodes' own statements. The edges stay whatever the verdict.
+        let said = |id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| prefix_chars_safe(&n.content, 400).to_string()).unwrap_or_default();
+        let mut boxed = |edges: &mut Vec<GeoGraphEdge>, edge_id: &mut u64, x: u64, y: u64, t: GeoEdgeType, what: &str| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!(format!("two bounding boxes: {what}")));
+            if !run_judge { properties.insert("judged".to_string(), serde_json::Value::Null); properties.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
+            edges.push(GeoGraphEdge { edge_id: *edge_id, from_node: x, to_node: y, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_nominations.push(judge::Nomination { id: *edge_id, site: "geo:bbox_relation", nominated_by: format!("two bounding boxes: {what} (a rule on the boxes; the pair has no exact outlines)"),
+                question: format!("Place 1: {}. Place 2: {}. Their bounding boxes say: {}. Does the relation {:?} hold from place 1 to place 2?", said(x), said(y), what, t) });
+            *edge_id += 1;
+        };
         for i in 0..bx.len() { for j in (i + 1)..bx.len() {
             let (a, b) = (bx[i], bx[j]);
             let inter_x = a.1 <= b.3 && b.1 <= a.3; let inter_y = a.2 <= b.4 && b.2 <= a.4;
@@ -2214,10 +2273,10 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                 continue;
             }                                       // identical boxes: no relation
             if a_in_b && b_in_a { continue; }   // identical boxes and no exact shapes: no relation from boxes alone
-            if a_in_b { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; edges.push(GeoGraphEdge { edge_id, from_node: b.0, to_node: a.0, edge_type: GeoEdgeType::Encloses, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
-            else if b_in_a { edges.push(GeoGraphEdge { edge_id, from_node: b.0, to_node: a.0, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Encloses, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
-            else if interior { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Overlaps, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
-            else { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Borders, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            if a_in_b { boxed(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Within, "the first box lies inside the second"); boxed(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Encloses, "the first box lies inside the second"); }
+            else if b_in_a { boxed(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Within, "the second box lies inside the first"); boxed(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Encloses, "the second box lies inside the first"); }
+            else if interior { boxed(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Overlaps, "the boxes overlap and neither holds the other"); }
+            else { boxed(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Borders, "the boxes touch and their interiors do not overlap"); }
         } }
     }
 
@@ -2243,11 +2302,18 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         }
         let pts: Vec<(u64, GeoPoint)> = analysis.locations.iter().zip(location_node_ids.iter()).map(|(l, &(_, n))| (n, l.point.clone()))
             .chain(analysis.regions.iter().filter_map(|r| region_node_ids.iter().find(|(id, _)| *id == r.region_id).map(|&(_, n)| (n, r.polygon.centroid.clone())))).collect();
+        let mut near_pairs: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
         for (i, (ni, pi)) in pts.iter().enumerate() {
-            let best = pts.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (nj, pj))| (*nj, haversine_distance_m(pi, pj))).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            if let Some((nj, d)) = best {
-                let mut pr = HashMap::new(); pr.insert("distance_m".to_string(), serde_json::json!(d)); pr.insert("basis".to_string(), serde_json::json!("nearest other location / region (centroid), haversine"));
-                edges.push(GeoGraphEdge { edge_id, from_node: *ni, to_node: nj, edge_type: GeoEdgeType::NearTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() });
+            // 2026-12-25 (W1.3e): it was the NEAREST other one only. Now every other one within twice the nearest's distance (a place with several places as near as its nearest
+            // was asked about one). Each pair is written once: a pair is in the graph when EITHER place nominates the other (the two thresholds can differ).
+            let mut others: Vec<(usize, u64, f64)> = pts.iter().enumerate().filter(|(j, _)| *j != i).map(|(j, (nj, pj))| (j, *nj, haversine_distance_m(pi, pj))).collect();
+            others.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+            let Some(&(_, _, nearest)) = others.first() else { continue };
+            for (_, nj, d) in others.iter().filter(|(_, _, d)| *d <= nearest * 2.0) {
+                let pair = if *ni < *nj { (*ni, *nj) } else { (*nj, *ni) };
+                if !near_pairs.insert(pair) { continue; }
+                let mut pr = HashMap::new(); pr.insert("distance_m".to_string(), serde_json::json!(d)); pr.insert("basis".to_string(), serde_json::json!(format!("haversine distance to the nearest other location / region (centroid), or to one within twice that distance (the nearest is {:.0} m)", nearest)));
+                edges.push(GeoGraphEdge { edge_id, from_node: *ni, to_node: *nj, edge_type: GeoEdgeType::NearTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() });
                 edge_id += 1;
             }
         }
@@ -2323,6 +2389,9 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     }
 
     // OnRoute / LocatedAt (2026-12-03, JUDGED). Nominations: each point of interest's NEAREST route (no distance cut-off); a location whose name equals a geocoded query.
+    // 2026-12-25 (master prompt 0.14, W1.3e): both nominators were narrower than the question. A point is asked about every route within TWICE the nearest's distance; a location is
+    // asked about every geocoded place within twice the distance of the nearest one, named like it or not (whether two places are the same is a question of identity, and a
+    // nominator is no entry ticket to it). Each pair is asked once.
     if run_judge {
         let by_path = |nodes: &Vec<GeoGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
         // distance in metres from a point to a segment, on a local flat projection (a nomination measure only)
@@ -2337,14 +2406,17 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         };
         let mut nominations: Vec<(u64, u64, GeoEdgeType, &'static str, &'static str, String)> = Vec::new();
         for poi in &analysis.pois {
-            let nearest = analysis.routes.iter()
+            let mut by_distance: Vec<(f64, &GeoRoute)> = analysis.routes.iter()
                 .filter_map(|r| r.geometry.points.windows(2).map(|w| seg_m(&poi.point, &w[0], &w[1])).min_by(|a, b| a.total_cmp(b)).map(|d| (d, r)))
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            let Some((d, route)) = nearest else { continue };
-            let (Some(pn), Some(rn)) = (by_path(&nodes, format!("/POI/{}", poi.poi_id)), by_path(&nodes, format!("/Route/{}", route.route_id))) else { continue };
-            nominations.push((pn, rn, GeoEdgeType::OnRoute, "geo:on_route", "nearest route to the point", format!(
-                "Point of interest \"{}\" ({}) at lat {:.6}, lon {:.6}. Its nearest route is \"{}\" ({}, {:.0} m long), {:.1} m away. Is this point on that route (not merely near it)?",
-                poi.name, poi.poi_type, poi.point.lat, poi.point.lon, route.name.as_deref().unwrap_or("unnamed"), not_stated::shown(&route.route_type), route.length_m, d)));
+                .collect();
+            by_distance.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let Some(&(nearest, _)) = by_distance.first() else { continue };
+            for (d, route) in by_distance.iter().filter(|(d, _)| *d <= nearest * 2.0) {
+                let (Some(pn), Some(rn)) = (by_path(&nodes, format!("/POI/{}", poi.poi_id)), by_path(&nodes, format!("/Route/{}", route.route_id))) else { continue };
+                nominations.push((pn, rn, GeoEdgeType::OnRoute, "geo:on_route", "the nearest route to the point, or one within twice that distance", format!(
+                    "Point of interest \"{}\" ({}) at lat {:.6}, lon {:.6}. Candidate route \"{}\" ({}, {:.0} m long), {:.1} m away (the nearest route is {:.1} m away). Is this point on that route (not merely near it)?",
+                    poi.name, poi.poi_type, poi.point.lat, poi.point.lon, route.name.as_deref().unwrap_or("unnamed"), not_stated::shown(&route.route_type), route.length_m, d, nearest)));
+            }
         }
         for loc in &analysis.locations {
             let Some(name) = loc.name.as_ref() else { continue };
@@ -2353,6 +2425,21 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                 nominations.push((ln, gn, GeoEdgeType::LocatedAt, "geo:located_at", "the location's name equals the geocoded query", format!(
                     "A location named \"{}\" at lat {:.6}, lon {:.6}. The geocoder's result for the same name is \"{}\" ({}) at lat {:.6}, lon {:.6}, {:.0} m away. Do they refer to the same place?",
                     name, loc.point.lat, loc.point.lon, place.display_name, place.place_type, place.point.lat, place.point.lon, haversine_distance_m(&loc.point, &place.point))));
+            }
+        }
+        // 2026-12-25 (W1.3e): a location whose name differs from the query was never nominated. Now every geocoded place within twice the distance of the nearest one to each
+        // location is asked about too; a place already asked about by its name above is not asked twice.
+        for loc in &analysis.locations {
+            let Some(ln) = by_path(&nodes, format!("/Location/{}", loc.location_id)) else { continue };
+            let mut by_distance: Vec<(f64, &GeocodedPlace)> = analysis.geocoded_places.iter().map(|g| (haversine_distance_m(&loc.point, &g.point), g)).collect();
+            by_distance.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let Some(&(nearest, _)) = by_distance.first() else { continue };
+            for (d, place) in by_distance.iter().filter(|(d, _)| *d <= nearest * 2.0) {
+                if loc.name.as_deref().map(|n| place.query.eq_ignore_ascii_case(n)).unwrap_or(false) { continue; }
+                let Some(gn) = by_path(&nodes, format!("/Place/{}", place.place_id)) else { continue };
+                nominations.push((ln, gn, GeoEdgeType::LocatedAt, "geo:located_at", "the nearest geocoded place to the location, or one within twice that distance", format!(
+                    "A location named \"{}\" at lat {:.6}, lon {:.6}. A geocoded place \"{}\" (the geocoder's result for \"{}\", {}) is at lat {:.6}, lon {:.6}, {:.0} m away (the nearest is {:.0} m away). Do they refer to the same place?",
+                    loc.name.as_deref().unwrap_or("unnamed"), loc.point.lat, loc.point.lon, place.display_name, place.query, place.place_type, place.point.lat, place.point.lon, d, nearest)));
             }
         }
         for (from, to, edge_type, site, nominated_by, q) in nominations {
@@ -2415,6 +2502,24 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             let Some(f) = by(&nodes, format!("/{}", t.feature)) else { continue };
             let d = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, GeoNodeType::TerrainModelNode, format!("DEM/{}", t.dem), format!("Elevation model {}", t.dem));
             link(&mut edges, &mut edge_id, f, d, GeoEdgeType::DerivedFromTerrain, serde_json::json!("stated source of the feature"));
+        }
+    }
+
+    // 2026-12-25 (W1.3e): the judged pass asks every nomination at its own site and writes the verdict on its edge. The edge stays whatever the verdict.
+    if run_judge && (!edge_nominations.is_empty() || !node_nominations.is_empty()) {
+        let owned = executor.clone();
+        let ask = move |_site: &str, p: String| { let owned = owned.clone(); async move { owned.llm_zero_shot(&p, 20).await } };
+        for (id, verdict, yes) in judge::judge_nominations(&edge_nominations, ask.clone()).await {
+            if let Some(e) = edges.iter_mut().find(|e| e.edge_id == id) {
+                e.properties.insert("judged".to_string(), serde_json::json!(yes));
+                e.properties.insert("judgement".to_string(), verdict);
+            }
+        }
+        for (id, verdict, yes) in judge::judge_nominations(&node_nominations, ask).await {
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) {
+                n.attributes.insert("judged".to_string(), serde_json::json!(yes));
+                n.attributes.insert("judgement".to_string(), verdict);
+            }
         }
     }
 
@@ -3179,6 +3284,14 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
             let mut places: Vec<GeocodedPlace> = Vec::new();
             let mut notes: Vec<String> = Vec::new();
             for name in &names {
+                // 2026-12-25 (W1.3e): the passage the reference was read from (its first sentence in the text, up to 400 characters), kept on each result
+                let bounds = |c: char| ".!?\n".contains(c);
+                let at = text.to_lowercase().find(&name.to_lowercase()).filter(|i| text.is_char_boundary(*i)).or_else(|| text.find(name.as_str()));
+                let context = at.map(|at| {
+                    let start = text[..at].rfind(bounds).map(|i| i + 1).unwrap_or(0);
+                    let end = text[at..].find(bounds).map(|i| at + i).unwrap_or(text.len());
+                    prefix_chars_safe(text[start..end].trim(), 400).to_string()
+                });
                 // every result the tool returns is kept: choosing among them would be a judgement nobody has made
                 match geo_tool("geo_search", serde_json::json!({ "query": name })).await {
                     Err(e) => return Ok(GeoModalityOutput { success: false, error: Some(format!("GeocodeReferences: the geocoder tool is unavailable ({e}); positions are never guessed by a model")), ..Default::default() }),
@@ -3186,7 +3299,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                         let before = places.len();
                         for v in out.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default() {
                             let (Some(lat), Some(lon)) = (v["lat"].as_f64(), v["lon"].as_f64()) else { notes.push(format!("{name}: a result without coordinates was not placed")); continue };
-                            places.push(GeocodedPlace { place_id: executor.generate_id(), query: name.clone(), point: GeoPoint { lat, lon, ..Default::default() }, display_name: v["display_name"].as_str().unwrap_or("").to_string(), address: GeoAddress::default(), place_type: v["type"].as_str().map(String::from).unwrap_or_default(), importance: None, bounding_box: None });
+                            places.push(GeocodedPlace { place_id: executor.generate_id(), query: name.clone(), point: GeoPoint { lat, lon, ..Default::default() }, display_name: v["display_name"].as_str().unwrap_or("").to_string(), address: GeoAddress::default(), place_type: v["type"].as_str().map(String::from).unwrap_or_default(), importance: None, bounding_box: None, context: context.clone() });
                         }
                         if places.len() == before { notes.push(format!("{name}: the geocoder returned no place")); }
                     }
@@ -3213,6 +3326,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                             place_type: v["type"].as_str().map(String::from).unwrap_or_default(),
                             importance: None,
                             bounding_box: None,
+                            context: None,
                         })
                     }).collect();
                     Ok(GeoModalityOutput { success: true, geocoded: Some(results), ..Default::default() })
@@ -3245,31 +3359,63 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                         place_type: String::new(),
                         importance: None,
                         bounding_box: None,
+                        context: None,
                     };
                     Ok(GeoModalityOutput { success: true, geocoded: Some(vec![place]), ..Default::default() })
                 }
             }
         }
 
-        GeoModalityAction::ComputeRoute { graph_id, waypoints, mode, options } => {
+        GeoModalityAction::ComputeRoute { graph_id, waypoints, mode, options, judge } => {
             let graph = executor.load_graph(graph_id)?;
             if waypoints.len() < 2 { return Ok(GeoModalityOutput { success: false, error: Some("Need ≥2 waypoints".into()), ..Default::default() }); }
 
-            // Find nearest nodes to each waypoint
-            let find_nearest = |wp: &GeoPoint| -> Option<u64> {
-                graph.nodes.iter()
-                    .filter_map(|n| n.point.as_ref().map(|p| (n.node_id, haversine_distance_m(p, wp))))
-                    .min_by(|(_, da), (_, db)| da.partial_cmp(db).unwrap_or(std::cmp::Ordering::Equal))
-                    .map(|(nid, _)| nid)
-            };
+            // 2026-12-25 (master prompt 0.14, W1.3e): a waypoint was snapped to its single NEAREST node with a point, of any kind, and no judge saw it. The candidates are the
+            // nodes the routable network joins (the ends of a `ConnectsTo` edge) within twice the distance of the nearest one. With `judge` each is asked at `geo:route_snap`
+            // and the nearest confirmed one is the snap; without it the nearest one is, and the result says so.
+            let mut notes: Vec<String> = Vec::new();
+            let on_network: std::collections::HashSet<u64> = graph.edges.iter().filter(|e| matches!(e.edge_type, GeoEdgeType::ConnectsTo)).flat_map(|e| [e.from_node, e.to_node]).collect();
+            let ex = &executor;
+            let ask = |p: String| async move { ex.llm_zero_shot(&p, 20).await };
+            let mut snaps: Vec<Option<u64>> = Vec::new();
+            let mut snap_rows: Vec<serde_json::Value> = Vec::new();
+            for (wi, wp) in waypoints.iter().enumerate() {
+                let mut candidates: Vec<(u64, f64, String)> = graph.nodes.iter()
+                    .filter(|n| on_network.contains(&n.node_id))
+                    .filter_map(|n| n.point.as_ref().map(|p| (n.node_id, haversine_distance_m(p, wp), n.content.clone())))
+                    .collect();
+                candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                let Some(&(_, nearest, _)) = candidates.first() else {
+                    snaps.push(None);
+                    snap_rows.push(serde_json::json!({ "waypoint": wi, "lat": wp.lat, "lon": wp.lon, "candidates": [], "note": "no node of the routable network has a point" }));
+                    continue;
+                };
+                let mut rows: Vec<serde_json::Value> = Vec::new();
+                let mut confirmed: Vec<(u64, f64)> = Vec::new();
+                for (nid, d, content) in candidates.iter().filter(|(_, d, _)| *d <= nearest * 2.0) {
+                    let mut row = serde_json::json!({ "node_id": nid, "distance_m": d, "node": content, "chosen": false });
+                    if judge {
+                        let q = format!("A route is to pass through the waypoint lat {:.6}, lon {:.6}. The nearest node of the routable network is {:.0} m away; this node is {:.0} m away: {}. Is this the node of the network that the waypoint joins (the right place for the route to pass)?", wp.lat, wp.lon, nearest, d, content);
+                        let yes = judge::confirm(ask, &q, true).await;
+                        row["judged"] = serde_json::json!(yes);
+                        row["judgement"] = judge::verdict_record("geo:route_snap", "a node of the routable network within twice the distance of the nearest one to the waypoint", &q, yes);
+                        if yes { confirmed.push((*nid, *d)); }
+                    }
+                    rows.push(row);
+                }
+                let chosen = if judge { confirmed.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, _)| *n).or(Some(nearest)) } else { Some(nearest) };
+                if judge && confirmed.is_empty() { notes.push(format!("waypoint {}: no candidate node was confirmed as its snap; the nearest one is used, {:.0} m away", wi + 1, nearest)); }
+                if !judge { notes.push(format!("waypoint {}: snapped to the nearest node of the routable network, {:.0} m away (not judged: the call did not ask for the judge)", wi + 1, nearest)); }
+                if let Some(c) = chosen { if let Some(r) = rows.iter_mut().find(|r| r["node_id"].as_u64() == Some(c)) { r["chosen"] = serde_json::json!(true); } }
+                snaps.push(chosen);
+                snap_rows.push(serde_json::json!({ "waypoint": wi, "lat": wp.lat, "lon": wp.lon, "candidates": rows }));
+            }
 
             let mut full_route_pts: Vec<GeoPoint> = Vec::new();
             let mut total_length = 0.0f64;
-            let mut notes: Vec<String> = Vec::new();
 
-            for segment in waypoints.windows(2) {
-                let from_nid = find_nearest(&segment[0]);
-                let to_nid = find_nearest(&segment[1]);
+            for (si, segment) in waypoints.windows(2).enumerate() {
+                let (from_nid, to_nid) = (snaps[si], snaps[si + 1]);
                 let direct_dist = haversine_distance_m(&segment[0], &segment[1]);
 
                 full_route_pts.push(segment[0].clone());
@@ -3286,7 +3432,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                 }
 
                 if !followed && !matches!(mode, RoutingMode::Aviation | RoutingMode::Maritime) {
-                    notes.push(format!("no path in the graph between two waypoints: that leg is the great circle ({direct_dist:.0} m), not a {mode:?} route"));
+                    notes.push(format!("no path along `ConnectsTo` edges between two waypoints: that leg is the great circle ({direct_dist:.0} m), not a {mode:?} route"));
                 }
             }
             full_route_pts.push(waypoints.last().unwrap().clone());
@@ -3313,7 +3459,9 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                 }),
                 ..Default::default()
             };
-            Ok(GeoModalityOutput { success: true, route: Some(route), notes, ..Default::default() })
+            Ok(GeoModalityOutput { success: true, route: Some(route), notes,
+                query_result: Some(serde_json::json!({ "snaps": snap_rows, "judge": judge, "routable_edges": "ConnectsTo", "options_read": "none: the call's `options` is not read by this action" })),
+                ..Default::default() })
         }
 
         GeoModalityAction::SpatialQuery { graph_id, query } => {
