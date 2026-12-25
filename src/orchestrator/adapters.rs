@@ -82,7 +82,9 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
         // ComputeTileZones, ReadRegulatoryNetwork, ClassifyTexture, SignalWindows, ReadKicadPcb, AnalyzeFile, AnalyzeMolecule, AnalyzeEnvi …) crosses THIS seam,
         // so the flag is set here — unless the caller states its own value. A crate whose action has no `judge` field ignores it. `OZONE_JUDGE_INJECT=0` switches it off.
         if (100..=140).contains(&pipeline_id) && std::env::var("OZONE_JUDGE_INJECT").map(|v| v != "0").unwrap_or(true) {
-            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeReaction", "IdentifyMaterial", "SegmentNetwork", "ModelPropagation", "ClassifySignature", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups", "ReadUniProt"];
+            // 2026-12-25 (master prompt 0.14, W1.3e): `ReadKgml` (signal order read from a directed relation's direction) and `AnalyzeSpatialTranscriptomics` (k-means domains and their marker
+            // genes) gained judged sites in the biology pipeline; both are creations that are judged in the call itself, as `ReadRegulatoryNetwork` is.
+            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ReadKgml", "AnalyzeSpatialTranscriptomics", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeReaction", "IdentifyMaterial", "SegmentNetwork", "ModelPropagation", "ClassifySignature", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups", "ReadUniProt"];
             let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
             let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
             if let Some(a) = target {

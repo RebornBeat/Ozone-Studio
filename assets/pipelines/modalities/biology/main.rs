@@ -121,11 +121,15 @@ pub enum BiologyModalityAction {
     /// optional input (`measurement`: spots with coordinates and per-gene counts, the neighbourhood rule, the Gi* gene list, the permutation
     /// request). Optional + `#[serde(default)]` (the file's convention, as `judge` on `ReadRegulatoryNetwork`) so callers that only carry `data`
     /// keep deserializing; without a measurement the action fails naming what it needs instead of reporting an analysis built from words.
+    /// 2026-12-25 (master prompt 0.14, W1.3e): `judge` asks each nomination the spatial rules derive (every k-means cluster as one spatial domain at `biology:spatial_domain`;
+    /// every marker gene of a domain at `biology:spatial_domain_marker`) and writes the verdict beside it. Default false: the rule's claim, marked not judged.
     AnalyzeSpatialTranscriptomics {
         data: SpatialTranscriptomicsData,
         #[serde(default)]
         measurement: Option<SpatialTxMeasurement>,
         project_id: u64,
+        #[serde(default)]
+        judge: bool,
     },
     /// Classify cell types from expression profiles
     ClassifyCellTypes {
@@ -151,7 +155,9 @@ pub enum BiologyModalityAction {
     /// 2026-12-02: NATIVE KGML read → pathway graph. Only what the file's rows state becomes an edge: `activation` / `expression` → Activates, `inhibition` / `repression` → Inhibits,
     /// `binding/association` → BoundTo, a directed PPrel / GErel regulation → UpstreamOf + DownstreamOf, reaction substrates / products → SubstrateOf / ProductOf, entries naming the
     /// reaction → CatalyzedBy, group components → PartOf. Relation subtypes with no such meaning are LISTED in `query_result.unmapped_relations`, never dropped.
-    ReadKgml { path: String, project_id: u64 },
+    /// 2026-12-25 (master prompt 0.14, W1.3e): the signal order (UpstreamOf / DownstreamOf) is READ from a directed relation's direction, a nomination. `judge` asks each pair at
+    /// `biology:kgml_signal_order` and writes the verdict on both of its edges, which stay whatever the verdict. Default false: the edges say they were not judged.
+    ReadKgml { path: String, project_id: u64, #[serde(default)] judge: bool },
     /// 2026-12-02: NATIVE SBML → model graph: species and reaction nodes; reactant —SubstrateOf→ reaction, product —ProductOf→ reaction, reaction —CatalyzedBy→ a modifier whose
     /// sboTerm states a catalyst, an inhibitor-sbo modifier —Inhibits→ the reaction. Other modifiers are listed in `query_result.unmapped_modifiers`.
     ReadSbml { path: String, project_id: u64 },
@@ -1034,6 +1040,9 @@ pub struct BiologyGraphNode {
     pub habitat: Option<String>,
     pub location: Option<[f64; 2]>,
     pub activity_score: Option<f64>,
+    /// 2026-12-25 (master prompt 0.14, W1.3e): what a judgement says about a rule-derived claim on this node (`judged`, `judgement`), as the other template crates' nodes carry.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -1280,6 +1289,9 @@ pub struct GraphStateTransition { pub from: GraphStateType, pub to: GraphStateTy
 // PIPELINE EXECUTOR
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// 2026-12-25 (master prompt 0.14, W1.3e): `Clone`, so a builder that holds the executor by reference can still ask its nominations through the shared
+/// `judge_nominations` (each vote needs a call that owns what it captures): the clone is a owned copy of two paths.
+#[derive(Clone)]
 struct PipelineExecutor { zsei_path: String, prompt_pipeline_path: String }
 
 impl PipelineExecutor {
@@ -1409,6 +1421,8 @@ Return ONLY valid JSON array:
         // the prompt with no items in it is what each batch is charged for; the same text renders every batch
         let render = |list_json: &str| format!(r#"
 Classify scRNA-seq cell clusters from {tissue} tissue based on marker genes.
+A cluster's "marker_genes" are the genes recorded with expression above 1.0 in at least one of its cells, in alphabetical order: a threshold, not a
+ranking. Weigh them as such.
 
 Clusters:
 {list_json}
@@ -1456,25 +1470,45 @@ Return ONLY valid JSON array:
 
     async fn infer_disease_pathway_associations_llm_proposed(&self, pathways: &[BiologicalPathway], diseases: &[DiseaseAssociation]) -> Vec<(String, String)> {
         if pathways.is_empty() || diseases.is_empty() { return vec![]; }
+        // 2026-12-25 (master prompt 0.14, W1.3e): this site sent every pathway and every disease in ONE prompt behind a 500-token reply, and a reply that did not parse
+        // gave nothing: a cap on the associations it can return, and a silent loss. Now the diseases are sent in batches that fit the READING window INCLUDING the answers
+        // (shared/window_batch.rs), and a reply that does not parse, or that answers nothing for several diseases, has its batch split and asked again down to one
+        // disease, as the cell-type proposer does. Every disease is sent.
         let pw_names: Vec<&str> = pathways.iter().map(|p| p.name.as_str()).collect();
-        let dis_names: Vec<&str> = diseases.iter().map(|d| d.disease_name.as_str()).collect();
-
-        let prompt = format!(r#"
+        let dis_names: Vec<String> = diseases.iter().map(|d| d.disease_name.clone()).collect();
+        let render = |list_json: &str| format!(r#"
 Which pathways are most likely involved in each disease based on known biology?
 
 Pathways: {}
 Diseases: {}
 
-Return ONLY valid JSON array:
-[{{"pathway_name": "...", "disease_name": "...", "evidence": "brief reason"}}]"#,
-            pw_names.join(", "), dis_names.join(", "));
+Return ONLY valid JSON array, one object per pathway-disease pair:
+[{{"pathway_name": "...", "disease_name": "...", "evidence": "brief reason"}}]"#, pw_names.join(", "), list_json);
+        // one answer names its two names and a short reason, and one disease may draw several pathways
+        let reply_item_tokens: usize = 160;
+        let fit = window_batch::first_batch_len_with_reply(&dis_names, &render(""), reply_item_tokens, |v| v.clone());
+        if fit < diseases.len() {
+            let mut out = Box::pin(self.infer_disease_pathway_associations_llm_proposed(pathways, &diseases[..fit])).await;
+            out.extend(Box::pin(self.infer_disease_pathway_associations_llm_proposed(pathways, &diseases[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 500).await {
+        let prompt = render(&serde_json::to_string_pretty(&dis_names).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(dis_names.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
-                    .into_iter().filter_map(|v| Some((v["pathway_name"].as_str()?.to_string(), v["disease_name"].as_str()?.to_string())))
-                    .collect()
+                match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                    // an answer for this batch: it parses and names something
+                    Ok(rows) if !rows.is_empty() || diseases.len() == 1 => rows.into_iter().filter_map(|v| Some((v["pathway_name"].as_str()?.to_string(), v["disease_name"].as_str()?.to_string()))).collect(),
+                    // otherwise the batch is split and asked again, down to one disease: never an empty answer for many diseases
+                    _ if diseases.len() > 1 => {
+                        let mid = diseases.len() / 2;
+                        let mut both = Box::pin(self.infer_disease_pathway_associations_llm_proposed(pathways, &diseases[..mid])).await;
+                        both.extend(Box::pin(self.infer_disease_pathway_associations_llm_proposed(pathways, &diseases[mid..])).await);
+                        both
+                    }
+                    _ => Vec::new(),
+                }
             }
             Err(_) => vec![],
         }
@@ -1771,7 +1805,7 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
 /// Build + persist the pathway graph of one KGML file (2026-12-02). See the action's doc for the row → edge mapping.
-async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64, judge: bool) -> BiologyModalityOutput {
     let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
     let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
     let k = match kgml::parse(&text) { Ok(k) => k, Err(e) => return fail(format!("{path}: {e}")) };
@@ -1791,12 +1825,13 @@ async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) ->
         });
         id
     };
-    let mut add_edge = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType, basis: serde_json::Value| {
+    let mut add_edge = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType, basis: serde_json::Value| -> u64 {
         let mut properties = HashMap::new();
         properties.insert("source".to_string(), serde_json::json!("kgml"));
         properties.insert("basis".to_string(), basis);
         edges.push(BiologyGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
         next_edge += 1;
+        next_edge - 1
     };
     let root = add_node(&mut nodes, BiologyNodeType::BiologyScene, format!("KEGG pathway {title} [{}] org={}", k.name, k.org), k.name.clone(), vec!["biology".into(), "pathway".into(), title.to_lowercase()]);
     let words = |s: &str| -> Vec<String> { s.split(|c: char| c == ',' || c.is_whitespace()).map(|w| w.trim().trim_end_matches("...").to_lowercase()).filter(|w| !w.is_empty()).collect() };
@@ -1813,6 +1848,8 @@ async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) ->
         for c in &e.components { if let Some(&m) = by_entry.get(c) { add_edge(&mut edges, m, group, BiologyEdgeType::PartOf, serde_json::json!("group component")); } }
     }
     let mut unmapped: Vec<serde_json::Value> = Vec::new();
+    // the signal-order nominations: (upstream edge, downstream edge, entry a, entry b, relation type, subtype names)
+    let mut signal_order: Vec<(u64, u64, u64, u64, String, Vec<String>)> = Vec::new();
     for r in &k.relations {
         let (Some(&a), Some(&b)) = (by_entry.get(&r.entry1), by_entry.get(&r.entry2)) else { unmapped.push(serde_json::json!({ "entry1": r.entry1, "entry2": r.entry2, "type": r.rtype, "reason": "an endpoint is not an entry of this file" })); continue };
         let names: Vec<String> = r.subtypes.iter().map(|s| s.0.clone()).collect();
@@ -1823,8 +1860,13 @@ async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) ->
         if names.iter().any(|n| n == "binding/association") { add_edge(&mut edges, a, b, BiologyEdgeType::BoundTo, basis.clone()); mapped = true; }
         // a directed regulation (PPrel / GErel) states the signal order entry1 → entry2
         if (r.rtype == "PPrel" || r.rtype == "GErel") && names.iter().any(|n| matches!(n.as_str(), "activation" | "inhibition" | "expression" | "repression" | "phosphorylation" | "dephosphorylation")) {
-            add_edge(&mut edges, a, b, BiologyEdgeType::UpstreamOf, basis.clone());
-            add_edge(&mut edges, b, a, BiologyEdgeType::DownstreamOf, basis.clone());
+            // 2026-12-25 (W1.3e): which of the two acts UPSTREAM of the other is read here from the relation's direction: a nomination. The two edges are written; with `judge`
+            // each pair is asked below and the verdict goes on both edges, which stay whatever the verdict. Without it they say they were not judged.
+            let mut order_basis = basis.clone();
+            order_basis["signal_order_basis"] = serde_json::json!("read from the relation's direction (entry1 to entry2); not judged");
+            let upstream_edge = add_edge(&mut edges, a, b, BiologyEdgeType::UpstreamOf, order_basis.clone());
+            let downstream_edge = add_edge(&mut edges, b, a, BiologyEdgeType::DownstreamOf, order_basis);
+            signal_order.push((upstream_edge, downstream_edge, a, b, r.rtype.clone(), names.clone()));
             mapped = true;
         }
         if !mapped { unmapped.push(serde_json::json!({ "entry1": r.entry1, "entry2": r.entry2, "type": r.rtype, "subtypes": names })); }
@@ -1843,6 +1885,28 @@ async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) ->
         let names: Vec<&str> = rx.name.split_whitespace().collect();
         for e in k.entries.iter().filter(|e| e.reaction.as_deref().map(|r| r.split_whitespace().any(|x| names.contains(&x))).unwrap_or(false) && e.etype != "map" && e.etype != "compound") {
             if let Some(&g) = by_entry.get(&e.id) { add_edge(&mut edges, rn, g, BiologyEdgeType::CatalyzedBy, serde_json::json!({ "reaction": rx.name })); }
+        }
+    }
+    // 2026-12-25 (W1.3e): with `judge`, each signal-order nomination is asked with both entries and the relation as its context; the verdict goes on both of its edges
+    if judge && !signal_order.is_empty() {
+        let owned = executor.clone();
+        let label_of = |id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| n.content.clone()).unwrap_or_default();
+        let nominations: Vec<judge::Nomination> = signal_order.iter().enumerate().map(|(i, (_, _, a, b, rtype, names))| {
+            let (from, to) = (label_of(*a), label_of(*b));
+            judge::Nomination { id: i as u64, site: "biology:kgml_signal_order", nominated_by: "a directed KGML relation (PPrel or GErel with a regulation subtype): its direction read as the signal's order".to_string(),
+                question: format!("KEGG pathway {title} (org {}): the file states a directed {rtype} from \"{from}\" to \"{to}\" with the subtype(s) {}. Does the first act UPSTREAM of the second in this pathway's signal flow (does the signal pass from it to the other)?", k.org, names.join(", ")) }
+        }).collect();
+        let ask = move |_site: &str, p: String| { let owned = owned.clone(); async move { owned.llm_zero_shot(&p, 20).await } };
+        for (i, verdict, yes) in judge::judge_nominations(&nominations, ask).await {
+            let (upstream_edge, downstream_edge) = (signal_order[i as usize].0, signal_order[i as usize].1);
+            for eid in [upstream_edge, downstream_edge] {
+                if let Some(e) = edges.iter_mut().find(|e| e.edge_id == eid) {
+                    if let Some(b) = e.properties.get_mut("basis").and_then(|v| v.as_object_mut()) { b.remove("signal_order_basis"); }
+                    e.properties.insert("judged".to_string(), serde_json::json!(yes));
+                    e.properties.insert("judgement".to_string(), verdict.clone());
+                }
+            }
+            if !yes { judge::record_unresolved("biology:kgml_signal_order", &format!("{title}: signal order of relation {i}"), &nominations[i as usize].question); }
         }
     }
     let counts = serde_json::json!({ "pathway": k.name, "title": title, "entries": k.entries.len(), "relations": k.relations.len(), "reactions": k.reactions.len(), "nodes": nodes.len(), "edges": edges.len(), "unmapped_relations": unmapped });
@@ -2095,7 +2159,10 @@ async fn biopax_graph(executor: &PipelineExecutor, path: &str, project_id: u64) 
             else if biopax::CONVERSIONS.contains(&it.class.as_str()) { BiologyNodeType::MetabolicReactionNode }
             else if it.class == "SmallMolecule" { BiologyNodeType::MetaboliteNode }
             else if it.class == "Complex" || biopax::INTERACTIONS.contains(&it.class.as_str()) { BiologyNodeType::ProteinInteractionNode }
-            else { BiologyNodeType::GeneNode };
+            // 2026-12-25 (W1.3e): only a BioPAX `Gene` is a gene. A protein, an RNA, a DNA, a region or another physical entity is a stated class with no typed node of
+            // its own (it was drawn as a gene); its stated class stays in the node's text.
+            else if it.class == "Gene" { BiologyNodeType::GeneNode }
+            else { BiologyNodeType::SuppliedRecord };
         let id = node(&mut nodes, node_type, format!("{} {name} [{}]", it.class, it.id), it.id.clone(), name.to_lowercase());
         by_id.insert(it.id.clone(), id);
         edge(&mut edges, root, id, BiologyEdgeType::Contains, "element of the file");
@@ -2162,7 +2229,9 @@ async fn biopax_graph(executor: &PipelineExecutor, path: &str, project_id: u64) 
 /// text; no number comes from them. Without a measurement the action fails naming what it needs
 /// instead of reporting an analysis built from words. Same shape as the other native builders
 /// (kgml_graph / sbml_graph / gmt_graph / biopax_graph).
-async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscriptomicsData, measurement: &SpatialTxMeasurement, project_id: u64) -> BiologyModalityOutput {
+async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscriptomicsData, measurement: &SpatialTxMeasurement, project_id: u64, judge: bool) -> BiologyModalityOutput {
+    // 2026-12-25 (W1.3e): this graph is a creation, not a two-pass build: without `judge` a rule's claim says here that it was not judged
+    let unjudged: Option<&str> = if judge { None } else { Some("not judged: the call did not ask for the judge (`judge` absent or false); the rule's claim stands as written") };
     let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
     let (spots, bad_coords, bad_counts) = measured_spots(&measurement.spots);
     if spots.is_empty() {
@@ -2304,11 +2373,19 @@ async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscripto
     }
 
     // ── DOMAIN NODES ── one per cluster the k-means found, with its marker genes and its spots
+    // 2026-12-25 (W1.3e): the clusters and their marker genes are what two RULES derive (k-means; a one-vs-rest comparison of means). Each is a nomination: with `judge` it is
+    // asked below and the verdict goes beside it; without it the claim says it was not judged. The claims stay whatever the verdict.
+    let mut domain_nominations: Vec<judge::Nomination> = Vec::new();
+    let mut marker_nominations: Vec<judge::Nomination> = Vec::new();
     for (di, d) in domains.iter().enumerate() {
         let id = add_node(&mut nodes, BiologyNodeType::SpatialDomainNode,
             format!("Spatial domain {} [{}] — spots={} centroid=({:.4}, {:.4}) radius={:.4} markers={}", di, data.tissue, d.members.len(), d.cx, d.cy, d.radius, d.markers.join(",")),
             format!("spatial_domain_{di}"), vec!["spatial-domain".into(), format!("domain_{di}")],
             None, Some(d.expressed_genes.len() as u32), None);
+        if let Some(n) = nodes.last_mut() {
+            n.properties.insert("basis".to_string(), serde_json::json!(format!("k-means over total-count-normalized expression, k = {k_requested}")));
+            if let Some(u) = unjudged { n.properties.insert("judgement".to_string(), serde_json::json!(u)); }
+        }
         add_edge(&mut edges, root, id, BiologyEdgeType::Contains, "spatial domain found by clustering the measured expression".into(), None);
         for &m in &d.members {
             add_edge(&mut edges, spot_nid[m], id, BiologyEdgeType::PartOf,
@@ -2323,9 +2400,37 @@ async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscripto
         }
         for g in &d.markers {
             if let Some(&gn) = gene_nid.get(g) {
+                // the two means the rule compared, shown to the judge
+                let (inside, outside) = genes.iter().position(|x| x == g).map(|gi| {
+                    let (mut a, mut b) = (0.0f64, 0.0f64);
+                    for (i, p) in profiles.iter().enumerate() { if d.members.contains(&i) { a += p[gi]; } else { b += p[gi]; } }
+                    (a / d.members.len().max(1) as f64, b / profiles.len().saturating_sub(d.members.len()).max(1) as f64)
+                }).unwrap_or((f64::NAN, f64::NAN));
                 add_edge(&mut edges, gn, id, BiologyEdgeType::MarkerOf,
-                    "marker: mean normalized expression inside the domain exceeds the mean outside it (one-vs-rest)".into(), None);
+                    "marker: mean normalized expression inside the domain exceeds the mean outside it (one-vs-rest)".into(), unjudged.map(|u| ("judgement", serde_json::json!(u))));
+                marker_nominations.push(judge::Nomination { id: edges.len() as u64, site: "biology:spatial_domain_marker", nominated_by: "mean normalized expression inside the domain exceeds the mean outside it (a one-vs-rest rule)".to_string(),
+                    question: format!("Spatial transcriptomics of {} ({}): spatial domain {di} has {} spots. Gene {g}: its mean normalized expression is {inside:.4} inside the domain and {outside:.4} outside it. Is {g} a MARKER of this domain (a gene this domain expresses characteristically)?", data.tissue, data.species, d.members.len()) });
             }
+        }
+        domain_nominations.push(judge::Nomination { id, site: "biology:spatial_domain", nominated_by: "deterministic k-means over the spots' normalized expression (a rule's clustering)".to_string(),
+            question: format!("Spatial transcriptomics of {} ({}): {} spots. Deterministic k-means with k = {k_requested} on total-count-normalized expression puts {} spots in one cluster (centroid {:.4}, {:.4}; radius {:.4}); its one-vs-rest marker genes: {}. Is this cluster ONE SPATIAL DOMAIN of the tissue (a coherent region of it), rather than an artefact of the clustering?", data.tissue, data.species, spots.len(), d.members.len(), d.cx, d.cy, d.radius, d.markers.join(", ")) });
+    }
+    if judge && (!domain_nominations.is_empty() || !marker_nominations.is_empty()) {
+        let owned = executor.clone();
+        let ask = move |_site: &str, p: String| { let owned = owned.clone(); async move { owned.llm_zero_shot(&p, 20).await } };
+        for (id, verdict, yes) in judge::judge_nominations(&domain_nominations, ask.clone()).await {
+            if let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) {
+                n.properties.insert("judged".to_string(), serde_json::json!(yes));
+                n.properties.insert("judgement".to_string(), verdict);
+            }
+        }
+        for (id, verdict, yes) in judge::judge_nominations(&marker_nominations, ask).await {
+            let asked = marker_nominations.iter().find(|n| n.id == id).map(|n| n.question.as_str()).unwrap_or("");
+            if let Some(e) = edges.iter_mut().find(|e| e.edge_id == id) {
+                e.properties.insert("judged".to_string(), serde_json::json!(yes));
+                e.properties.insert("judgement".to_string(), verdict);
+            }
+            if !yes { judge::record_unresolved("biology:spatial_domain_marker", &format!("marker edge {id}"), asked); }
         }
     }
 
@@ -2848,6 +2953,14 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
     let mut edges: Vec<BiologyGraphEdge> = Vec::new();
     let mut node_id: u64 = 1;
     let mut edge_id: u64 = 1;
+    // 2026-12-25 (master prompt 0.14, W1.3e): what a RULE derives in this builder and no judge saw. Each claim is asked at its own site with its context; the claim stays
+    // whatever the verdict, which is written beside it (a node property, or a property on the edge). The structural pass marks each as waiting.
+    let mut node_nominations: Vec<judge::Nomination> = Vec::new();
+    let mut edge_nominations: Vec<judge::Nomination> = Vec::new();
+    // each stated regulation, drawn between its two genes where the genes are made
+    let mut regulations: Vec<(u64, String, String, String, String, Option<String>)> = Vec::new();
+    // the regulations whose type the analysis does not state: (edge, regulator, target, effect size, p), asked in the judged pass
+    let mut unsigned: Vec<(u64, String, String, String, Option<String>)> = Vec::new();
 
     // ── ROOT ──
     let root_id = node_id;
@@ -2949,14 +3062,31 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut __kw: Vec<String> = vec!["cellular-process".into(), proc.name.to_lowercase()]; if not_stated::is_stated(&proc.process_type) { __kw.push(format!("{:?}", proc.process_type).to_lowercase()); } __kw },
             hotness_score: 0.0,
+            // 2026-12-25 (W1.3e): "not active, so pathological" is the rule's claim. It waits for its judgement in the structural pass; the judged pass writes the verdict beside it.
+            properties: if proc.is_active == Some(false) && !run_judge {
+                HashMap::from([("judged".to_string(), serde_json::Value::Null), ("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL))])
+            } else { HashMap::new() },
             ..Default::default()
         });
+        if proc.is_active == Some(false) {
+            node_nominations.push(judge::Nomination { id: pnid, site: "biology:process_pathological", nominated_by: "a cellular process recorded as not active (the rule: not active means pathological)".to_string(),
+                question: format!("Cellular process \"{}\"{} in {} is recorded as NOT active (activity score {:?}). Is this process PATHOLOGICAL here: is its inactivity a sign of disease or of damage in this organism?",
+                    proc.name, proc.go_id.as_ref().map(|g| format!(" ({g})")).unwrap_or_default(), analysis.organism, proc.activity_score) });
+        }
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: pnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
         // Pathway → process
         for pw_id in &proc.associated_pathways {
             if let Some(&pw_nid) = pathway_id_to_nid.get(pw_id) {
-                edges.push(BiologyGraphEdge { edge_id, from_node: pw_nid, to_node: pnid, edge_type: BiologyEdgeType::PathwayRegulatesProcess, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                // 2026-12-25 (W1.3e): the analysis lists the pathway among the process's ASSOCIATED pathways; that it REGULATES the process is the rule's claim, asked in the
+                // judged pass. The edge stays whatever the verdict.
+                let mut properties = HashMap::new();
+                properties.insert("basis".to_string(), serde_json::json!("the pathway is listed among the process's associated pathways"));
+                if !run_judge { properties.insert("judged".to_string(), serde_json::Value::Null); properties.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
+                edges.push(BiologyGraphEdge { edge_id, from_node: pw_nid, to_node: pnid, edge_type: BiologyEdgeType::PathwayRegulatesProcess, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                let pw_name = analysis.pathways.iter().find(|p| p.pathway_id == *pw_id).map(|p| p.name.clone()).unwrap_or_else(|| pw_id.clone());
+                edge_nominations.push(judge::Nomination { id: edge_id, site: "biology:pathway_regulates_process", nominated_by: "a pathway listed among the process's associated pathways (the rule: an associated pathway regulates the process)".to_string(),
+                    question: format!("Pathway \"{}\" is listed among the pathways associated with the cellular process \"{}\". Does this pathway REGULATE this process (control how it runs), rather than only share genes with it or take part in it?", pw_name, proc.name) });
                 edge_id += 1;
             }
         }
@@ -3011,7 +3141,8 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
         if let Some(ref ct_name) = cluster.cell_type_assignment {
             if let Some(ct) = analysis.cell_types.iter().find(|c| c.name == *ct_name) {
                 if let Some(&ct_nid) = celltype_id_to_nid.get(&ct.cell_type_id) {
-                    edges.push(BiologyGraphEdge { edge_id, from_node: clnid, to_node: ct_nid, edge_type: BiologyEdgeType::MarkerOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    // 2026-12-25 (W1.3e): the cluster's stated cell-type ASSIGNMENT is drawn as what it states (it was `MarkerOf`: a cluster is not a marker of a cell type)
+                    edges.push(BiologyGraphEdge { edge_id, from_node: clnid, to_node: ct_nid, edge_type: BiologyEdgeType::InstanceOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: HashMap::from([("basis".to_string(), serde_json::json!("the cluster's cell type assignment"))]), ..Default::default() });
                     edge_id += 1;
                 }
             }
@@ -3229,18 +3360,32 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
                     EcologicalInteractionType::Mutualism | EcologicalInteractionType::Commensalism => BiologyEdgeType::CoExistsWith,
                     EcologicalInteractionType::Parasitism => BiologyEdgeType::ParasitesOn,
                     EcologicalInteractionType::Pollination => BiologyEdgeType::PolllinatesOrDispurses,   // K17: the analysis' own interaction class
-                    _ => BiologyEdgeType::CoExistsWith,
+                    // 2026-12-25 (W1.3e): the co-occurrence `AnalyzeCommunity` computes is co-existence. A STATED type with no edge type of its own (herbivory, amensalism,
+                    // decomposition, a custom one) is drawn as the association it is, with its stated type on the edge (it was drawn as co-existence). A type the source does not
+                    // state keeps the fallback, marked below as waiting for the judged pass.
+                    EcologicalInteractionType::Custom(ref c) if c == "CoOccursWith" => BiologyEdgeType::CoExistsWith,
+                    EcologicalInteractionType::Unknown => BiologyEdgeType::CoExistsWith,
+                    _ => BiologyEdgeType::AssociatedWith,
                 };
                 // 2026-12-19 (master prompt 0.13 B): when the source states no type for the interaction, the edge is drawn with the fallback type and says that its type
                 // waits for the judged pass; the judged pass draws it typed and says the type was judged (the merge hands the waiting edge the typed one, so the
                 // fallback does not stay beside it). Judged, with no pick, the type is not stated and the edge says nothing.
                 let mut properties = HashMap::new();
+                if matches!(etype, BiologyEdgeType::AssociatedWith) { properties.insert("interaction_type".to_string(), serde_json::json!(format!("{:?}", ei.interaction_type))); }
                 if matches!(ei.interaction_type, EcologicalInteractionType::Unknown) {
                     if !run_judge { properties.insert(graph_enrich::EDGE_TYPE_PENDING.to_string(), serde_json::json!("biology:interaction_type_fill")); }
                 } else if eco_unstated.contains(&ei.interaction_id) {
                     properties.insert(graph_enrich::EDGE_TYPE_JUDGED.to_string(), serde_json::json!("biology:interaction_type_fill"));
                 }
                 edges.push(BiologyGraphEdge { edge_id, from_node: spa_nid, to_node: einid, edge_type: etype, weight: ei.strength.abs(), provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+        // 2026-12-25 (W1.3e): the interaction's SECOND species, linked to it too (the record named it and it was linked to nothing)
+        if let Some(spb) = analysis.species_detected.iter().find(|s| s.scientific_name == ei.species_b) {
+            if let Some(&spb_nid) = species_id_to_nid.get(&spb.species_id) {
+                edges.push(BiologyGraphEdge { edge_id, from_node: spb_nid, to_node: einid, edge_type: BiologyEdgeType::AssociatedWith, weight: ei.strength.abs(), provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
+                    properties: HashMap::from([("basis".to_string(), serde_json::json!("the interaction's second species, as the record names it"))]), ..Default::default() });
                 edge_id += 1;
             }
         }
@@ -3296,10 +3441,10 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: rnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
-        // Regulation → process
-        let reg_etype = match reg.regulation_type { RegType::Activates => BiologyEdgeType::Activates, RegType::Represses => BiologyEdgeType::Inhibits, _ => BiologyEdgeType::Affects };
-        edges.push(BiologyGraphEdge { edge_id, from_node: rnid, to_node: root_id, edge_type: reg_etype, weight: reg.effect_size.abs() as f32, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-        edge_id += 1; node_id += 1;
+        // 2026-12-25 (W1.3e): the regulation used to be drawn as an edge from its own node to the scene ROOT (it said "this regulation acts on the whole scene"). The analysis
+        // names the regulator and the target: the typed edge is drawn between the two GENE nodes, where the genes are made below.
+        regulations.push((rnid, reg.regulator.clone(), reg.target.clone(), format!("{:?}", reg.regulation_type), format!("{:.3}", reg.effect_size), reg.pvalue.map(|p| format!("{:.2e}", p))));
+        node_id += 1;
     }
 
     // ── METABOLITE NODES ──
@@ -3380,9 +3525,31 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
             let Some(&cn) = celltype_id_to_nid.get(&ct.cell_type_id) else { continue };
             for g in &ct.marker_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, cn, BiologyEdgeType::ExpressedIn, "listed as a marker gene of the cell type"); }
         }
+        // 2026-12-25 (W1.3e): each stated regulation as the edge between its two genes, typed by its stated type. A type the analysis leaves unstated is asked in the judged pass
+        // (activation first, then repression: the order of the GRN sign judge); in the structural pass that edge waits, marked as an edge whose type waits.
+        for (rnode, regulator, target, rtype, effect, p) in &regulations {
+            let from = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, regulator);
+            let to = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, target);
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!(format!("a regulation the analysis states: effect size {effect}{}", p.as_ref().map(|p| format!(", p {p}")).unwrap_or_default())));
+            properties.insert("regulation_node".to_string(), serde_json::json!(rnode));
+            let etype = match rtype.as_str() {
+                "Activates" => BiologyEdgeType::Activates,
+                "Represses" => BiologyEdgeType::Inhibits,
+                "Dual" => BiologyEdgeType::Affects,
+                _ => {
+                    if !run_judge { properties.insert(graph_enrich::EDGE_TYPE_PENDING.to_string(), serde_json::json!("biology:regulation_sign")); properties.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
+                    unsigned.push((edge_id, regulator.clone(), target.clone(), effect.clone(), p.clone()));
+                    BiologyEdgeType::Affects
+                }
+            };
+            edges.push(BiologyGraphEdge { edge_id, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
         for ph in &analysis.organism_phenotypes {
             let Some(pn) = by_path(&nodes, format!("/Phenotype/{}", ph.phenotype_id)) else { continue };
-            for g in &ph.associated_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, pn, BiologyEdgeType::PhenotypeOf, "listed among the phenotype's associated genes"); }
+            // 2026-12-25 (W1.3e): an ASSOCIATED gene is drawn as the association the analysis states (it was `PhenotypeOf`)
+            for g in &ph.associated_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, pn, BiologyEdgeType::AssociatedWith, "listed among the phenotype's associated genes"); }
         }
         // CorrelatesWith (2026-12-03): a correlation the source states, between physiological states (graphed here on first mention) or cellular processes, matched by exact name
         {
@@ -3465,6 +3632,52 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: BiologyAnalysi
             edge_id += 1;
         }
         if !model_notes.is_empty() { if let Some(r) = nodes.iter_mut().find(|n| n.node_id == root_id) { r.content.push_str(&format!(" | model-proposed relations not drawn: {}", model_notes.join("; "))); } }
+    }
+
+    // 2026-12-25 (W1.3e): the judged pass asks every nomination at its own site and writes the verdict beside its claim. The claim stays whatever the verdict.
+    if run_judge {
+        if !node_nominations.is_empty() || !edge_nominations.is_empty() {
+            let owned = executor.clone();
+            let ask = move |_site: &str, p: String| { let owned = owned.clone(); async move { owned.llm_zero_shot(&p, 20).await } };
+            for (id, verdict, yes) in judge::judge_nominations(&node_nominations, ask.clone()).await {
+                if let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) {
+                    n.properties.insert("judged".to_string(), serde_json::json!(yes));
+                    n.properties.insert("judgement".to_string(), verdict);
+                }
+            }
+            for (id, verdict, yes) in judge::judge_nominations(&edge_nominations, ask).await {
+                if let Some(e) = edges.iter_mut().find(|e| e.edge_id == id) {
+                    e.properties.insert("judged".to_string(), serde_json::json!(yes));
+                    e.properties.insert("judgement".to_string(), verdict);
+                }
+            }
+        }
+        if !unsigned.is_empty() {
+            let ask = move |p: String| async move { executor.llm_zero_shot(&p, 20).await };
+            for (eid, regulator, target, effect, p) in &unsigned {
+                let tail = p.as_ref().map(|p| format!(", p {p}")).unwrap_or_default();
+                let by = "a regulation of the analysis whose type it does not state";
+                let qa = format!("A regulation of this analysis: gene {regulator} regulates gene {target} (effect size {effect}{tail}). Does {regulator} ACTIVATE {target}'s expression (positive regulation)?");
+                let mut records: Vec<serde_json::Value> = Vec::new();
+                let mut settled = false;
+                if judge::confirm(ask, &qa, true).await {
+                    settled = true;
+                    records.push(judge::verdict_record("biology:regulation_sign", by, &qa, true));
+                } else {
+                    let qr = format!("A regulation of this analysis: gene {regulator} regulates gene {target} (effect size {effect}{tail}). Does {regulator} REPRESS {target}'s expression (negative regulation)?");
+                    settled = judge::confirm(ask, &qr, true).await;
+                    records.push(judge::verdict_record("biology:regulation_sign", by, &qr, settled));
+                    if !settled { judge::record_unresolved("biology:regulation_sign", &format!("{regulator} -> {target}: neither activation nor repression was confirmed"), &qa); }
+                }
+                if let Some(e) = edges.iter_mut().find(|e| e.edge_id == *eid) {
+                    if settled && records.len() == 1 { e.edge_type = BiologyEdgeType::Activates; }
+                    else if settled { e.edge_type = BiologyEdgeType::Inhibits; }
+                    e.properties.insert(graph_enrich::EDGE_TYPE_JUDGED.to_string(), serde_json::json!("biology:regulation_sign"));
+                    e.properties.insert("judged".to_string(), serde_json::json!(settled));
+                    e.properties.insert("judgement".to_string(), serde_json::json!(records));
+                }
+            }
+        }
     }
 
     // ── HOOK 1: OnGraphCreated ──
@@ -3748,9 +3961,9 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
         // is computed from the MEASUREMENT the input carries (`measurement`: spots with coordinates and per-gene counts, the neighbourhood
         // rule, the Gi* gene list, the permutation request) — spatial_tx_graph below holds the algorithm and the formulas. Without a
         // measurement the action does not report a successful analysis built from words: it fails naming exactly what the analysis needs.
-        BiologyModalityAction::AnalyzeSpatialTranscriptomics { data, measurement, project_id } => {
+        BiologyModalityAction::AnalyzeSpatialTranscriptomics { data, measurement, project_id, judge } => {
             match measurement {
-                Some(m) => Ok(spatial_tx_graph(&executor, &data, &m, project_id).await),
+                Some(m) => Ok(spatial_tx_graph(&executor, &data, &m, project_id, judge).await),
                 None => Ok(BiologyModalityOutput { success: false, error: Some(
                     "spatial transcriptomics analysis needs the measurement: `measurement.spots` — each spot with finite `x`/`y` coordinates and its per-gene `counts` — plus, stated, the neighbourhood rule (`neighbourhood`: k or radius), the genes for Getis–Ord Gi* (`getis_ord_genes`), and a permutation count/seed if a permutation p-value is wanted; the input carried no `measurement`, so NO analysis was performed and no graph was built (`data` is only the description of a file: tissue/species/declared counts are kept as source text, and a graph from its words alone is the echo this row closes)".to_string()), ..Default::default() }),
             }
@@ -3951,7 +4164,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
             Ok(BiologyModalityOutput { success: true, query_result: Some(result), ..Default::default() })
         }
 
-        BiologyModalityAction::ReadKgml { path, project_id } => Ok(kgml_graph(&executor, &path, project_id).await),
+        BiologyModalityAction::ReadKgml { path, project_id, judge } => Ok(kgml_graph(&executor, &path, project_id, judge).await),
         BiologyModalityAction::ReadSbml { path, project_id } => Ok(sbml_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadGmt { path, project_id } => Ok(gmt_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadPeaks { path, project_id } => Ok(peaks_graph(&executor, &path, project_id).await),
