@@ -5674,11 +5674,17 @@ Return ONLY a valid JSON array:
             let result = self.llm_execute_at("text_grammar_relationships", 9, input.clone()).await;
             let raw = match &result {
                 Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                Err(_) => return vec![],
+                // 2026-12-25 (master prompt 0.14, W1-T item 7): a failed call, a blank reply and an unparseable array used to end as "no relationships" with nothing in the review queue. Each is
+                // recorded, with the text it was asked about.
+                Err(e) => {
+                    catch_rejected_candidate("grammar_relation", "extraction_call_failed", chunk_index, &serde_json::json!({ "attempt": attempt, "error": e }), text);
+                    return vec![];
+                }
             };
             if raw.trim().is_empty() {
                 eprintln!("extract_grammar_relationships_from_text: blank response — FAILED call (attempt {}), not 'no relationships'", attempt);
                 if attempt < MAX_ATTEMPTS { continue; }
+                catch_rejected_candidate("grammar_relation", "blank_reply", chunk_index, &serde_json::json!({ "attempts": attempt }), text);
                 return vec![];
             }
             let candidates = Self::extract_all_json_candidates(&raw, '[', ']');
@@ -5692,27 +5698,35 @@ Return ONLY a valid JSON array:
                     continue;
                 }
                 catch_confetti("extract_grammar_relationships_from_text", attempt, &raw); // confetti doctrine: caught for review, never dropped
+                catch_rejected_candidate("grammar_relation", "confetti_reply", chunk_index, &serde_json::json!({ "candidates": candidates.len(), "attempt": attempt }), text);
                 eprintln!("extract_grammar_relationships_from_text: still confetti after {} attempts, giving up", attempt);
                 return vec![];
             }
             break candidates.into_iter().next().unwrap_or_else(|| Self::extract_json_from_response(&raw, '[', ']'));
         };
-        serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
-            .unwrap_or_else(|e| {
+        let json_str = match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+            Ok(list) => list,
+            Err(e) => {
                 eprintln!("extract_grammar_relationships_from_text: unparseable relationship array ({e}) — none taken from it");
+                catch_rejected_candidate("grammar_relation", "unparseable_reply", chunk_index, &serde_json::json!({ "error": e.to_string(), "raw": json_str }), text);
                 Vec::new()
-            })
+            }
+        };
+        json_str
             .into_iter()
             .filter_map(|v| {
+                // (W1-T item 7) a missing type is NOT filled in as "Affects": the relation is kept with no type (the builder keeps it as `RelatesTo` and a judge types it) and the gap is recorded
+                if v.get("edge_type").and_then(|e| e.as_str()).map(|e| e.trim().is_empty()).unwrap_or(true) {
+                    catch_rejected_candidate("grammar_relation", "edge_type_missing", chunk_index, &v, text);
+                }
+                if v.get("verb_type").and_then(|s| s.as_str()).map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    catch_rejected_candidate("grammar_relation", "verb_type_missing", chunk_index, &v, text);
+                }
                 let parsed = (|| {
                     Some(ChunkGrammarRelationship {
                         from_text: v.get("from_text")?.as_str()?.to_string(),
                         to_text: v.get("to_text")?.as_str()?.to_string(),
-                        edge_type: v
-                            .get("edge_type")
-                            .and_then(|e| e.as_str())
-                            .unwrap_or("Affects")
-                            .to_string(),
+                        edge_type: v.get("edge_type").and_then(|e| e.as_str()).unwrap_or("").trim().to_string(),
                         tense: v.get("tense").and_then(|t| t.as_str()).map(String::from),
                         negated: v.get("negated").and_then(|b| b.as_bool()).unwrap_or(false),
                         verb: v.get("verb").and_then(|s| s.as_str()).unwrap_or("").to_string(),
@@ -5747,6 +5761,7 @@ Return ONLY a valid JSON array:
                         "extract_grammar_relationships_from_text: dropping malformed relationship element (missing required field): {}",
                         v
                     );
+                    catch_rejected_candidate("grammar_relation", "malformed_element", chunk_index, &v, text); // (W1-T item 7, 2026-12-25) kept for review, with the text it was read from
                 }
                 parsed
             })
@@ -7049,16 +7064,29 @@ QUESTION: is "{cand}" a named entity in this sentence (a specific person, organi
 
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#);
-                    if !self.confirm_times_yes("text_named_entity_vote", q, k_validation::configured_strength()).await { continue; }
+                    // (W1-T item 7, 2026-12-25) a NO is recorded in the review queue as well as in the vote log (the topic nominators below already did)
+                    if !self.confirm_times_yes("text_named_entity_vote", q, k_validation::configured_strength()).await {
+                        catch_rejected_candidate("entity_by_traversal", "entity_vote", chunks[ci].index, &serde_json::json!({ "candidate": cand }), &sentence);
+                        continue;
+                    }
                     let input = serde_json::json!({
                         "prompt": format!("SENTENCE: \"{sentence}\"\n\nWhat type of named entity is \"{cand}\"? Answer with exactly one of: PERSON, ORG, LOCATION, DATE, PRODUCT, EVENT, TECHNOLOGY, OTHER."),
                         "max_tokens": 8, "temperature": 0.0,
                         "system_prompt": "Output exactly one word from the list. No explanation."
                     });
-                    let reply = self.llm_execute_at("text_entity_type", 9, input).await.ok().and_then(|r| r.get("response").and_then(|x| x.as_str()).map(|x| x.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_uppercase()));
-                    match reply.filter(|r| TAXONOMY.contains(&r.as_str())) {
+                    let reply = self.llm_execute_at("text_entity_type", 9, input).await;
+                    let named = match &reply {
+                        Ok(r) => r.get("response").and_then(|x| x.as_str()).map(|x| x.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_uppercase()),
+                        // (W1-T item 7) a FAILED call used to be recorded as a type outside the taxonomy; it is recorded as the failure it is
+                        Err(e) => {
+                            catch_rejected_candidate("entity_by_traversal", "entity_type_call_failed", chunks[ci].index, &serde_json::json!({ "candidate": cand, "error": e }), &sentence);
+                            None
+                        }
+                    };
+                    let typed = named.as_deref().filter(|r| TAXONOMY.contains(r)).map(str::to_string);
+                    match typed {
                         Some(ty) => chunks[ci].entities.push(ExtractedEntity { text: cand, entity_type: ty, start_offset: None, end_offset: None }),
-                        None => catch_rejected_candidate("entity_by_traversal", "entity_type_outside_taxonomy", chunks[ci].index, &serde_json::json!({ "candidate": cand }), &sentence),
+                        None => catch_rejected_candidate("entity_by_traversal", "entity_type_outside_taxonomy", chunks[ci].index, &serde_json::json!({ "candidate": cand, "reply": named }), &sentence),
                     }
                 }
             }
@@ -7080,7 +7108,10 @@ QUESTION: is "{}" really a {} in this text (not a version, a reference number or
 
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#, c.text, match c.kind { "URL" => "web address", "EMAIL" => "e-mail address", "PHONE" => "telephone number", _ => "date" });
-                    if !self.confirm_times_yes("text_line_label_vote", q, k_validation::configured_strength()).await { continue; }
+                    if !self.confirm_times_yes("text_line_label_vote", q, k_validation::configured_strength()).await {
+                        catch_rejected_candidate("entity_by_pattern", "label_vote", chunks[ci].index, &serde_json::json!({ "candidate": c.text, "kind": c.kind }), &line); // (W1-T item 7) a NO is recorded
+                        continue;
+                    }
                     chunks[ci].entities.push(ExtractedEntity { text: c.text, entity_type: c.kind.to_string(), start_offset: Some(c.start), end_offset: Some(c.end) });
                 }
             }
@@ -8183,11 +8214,16 @@ Return ONLY valid JSON:
         tokens_sum += task_tokens;
         let raw = match &result {
             Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            Err(_) => break None,
+            // 2026-12-25 (master prompt 0.14, W1-T item 7): a failed call used to end as "no grammar for this sentence" with nothing in the review queue. It is recorded (the sentence with it).
+            Err(e) => {
+                catch_rejected_candidate("sentence_grammar", "extraction_call_failed", 0, &serde_json::json!({ "sentence_node_id": node_id, "attempt": grammar_attempt, "error": e }), &content);
+                break None;
+            }
         };
         if raw.trim().is_empty() {
             eprintln!("extract_grammar_from_graphs (sentence grammar): blank response — FAILED call (attempt {}), not 'no grammar'", grammar_attempt);
             if grammar_attempt < MAX_GRAMMAR_ATTEMPTS { continue; }
+            catch_rejected_candidate("sentence_grammar", "blank_reply", 0, &serde_json::json!({ "sentence_node_id": node_id, "attempts": grammar_attempt }), &content);
             break None;
         }
         let candidates = Self::extract_all_json_candidates(&raw, '{', '}');
@@ -8201,6 +8237,7 @@ Return ONLY valid JSON:
                 continue;
             }
             catch_confetti("extract_grammar_from_graphs.sentence_grammar", grammar_attempt, &raw); // confetti doctrine: caught for review, never dropped
+            catch_rejected_candidate("sentence_grammar", "confetti_reply", 0, &serde_json::json!({ "sentence_node_id": node_id, "candidates": candidates.len(), "attempt": grammar_attempt }), &content);
             eprintln!("extract_grammar_from_graphs (sentence grammar): still confetti after {} attempts, dropping this sentence's grammar", grammar_attempt);
             break None;
         }
@@ -8211,7 +8248,10 @@ Return ONLY valid JSON:
         match serde_json::from_str::<serde_json::Value>(&json_str) {
             Ok(p) => break Some(p),
             Err(_) if grammar_attempt < MAX_GRAMMAR_ATTEMPTS => continue,
-            Err(_) => break None,
+            Err(e) => {
+                catch_rejected_candidate("sentence_grammar", "unparseable_reply", 0, &serde_json::json!({ "sentence_node_id": node_id, "attempt": grammar_attempt, "error": e.to_string(), "raw": raw }), &content);
+                break None;
+            }
         }
     };
 
@@ -8747,13 +8787,19 @@ If nothing relates, return empty arrays."#,
                 let parsed_opt: Option<serde_json::Value> = loop {
                     cross_sentence_attempt += 1;
                     let result = self.llm_execute_at("text_sentence_relationships", 9, input.clone()).await;
+                    // 2026-12-25 (master prompt 0.14, W1-T item 7): a failed call, a blank reply, confetti and an unparseable reply used to end as "no relationships and no coreference for this sentence"
+                    // with nothing in the review queue. Each is recorded, with the sentence it was asked about.
                     let raw = match &result {
                         Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        Err(_) => break None,
+                        Err(e) => {
+                            catch_rejected_candidate("cross_sentence", "extraction_call_failed", 0, &serde_json::json!({ "sentence_node_id": from_id, "attempt": cross_sentence_attempt, "error": e }), from_text);
+                            break None;
+                        }
                     };
                     if raw.trim().is_empty() {
                         eprintln!("extract_grammar_from_graphs (cross-sentence): blank response — FAILED call (attempt {}), not 'no relations'", cross_sentence_attempt);
                         if cross_sentence_attempt < MAX_CROSS_SENTENCE_ATTEMPTS { continue; }
+                        catch_rejected_candidate("cross_sentence", "blank_reply", 0, &serde_json::json!({ "sentence_node_id": from_id, "attempts": cross_sentence_attempt }), from_text);
                         break None;
                     }
                     let candidates = Self::extract_all_json_candidates(&raw, '{', '}');
@@ -8767,6 +8813,7 @@ If nothing relates, return empty arrays."#,
                             continue;
                         }
                         catch_confetti("extract_grammar_from_graphs.cross_sentence", cross_sentence_attempt, &raw); // confetti doctrine: caught for review, never dropped
+                        catch_rejected_candidate("cross_sentence", "confetti_reply", 0, &serde_json::json!({ "sentence_node_id": from_id, "candidates": candidates.len(), "attempt": cross_sentence_attempt }), from_text);
                         eprintln!("extract_grammar_from_graphs (cross-sentence+coreference): still confetti after {} attempts, dropping both relationships and coreference for sentence {}", cross_sentence_attempt, from_id);
                         break None;
                     }
@@ -8777,7 +8824,10 @@ If nothing relates, return empty arrays."#,
                     match serde_json::from_str::<serde_json::Value>(&json_str) {
                         Ok(p) => break Some(p),
                         Err(_) if cross_sentence_attempt < MAX_CROSS_SENTENCE_ATTEMPTS => continue,
-                        Err(_) => break None,
+                        Err(e) => {
+                            catch_rejected_candidate("cross_sentence", "unparseable_reply", 0, &serde_json::json!({ "sentence_node_id": from_id, "attempt": cross_sentence_attempt, "error": e.to_string(), "raw": raw }), from_text);
+                            break None;
+                        }
                     }
                 };
                 {
@@ -9807,7 +9857,7 @@ RESPOND ONLY WITH JSON."#,
                     if let Some(proposed) = proposed_type {
                         props.insert("proposed_type".to_string(), serde_json::json!(proposed));
                         props.insert("judged".to_string(), serde_json::json!(false));
-                        props.insert("type_note".to_string(), serde_json::json!("not a declared text relation type; kept as RelatesTo until a judge types it"));
+                        props.insert("type_note".to_string(), serde_json::json!(if proposed.trim().is_empty() { "the extraction gave this relation no type; kept as RelatesTo until a judge types it" } else { "not a declared text relation type; kept as RelatesTo until a judge types it" }));
                     }
                     let mut edge = Self::text_new_edge(edge_id, from_id, to_id, resolved_type, 1.0);
                     edge.properties = props;
@@ -10551,17 +10601,29 @@ Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation":
                         match (why, id_of(&from), id_of(&to), etype) {
                             (Some(reason), _, _, _) => rejected.push(serde_json::json!({ "nodes": [a, b], "proposal": item, "reason": reason })),
                             (None, Some(f), Some(t), Some(etype)) => {
-                                // the same pair with the same type is not added twice
-                                if !graph.edges.iter().any(|e| e.from_node == f && e.to_node == t && std::mem::discriminant(&e.edge_type) == std::mem::discriminant(&etype)) {
-                                    graph.edges.push(TextGraphEdge {
-                                        edge_id: next_eid, from_node: f, to_node: t, edge_type: etype, weight: 1.0,
-                                        properties: { let mut p = HashMap::new(); p.insert("reason".to_string(), Value::String(evidence.clone())); p.insert("basis".to_string(), Value::String("model-stated; the evidence is verbatim in the shown nodes (semantic hook)".to_string())); p },
-                                        provenance: EdgeProvenance::DerivedFromHook, created_by_step: None, version: 1, version_notes: Vec::new(),
-                                        is_cross_modal: false, cross_modal_index_id: None, grammar_info: None,
-                                    });
-                                    next_eid += 1; edges_added += 1;
-                                    accepted.push(serde_json::json!({ "from": f, "to": t, "relation": label, "evidence": evidence, "verification": "verbatim" }));
+                                // the same pair with the same type is not added twice (and the proposal is kept on the graph as a record, like every other)
+                                if graph.edges.iter().any(|e| e.from_node == f && e.to_node == t && std::mem::discriminant(&e.edge_type) == std::mem::discriminant(&etype)) {
+                                    rejected.push(serde_json::json!({ "nodes": [a, b], "proposal": item, "reason": "the graph already states this relation between these two nodes" }));
+                                    continue;
                                 }
+                                // 2026-12-25 (master prompt 0.14, W1-T item 7): a model proposal is a NOMINATION. The rules above (two nodes the model was shown, a declared type, evidence verbatim in the
+                                // nodes) let it through; a strength-N yes/no with both nodes' own words decides, as every other text proposal does. A NO is kept on the graph as a rejected record and in the review queue.
+                                let words = |id: u64| window.iter().find(|n| n.0 == id).map(|n| n.2.as_str()).unwrap_or("");
+                                let (a_text, b_text) = (words(f), words(t));
+                                let q = format!("NODE A: \"{a_text}\"\nNODE B: \"{b_text}\"\n\nPROPOSED: A —{label}→ B. Evidence given: \"{evidence}\"\n\nQUESTION: do these two nodes' own words really state that A {label} B? Judge from the two nodes only.\nAnswer YES or NO.");
+                                if !self.confirm_times_yes("text_semantic_hook_vote", q, k_validation::configured_strength()).await {
+                                    catch_rejected_candidate("semantic_hook_relation", "relation_vote", 0, &item, &format!("{a_text} || {b_text}"));
+                                    rejected.push(serde_json::json!({ "nodes": [a, b], "proposal": item, "reason": "the vote did not confirm the relation" }));
+                                    continue;
+                                }
+                                graph.edges.push(TextGraphEdge {
+                                    edge_id: next_eid, from_node: f, to_node: t, edge_type: etype, weight: 1.0,
+                                    properties: { let mut p = HashMap::new(); p.insert("reason".to_string(), Value::String(evidence.clone())); p.insert("basis".to_string(), Value::String("model-stated; the evidence is verbatim in the shown nodes; confirmed by the vote (semantic hook)".to_string())); p.insert("judged".to_string(), Value::Bool(true)); p },
+                                    provenance: EdgeProvenance::DerivedFromHook, created_by_step: None, version: 1, version_notes: Vec::new(),
+                                    is_cross_modal: false, cross_modal_index_id: None, grammar_info: None,
+                                });
+                                next_eid += 1; edges_added += 1;
+                                accepted.push(serde_json::json!({ "from": f, "to": t, "relation": label, "evidence": evidence, "verification": "verbatim + vote" }));
                             }
                             _ => {}
                         }
