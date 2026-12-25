@@ -1222,3 +1222,76 @@ Text was never in this hole: it votes through `confirm_times_yes` at about 30 pl
 | `video:shot_type` | video pipeline, shot typing from measured subject scale | the shot type of a measured shot | `shared/judge.rs` | no shot type (row added 2026-12-17; the site existed unregistered) |
 | `task_manager:pre_task_gate` | general task_manager pipeline | whether a task may proceed to execution | `shared/judge.rs` | the task is not passed (row added 2026-12-17; the site existed unregistered) |
 | `amt:reexpansion_branch` | host `on_step_complete`, after every completed step | whether work shown by a step's output is needed by the request AND covered by no existing branch | orchestrator `confirm_yes_no_orch`, one vote per proposed branch, with the request, the branches and the output | no branch is added |
+
+## The judge's breadth: every rule-derived claim is a nomination, each asked at its own site with its context (master prompt 0.14, W1.3e; 2026-12-19 to 2026-12-25; edited, none of it compiled or run)
+
+Operator, 2026-12-19: "I find it weird it is only there for aromatics when there are so many"; "cost is not a factor, accuracy is the most important factor". Before this, chemistry, dna, math, code, hyperspectral and sound judged one or two properties and wrote every other rule-derived claim as settled, and a template crate (biology, geospatial and the twelve still owed) did the same. A rule now NOMINATES; `shared/judge.rs::judge_nominations` (concurrent) or `judge_nominations_in_order` (a borrowing caller) asks each nomination at its own site with its context (strength-N yes/no through `k_validation`); the claim STAYS whatever the verdict, and the verdict's record is written beside it (a node's or edge's `properties`, or the result's `claim_judgements` list for the chemistry analysis actions). In a two-pass graph the structural pass marks each claim as waiting (`judged: null`, `judgement: pending`). So "on NO" below means: the claim is kept and carries the verdict. Rows higher in this registry that these supersede: `chemistry:ring_aromaticity` (every ring since 2026-12-19, not only a contested one), `dna:similar` (every gene within half of the best partner's fraction, not the strongest only), `mapping_review` (now `chemistry:mapping_review`), and `chemistry:reaction_type`'s record is written under that name (it was `reaction_type`).
+
+| site | where | what the rule nominated | on NO |
+|---|---|---|---|
+| `chemistry:ring_aromaticity` | chemistry `CreateGraph` (every ring), `AnalyzeMolecule` | Hückel 4n+2 on the stated bond pattern | graph: the verdict is the value and the rule's nomination stays on the node; action: the ring keeps its flag, verdict beside it |
+| `chemistry:functional_group` | chemistry `CreateGraph`, `AnalyzeMolecule` | a SMARTS definition of the group's class matched these atoms | the group stays; verdict on it |
+| `chemistry:computed_property` | chemistry `CreateGraph`, `AnalyzeMolecule`, `PredictProperties` | a calculation with a stated method: logP and molar refractivity (Wildman-Crippen), TPSA (Ertl), H-bond donors and acceptors, rotatable bonds, heavy atoms, total charge; in `PredictProperties` also Lipinski's Rule of 5 violations | the value stays; verdict beside it |
+| `chemistry:stereocentre` | chemistry `CreateGraph`, `AnalyzeMolecule` | four constitutionally different substituents on a tetrahedral atom | the node stays; verdict on it |
+| `chemistry:resonance_site` | chemistry `CreateGraph`, `AnalyzeMolecule` | the X-M=Y delocalisation pattern | the node stays; verdict on it |
+| `chemistry:resonance_form` | chemistry `CreateGraph`, `AnalyzeMolecule` | a form the stated lone-pair / anion-shift convention reaches from the drawn one | the form stays (`resonance_forms`, `claim_judgements`) |
+| `chemistry:stereo_double_bond` | chemistry `CreateGraph`, `AnalyzeMolecule` | two different substituents on each end of a double bond | the node stays; verdict on it |
+| `chemistry:tautomer_site` | chemistry `CreateGraph`, `AnalyzeMolecule` | the 1,3-prototropic pattern, and the aromatic lactam-lactim pattern | the node stays; verdict on it |
+| `chemistry:fragment` | chemistry `CreateGraph`, `AnalyzeMolecule` (a record with several components) | a connected component; the parent is the one with the most heavy atoms | the node stays; verdict on it |
+| `chemistry:pharmacophore_feature` | chemistry `CreateGraph`, `AnalyzeMolecule` | a donor, an acceptor, an aromatic ring, a formal charge, a hydrophobic region by its stated convention | the node stays; verdict on it |
+| `chemistry:smarts_group` | chemistry `CreateGraph`, `AnalyzeMolecule` | a hit of the SMARTS group library (the pattern's first atom) | the hit stays; verdict beside it |
+| `chemistry:maccs_key` | chemistry `CreateGraph`, `AnalyzeMolecule` | the state (set or not set) of each of the 166 MACCS keys the native engine evaluates | the bit list stays; verdict beside each key |
+| `chemistry:hybridization` | chemistry `CreateGraph`, `AnalyzeMolecule` | an atom's hybridization by the perception rule on its stated bonds | the atom node keeps its label; verdict beside it |
+| `chemistry:implicit_hydrogens` | chemistry `CreateGraph`, `AnalyzeMolecule` | an atom's implicit hydrogen count by the valence rule | the count stays; verdict beside it |
+| `chemistry:rotatable_bond` | chemistry `CreateGraph`, `AnalyzeMolecule` | a single, non-ring bond between two non-terminal heavy atoms is rotatable | the flag stays; verdict beside it |
+| `chemistry:ring_system` | chemistry `CreateGraph` | rings joined by shared atoms (fused, spiro, bridged) | the node stays; verdict on it |
+| `chemistry:conjugated_system` | chemistry `CreateGraph` | atoms joined by alternating multiple / aromatic and single bonds | the node stays; verdict on it |
+| `chemistry:scaffold` | chemistry `CreateGraph` | the rings plus the chains between them | the node stays; verdict on it |
+| `chemistry:substituent_on` | chemistry `CreateGraph` | a group atom bonded to a ring atom without being in the ring | the edge stays; verdict on it |
+| `chemistry:isomer_of` | chemistry `CreateGraph` | the same formula by the parser, and a molecular-graph comparison | the edge stays; verdict on it |
+| `chemistry:undecided_component` | chemistry `CreateGraph` | a molecular-graph isomorphism the search budget left undecided | `record_unresolved`; the pair stays undecided |
+| `chemistry:undecided_isomer_pair` | chemistry `CreateGraph` | an isomer comparison the budget left undecided | `record_unresolved`; the pair stays undecided |
+| `chemistry:proposed_relation` | chemistry `CreateGraph` (the whole graph's relations) | a relation the model proposes over the whole graph | not written as an edge; kept for review |
+| `chemistry:borderline_bond` | chemistry `AnalyzeMolecule` | an interatomic distance within 0.15 Å of the covalent-radius cutoff | the bond is removed or left out (the rule's decision at its edge, now judged) |
+| `chemistry:mapping_review` | chemistry `AnalyzeReaction { judge }` | an atom mapping by greedy common-substructure extension (the reaction states no atom maps) | the mapping is withdrawn; the proposal stays in the notes |
+| `chemistry:mapping_pair` | chemistry `AnalyzeReaction { judge }` | one pair of that mapping, with both atoms' own bonds | the mapping is kept; the verdict is beside its pair (`claim_judgements`) |
+| `chemistry:reaction_type` | chemistry `AnalyzeReaction { judge }` | the reaction class (one of 14 declared), picked on the reaction SMILES and its centres in words | `pick_declared`: the pick is checked against the list, then strength-N yes/no; class Unknown |
+| `chemistry:substructure_match` | chemistry `FindSubstructure { judge }` | one match of a SMILES pattern (an exact subgraph isomorphism) | the match stays; verdict beside it |
+| `dna:regulates` | dna `CreateGraph` | the nearest gene downstream on the strand | no edge: `Regulates` / `RegulatedBy` are made only on a YES; a review row, and the node lists the refused nomination |
+| `dna:regulates_within_reach` | dna `CreateGraph` | a gene downstream on the strand within 50,000 bp | the same: the pair is made only on a YES |
+| `dna:similar` | dna `CreateGraph` | a shared 8-mer fraction (Jaccard) of at least half of the gene's best partner's | no edge: `SimilarTo` is made only on a YES |
+| `dna:upstream_of` | dna `CreateGraph` | consecutive genes on one strand, read in transcription direction | the rule's edge stays, with the verdict on it |
+| `dna:spliced_to` | dna `CreateGraph` | consecutive exons of one gene, read in transcription direction | the rule's edge stays, with the verdict on it |
+| `dna:transcript` | dna `CreateGraph` | a gene with two or more exons on a known strand, in transcription order | the transcript node and its `TranscribesTo` edge are made only on a YES |
+| `dna:proposed_relation` | dna `CreateGraph` | a relation the model proposes over the whole graph | not written as an edge; kept for review |
+| `math:derives` | math `CreateGraph` (every pair of an earlier and a later step of one proof; consecutive only before 2026-12-19) | step B's argument uses step A's result | no edge: the relation is made only on a YES; a review row |
+| `math:implies` | math `CreateGraph` (every pair of statements of one proof) | statement A logically implies statement B | no edge: made only on a YES |
+| `math:generalizes` | math `CreateGraph` (every pair of statements with a common variable) | statement A is a strictly more general form of statement B | no edge: made only on a YES |
+| `math:contradicts` | math `CreateGraph` (every pair of statements with a common variable) | two statements cannot both hold | no edge: made only on a YES |
+| `math:similar` | math `CreateGraph` (every pair of statements with a common variable) | two statements assert essentially the same thing | no edge: made only on a YES |
+| `math:references_named` | math `CreateGraph` | the step's statement contains the name of a result the proof names | the rule's edge stays, with the verdict on it |
+| `math:uses_cited_step` | math `CreateGraph` | the step's text cites that step number | the rule's edge stays, with the verdict on it |
+| `math:discharges` | math `CreateGraph` | the proof analysis lists an assumption as discharged at this step | the rule's edge stays, with the verdict on it |
+| `math:uses_variable` | math `CreateGraph` | the step's statement contains the variable's name as a token | the rule's edge stays, with the verdict on it |
+| `math:requires_labelled` | math `CreateGraph` | the statement cites that earlier labelled statement | the rule's edge stays, with the verdict on it |
+| `math:references_forward` | math `CreateGraph` | the statement cites a statement labelled later in the text | the rule's edge stays, with the verdict on it |
+| `math:proposed_relation` | math `CreateGraph` | a relation the model proposes over the whole graph | not written as an edge; kept for review |
+| `code:tests_function` | code `CreateGraph` | a function named as a test calls this function | the edge stays; verdict on it |
+| `code:package_dependency` | code `CreateGraph` | the code extractor flags the import external | the edge stays; verdict on it |
+| `hyperspectral:similar_curve` | hyperspectral `CreateGraph` (the nearest signature and every one within twice the nearest's angle; the nearest only before 2026-12-19) | a signature by spectral angle | no edge: `SimilarSpectralCurve` is made only on a YES |
+| `sound:harmonic_of` | sound `CreateGraph` | an integer frequency ratio over the shared time | the edge stays, with the verdict on it; a review row |
+| `biology:process_pathological` | biology `CreateGraph` | a process recorded as not active | the node stays; verdict on it |
+| `biology:pathway_regulates_process` | biology `CreateGraph` | a pathway listed among a process's associated pathways | the edge stays; verdict on it |
+| `biology:regulation_sign` | biology `CreateGraph` | a regulation whose type the analysis leaves unstated (activation asked first, then repression) | neither: the edge keeps its pending mark and a review row |
+| `biology:kgml_signal_order` | biology `ReadKgml { judge }` | signal order read from a directed relation's direction | both edges stay; verdict on them |
+| `biology:spatial_domain` | biology `AnalyzeSpatialTranscriptomics { judge }` | a k-means domain | the domain stays; verdict on the node |
+| `biology:spatial_domain_marker` | biology `AnalyzeSpatialTranscriptomics { judge }` | a gene over-expressed in a domain against the rest | the edge stays; verdict on it |
+| `geo:administrative_part_of` | geospatial `CreateGraph` | a deeper admin level and the centroid inside the other's outline | the edge stays; verdict on it |
+| `geo:elevation_affects` | geospatial `CreateGraph` | part of a route inside a terrain model's extent | the edge stays; verdict on it |
+| `geo:bbox_relation` | geospatial `CreateGraph` | `Within`, `Encloses`, `Overlaps` or `Borders` read from two bounding boxes alone | the edge stays; verdict on it |
+| `geo:on_route` | geospatial `CreateGraph` (every route within twice the nearest's distance to the point) | a POI lies on a route | no edge |
+| `geo:located_at` | geospatial `CreateGraph` (every geocoded place within twice the distance of the nearest) | a location and a geocoded place are the same place | no edge |
+| `geo:place_reference_resolves_to` | geospatial `CreateGraph` | a geocoder's result for a name the text contains is the place the text means | the node stays; verdict on it |
+| `geo:route_snap` | geospatial `ComputeRoute { judge }` | a node of the routable network within twice the distance of the nearest to a waypoint is the one it joins | the nearest confirmed one is used, else the nearest; each verdict in `query_result.snaps` |
+
+Not a new site, only widened: the nominators behind `geo:on_route` and `geo:located_at` (the nearest only, or a name match only), `NearTo` (geospatial, the nearest other place only; a geometric relation, not judged), `ComputeRoute`'s candidate snap. Still owed under the same question: thermal, sonar, electromagnetic, haptic, CAD, proteomics, radar, 3D, depth, network, IMU and kinematics (their rows are added as each crate is read).
