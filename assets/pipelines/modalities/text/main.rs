@@ -132,7 +132,8 @@ async fn persist_graph_container(graph: &TextGraph, analysis: &TextAnalysisResul
             "storage": {
                 "db_shard_id": null,
                 "vector_index_ref": null,
-                "object_store_path": format!("graphs/text_{}.json", graph.graph_id),
+                // 2026-12-25: the store gives the container its id only when this call returns, and the file is named by that id; the path is set right after
+                "object_store_path": null,
                 "compression_type": "None"
             },
             "hints": {
@@ -178,17 +179,33 @@ async fn persist_graph_container(graph: &TextGraph, analysis: &TextAnalysisResul
         .and_then(|v| v.as_u64())
         .ok_or_else(|| "CreateContainer did not return a ContainerID".to_string())?;
 
-    // Best-effort: the graph's own node/edge content, referenced by
-    // storage.object_store_path above. Written under ZSEI's data dir so it
-    // sits alongside other ZSEI-managed content; a failure here doesn't fail
-    // graph creation — the container itself (with real keywords/topics) is
-    // already the part context_aggregation's searches actually use.
+    // 2026-12-25 (master prompt 0.14, W1-T item 10; measured in the data dir: 195 of 195 stored text graph files were named by the creation's throw-away id). The file
+    // used to be written as text_<that mint>.json and the container named the same path, while every later action (the judged pass, the semantic hook, GetGraph,
+    // UpdateGraph, a query) looks for text_<container_id>.json and could not find the graph. The container id IS the graph's id: the file is written under it, with it
+    // inside, and the container names that path. A file that cannot be written fails the creation: a graph that is not stored is not returned as if it were.
     let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-    let graphs_dir = format!("{}/graphs", data_dir);
-    let _ = std::fs::create_dir_all(&graphs_dir);
-    let graph_path = format!("{}/text_{}.json", graphs_dir, graph.graph_id);
-    if let Ok(json) = serde_json::to_string_pretty(graph) {
-        let _ = std::fs::write(&graph_path, json);
+    let graphs_dir = format!("{data_dir}/graphs");
+    std::fs::create_dir_all(&graphs_dir).map_err(|e| format!("the graphs directory {} could not be made: {e}", graphs_dir))?;
+    let object_store_path = format!("graphs/text_{container_id}.json");
+    let graph_path = format!("{graphs_dir}/text_{container_id}.json");
+    let mut stored = graph.clone();
+    stored.graph_id = container_id;
+    let json = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
+    // written whole or not at all: a temporary file, then renamed into the name
+    let tmp = format!("{graph_path}.tmp");
+    std::fs::write(&tmp, &json).map_err(|e| format!("the text graph could not be written to {graph_path}: {e}"))?;
+    std::fs::rename(&tmp, &graph_path).map_err(|e| format!("the text graph file could not be put in place at {graph_path}: {e}"))?;
+    // the container names its file (it could not before the store gave the id)
+    let named = zsei_query(serde_json::json!({
+        "UpdateContainer": {
+            "container_id": container_id,
+            "updates": { "metadata": null, "context": null, "storage": { "db_shard_id": null, "vector_index_ref": null, "object_store_path": object_store_path.as_str(), "compression_type": "None" }, "hints": null }
+        }
+    }))
+    .await;
+    if let Err(e) = named {
+        // the graph is stored and every action finds it; only the container's own pointer to the file is missing, and that is recorded
+        catch_rejected_candidate("graph_file", "object_store_path_not_set", 0, &serde_json::json!({ "container_id": container_id, "object_store_path": object_store_path, "error": e }), "");
     }
 
     Ok((container_id, keywords, topics))
@@ -10131,7 +10148,7 @@ RESPOND ONLY WITH JSON."#,
                     // an unrecognised relation type: the relation stays, says what was proposed, and says it has not been judged
                     if let Some(proposed) = proposed_type {
                         props.insert("proposed_type".to_string(), serde_json::json!(proposed));
-                        props.insert("judged".to_string(), serde_json::json!(false));
+                        props.insert("judged".to_string(), serde_json::Value::Null); // 2026-12-25 (W1-T item 10): the structural pass judges nothing; `null` = not judged yet (it read as a NO before)
                         props.insert("type_note".to_string(), serde_json::json!(if proposed.trim().is_empty() { "the extraction gave this relation no type; kept as RelatesTo until a judge types it" } else { "not a declared text relation type; kept as RelatesTo until a judge types it" }));
                     }
                     let mut edge = Self::text_new_edge(edge_id, from_id, to_id, resolved_type, 1.0);
@@ -10331,7 +10348,7 @@ RESPOND ONLY WITH JSON."#,
                 // an unrecognised relationship type: the relationship stays, says what was proposed, and says it has not been judged
                 if let Some(proposed) = proposed_type {
                     props.insert("proposed_type".to_string(), serde_json::json!(proposed));
-                    props.insert("judged".to_string(), serde_json::json!(false));
+                    props.insert("judged".to_string(), serde_json::Value::Null); // 2026-12-25 (W1-T item 10): the structural pass judges nothing; `null` = not judged yet (it read as a NO before)
                 }
                 let mut edge = Self::text_new_edge(
                     edge_id,
@@ -10441,6 +10458,11 @@ RESPOND ONLY WITH JSON."#,
                     "document_type".to_string(),
                     serde_json::to_value(&analysis.structure.document_type).unwrap(),
                 );
+                // 2026-12-25 (W1-T item 10, the per-crate pass): the graph says which pass built it. The structural pass casts no vote: a relation the crate has no
+                // declared type for is kept as `RelatesTo` under its proposed name with `judged: null`, and waits for the judged pass.
+                meta.insert("pass".to_string(), serde_json::json!("structural"));
+                meta.insert("state".to_string(), serde_json::json!("Created"));
+                meta.insert("structural_note".to_string(), serde_json::json!("built without one vote; relations kept as RelatesTo under a proposed name (judged: null), and the judged-only node types (SupplementarySection, InferredConcept), wait for the judged pass"));
                 meta
             },
             created_at: now.clone(),
@@ -10478,10 +10500,10 @@ RESPOND ONLY WITH JSON."#,
                 // NO MINTED IDS (operator 2026-11-11): a graph that was not persisted has no id anyone can query — handing back the local
                 // build-time id made a failure look like success and let later stages work on a graph that does not exist. The failure is
                 // returned; the host records it on the task and opens a retry item (the link worker rebuilds file graphs).
-                eprintln!("Failed to persist text graph to ZSEI — returning the failure, no id is minted: {}", e);
+                eprintln!("Failed to persist text graph — returning the failure, no graph id is returned: {}", e);
                 return TextModalityOutput {
                     success: false,
-                    error: Some(format!("the text graph could not be persisted to ZSEI (no graph id was minted): {e}")),
+                    error: Some(format!("the text graph could not be persisted (no graph id is returned): {e}")),
                     ..Default::default()
                 };
             }
@@ -10502,6 +10524,114 @@ RESPOND ONLY WITH JSON."#,
         }
     }
 
+    /// 2026-12-25 (master prompt 0.14, W1-T item 10, the per-crate pass): write a changed graph back to its file without losing what another writer put there meanwhile.
+    /// This pipeline runs as a one-shot process, and a judged pass holds the graph for as long as its votes take; another action on the same graph (the semantic hook, an
+    /// update) can write the file in that time, and a whole-file overwrite then threw away what it wrote. The file is read again. What THIS pass added goes in: a node under
+    /// the next id free in the file as it is now (the same numbering it had when nothing came in between), an edge hanging on it with its ends followed, under its own id or
+    /// the next free one when that id is taken. What this pass removed goes out (by id). What this pass changed on an edge that is still there (`touched`, by edge id: its
+    /// type and its properties) is written on that edge; a metadata entry this pass set or changed is set. Everything else in the file is kept as it is. With
+    /// `judged_kinds`, the judged-only nodes are not added when the file already holds some (another judged pass wrote them meanwhile). A file that is there and does not
+    /// parse is never overwritten. Returns the graph as written and the counts.
+    async fn write_back_merged(&self, graph_id: u64, before: &TextGraph, after: &TextGraph, touched: &[u64], judged_kinds: bool) -> Result<(TextGraph, Value), String> {
+        let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let path = std::path::PathBuf::from(format!("{data_dir}/graphs/text_{graph_id}.json"));
+        let (mut current, from_file): (TextGraph, bool) = match tokio::fs::read_to_string(&path).await {
+            Ok(raw) => match serde_json::from_str::<TextGraph>(&raw) {
+                Ok(stored) => (stored, true),
+                Err(e) => return Err(format!("the stored file {} is there and does not parse ({e}); it is left as it is", path.display())),
+            },
+            // no file to merge into: this pass's graph becomes the file
+            Err(_) => (after.clone(), false),
+        };
+        let mut report = Value::Null;
+        if from_file {
+            let before_ids: HashSet<u64> = before.nodes.iter().map(|n| n.node_id).collect();
+            let before_edges: HashSet<u64> = before.edges.iter().map(|e| e.edge_id).collect();
+            let after_ids: HashSet<u64> = after.nodes.iter().map(|n| n.node_id).collect();
+            let after_edges: HashSet<u64> = after.edges.iter().map(|e| e.edge_id).collect();
+            // what this pass removed
+            let mut nodes_removed = 0usize;
+            for id in before_ids.difference(&after_ids) {
+                if current.nodes.iter().any(|n| n.node_id == *id) {
+                    nodes_removed += 1;
+                }
+                current.nodes.retain(|n| n.node_id != *id);
+            }
+            let mut edges_removed = 0usize;
+            current.edges.retain(|e| {
+                let gone = before_edges.contains(&e.edge_id) && !after_edges.contains(&e.edge_id);
+                if gone {
+                    edges_removed += 1;
+                }
+                !gone
+            });
+            // what this pass added: each node under the next id free in the file as it is now
+            let mut next_id = current.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            let mut ids: HashMap<u64, u64> = HashMap::new();
+            let judged_there = current.nodes.iter().any(|n| matches!(n.node_type, TextNodeType::SupplementarySection | TextNodeType::InferredConcept));
+            let (mut nodes_added, mut nodes_not_added) = (0usize, 0usize);
+            for n in after.nodes.iter().filter(|n| !before_ids.contains(&n.node_id)) {
+                if judged_kinds && judged_there {
+                    nodes_not_added += 1;
+                    continue;
+                }
+                let mut n = n.clone();
+                ids.insert(n.node_id, next_id);
+                n.node_id = next_id;
+                next_id += 1;
+                current.nodes.push(n);
+                nodes_added += 1;
+            }
+            let present: HashSet<u64> = current.nodes.iter().map(|n| n.node_id).collect();
+            let mut next_edge = current.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+            let (mut edges_added, mut edges_not_added, mut edges_renumbered) = (0usize, 0usize, 0usize);
+            for e in after.edges.iter().filter(|e| !before_edges.contains(&e.edge_id)) {
+                let mut e = e.clone();
+                e.from_node = ids.get(&e.from_node).copied().unwrap_or(e.from_node);
+                e.to_node = ids.get(&e.to_node).copied().unwrap_or(e.to_node);
+                if !(present.contains(&e.from_node) && present.contains(&e.to_node)) {
+                    edges_not_added += 1;
+                    continue;
+                }
+                if current.edges.iter().any(|x| x.edge_id == e.edge_id) {
+                    e.edge_id = next_edge;
+                    next_edge += 1;
+                    edges_renumbered += 1;
+                }
+                current.edges.push(e);
+                edges_added += 1;
+            }
+            // what this pass changed on edges that were already there
+            let (mut changed, mut gone) = (0usize, 0usize);
+            for eid in touched {
+                let Some(fresh) = after.edges.iter().find(|e| e.edge_id == *eid) else { continue };
+                match current.edges.iter_mut().find(|e| e.edge_id == *eid) {
+                    Some(stored) => {
+                        stored.edge_type = fresh.edge_type.clone();
+                        stored.properties = fresh.properties.clone();
+                        changed += 1;
+                    }
+                    None => gone += 1,
+                }
+            }
+            for (k, v) in &after.metadata {
+                if before.metadata.get(k) != Some(v) {
+                    current.metadata.insert(k.clone(), v.clone());
+                }
+            }
+            current.updated_at = after.updated_at.clone();
+            report = serde_json::json!({ "file_read_again": true, "nodes_added": nodes_added, "nodes_not_added": nodes_not_added, "nodes_removed": nodes_removed, "edges_added": edges_added, "edges_not_added": edges_not_added, "edges_removed": edges_removed, "edges_renumbered": edges_renumbered, "edges_changed": changed, "edges_no_longer_in_file": gone });
+        }
+        let tmp = path.with_extension("json.tmp");
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let saved = serde_json::to_string_pretty(&current).map_err(|e| e.to_string())
+            .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
+            .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+        saved.map(|_| (current, report))
+    }
+
     /// 2026-12-18 (master prompt 0.13 B): the JUDGED pass of a stored text graph. `CreateGraph` returns the structural graph (sentences, their order and
     /// hierarchy, the grammar, the chunks and the spans) without one vote; this pass adds what needs one: each section's supplementary judgement and the
     /// inferred concepts (`draw_document_parts` with the judge), then a type for every relation the structural pass kept as `RelatesTo` under a proposed
@@ -10513,6 +10643,8 @@ RESPOND ONLY WITH JSON."#,
         let Some(mut graph) = self.graph_cache.read().await.get(&graph_id).cloned() else {
             return TextModalityOutput { success: false, error: Some(format!("Graph {graph_id} not found")), ..Default::default() };
         };
+        // 2026-12-25 (W1-T item 10): the graph as it was read; the write-back merges onto the file as it is then
+        let before = graph.clone();
         if !judge {
             return TextModalityOutput { success: true, graph_id: Some(graph_id), reader_notes: Some(serde_json::json!({ "enrichment": "not run", "why": "this call did not ask for the judge; the judged parts stay owed" })), ..Default::default() };
         }
@@ -10520,6 +10652,7 @@ RESPOND ONLY WITH JSON."#,
             return TextModalityOutput { success: false, error: Some(format!("graph {graph_id} has no Document node, so there is nothing to attach a judged part to")), ..Default::default() };
         };
         let judged_already = graph.nodes.iter().filter(|n| matches!(n.node_type, TextNodeType::SupplementarySection | TextNodeType::InferredConcept)).count();
+        let judged_nodes_wanted = judged_already == 0;
         // the sentences and the sections, read back from the graph the structural pass committed (each judged part sees each section's own text)
         let mut sentences: Vec<(usize, usize, String)> = graph.nodes.iter().filter(|n| n.node_type == TextNodeType::Sentence)
             .filter_map(|n| n.position.as_ref().map(|p| (p.start_offset, p.end_offset, n.content.clone()))).collect();
@@ -10538,13 +10671,15 @@ RESPOND ONLY WITH JSON."#,
             graph.nodes = nodes;
             graph.edges = edges;
         }
-        // relations kept as RelatesTo under a proposed name: one yes/no each, with both ends as evidence
+        // relations kept as RelatesTo under a proposed name: one yes/no each, with both ends as evidence. (2026-12-25, W1-T item 10) the structural pass marks such a
+        // relation `judged: null` (not judged yet); graphs stored before carry `false` there. Both wait; only `true` is settled.
         let pending: Vec<(u64, u64, u64, String)> = graph.edges.iter()
-            .filter(|e| e.properties.get("judged").and_then(|v| v.as_bool()) == Some(false))
+            .filter(|e| e.properties.get("judged").and_then(|v| v.as_bool()) != Some(true))
             .filter_map(|e| e.properties.get("proposed_type").and_then(|v| v.as_str()).map(|p| (e.edge_id, e.from_node, e.to_node, p.to_string())))
             .collect();
         let mut typed = 0usize;
         let mut kept = 0usize;
+        let mut touched: Vec<u64> = Vec::new();
         for (eid, from, to, proposed) in pending {
             let text_of = |id: u64| graph.nodes.iter().find(|n| n.node_id == id).map(|n| n.content.clone());
             let (Some(a), Some(b)) = (text_of(from), text_of(to)) else {
@@ -10555,6 +10690,7 @@ RESPOND ONLY WITH JSON."#,
             let yes = self.confirm_times_yes("text_proposed_type_vote", q, k_validation::configured_strength()).await;
             let Some(edge) = graph.edges.iter_mut().find(|e| e.edge_id == eid) else { continue };
             edge.properties.insert("judged".to_string(), serde_json::json!(true));
+            touched.push(eid);
             match if yes { Self::resolve_text_edge_type(&proposed) } else { None } {
                 Some(t) => { edge.edge_type = t; edge.properties.insert("typed_by".to_string(), serde_json::json!("judge")); typed += 1; }
                 None => {
@@ -10591,24 +10727,26 @@ RESPOND ONLY WITH JSON."#,
                 }
             }
         }
-        graph.updated_at = chrono::Utc::now().to_rfc3339();
-        // the same durable write update_graph makes: the file load_graph_from_disk and the host read
-        {
-            let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-            let path = std::path::PathBuf::from(format!("{}/graphs/text_{}.json", data_dir, graph_id));
-            let tmp = path.with_extension("json.tmp");
-            let saved = serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())
-                .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
-                .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
-            if let Err(e) = saved { return TextModalityOutput { success: false, error: Some(format!("the judged parts of graph {graph_id} are NOT saved ({}): {e}", path.display())), ..Default::default() }; }
+        graph.metadata.insert("pass".to_string(), serde_json::json!("judged"));
+        // the state says what the graph is: enriched by this pass; `SemanticEnriched` (the semantic hook's own state) is the stronger and stays
+        if graph.metadata.get("state").and_then(|v| v.as_str()) != Some("SemanticEnriched") {
+            graph.metadata.insert("state".to_string(), serde_json::json!("Enriched"));
         }
-        self.graph_cache.write().await.insert(graph_id, graph.clone());
+        graph.updated_at = chrono::Utc::now().to_rfc3339();
+        // 2026-12-25 (W1-T item 10): written back onto the file as it is NOW (write_back_merged), never over it; and the graph returned is the graph as written
+        let (written, write_back) = match self.write_back_merged(graph_id, &before, &graph, &touched, judged_nodes_wanted).await {
+            Ok(w) => w,
+            Err(e) => {
+                return TextModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("the judged parts of graph {graph_id} are NOT saved: {e}")), ..Default::default() };
+            }
+        };
+        self.graph_cache.write().await.insert(graph_id, written.clone());
         TextModalityOutput {
             success: true,
             graph_id: Some(graph_id),
-            graph: Some(graph),
+            graph: Some(written),
             reader_notes: Some(serde_json::json!({ "enrichment": { "judged_nodes_added": judged_nodes_added, "judged_nodes_already_there": judged_already,
-                "relations_typed": typed, "relations_kept_as_relates_to": kept } })),
+                "relations_typed": typed, "relations_kept_as_relates_to": kept }, "write_back": write_back })),
             ..Default::default()
         }
     }
@@ -10691,12 +10829,66 @@ RESPOND ONLY WITH JSON."#,
         let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR")
             .unwrap_or_else(|_| "zsei_data".to_string());
         let path = format!("{}/graphs/text_{}.json", data_dir, graph_id);
-        let raw = tokio::fs::read_to_string(&path).await.ok()?;
+        let raw = match tokio::fs::read_to_string(&path).await {
+            Ok(raw) => raw,
+            // 2026-12-25 (W1-T item 10): a graph stored before this day's fix is named by its creation's throw-away id, and its container names that file. It is read
+            // from where the container says it is, and put where every action looks (load_graph_where_the_container_points).
+            Err(_) => match self.load_graph_where_the_container_points(graph_id, &data_dir).await {
+                Some(raw) => raw,
+                None => return None,
+            },
+        };
         // 2026-11-27: a file that exists but does not parse was reported as "not found"; the reason is now logged (the caller still sees not found)
-        let graph: TextGraph = match serde_json::from_str(&raw) { Ok(g) => g, Err(e) => { tracing::warn!(graph_id, path = %path, error = %e, "TextGraph file exists but does not match the schema"); return None; } };
+        let mut graph: TextGraph = match serde_json::from_str(&raw) { Ok(g) => g, Err(e) => { tracing::warn!(graph_id, path = %path, error = %e, "TextGraph file exists but does not match the schema"); return None; } };
+        // the graph's id is the id it was asked for (the container's); a file stored under the creation's mint says that mint inside
+        graph.graph_id = graph_id;
         self.graph_cache.write().await.insert(graph_id, graph.clone());
         tracing::info!(graph_id, path = %path, "TextGraph loaded from disk into cache");
         Some(graph)
+    }
+
+    /// 2026-12-25 (W1-T item 10): a text graph stored before this day's fix is at the path its CONTAINER names (`storage.object_store_path`, a file called by the
+    /// creation's throw-away id). It is read from there; then, so that every action finds it from now on, it is written under `graphs/text_<container_id>.json` with
+    /// the container id inside, and the container is pointed at that path. A step of that which fails is recorded and does not stop the read.
+    async fn load_graph_where_the_container_points(&self, graph_id: u64, data_dir: &str) -> Option<String> {
+        let reply = zsei_query(serde_json::json!({ "GetContainer": { "container_id": graph_id } })).await.ok()?;
+        let container = reply.get("Container").cloned().unwrap_or(reply);
+        let pointed = container.pointer("/local_state/storage/object_store_path")?.as_str()?.trim().trim_start_matches('/').to_string();
+        if pointed.is_empty() {
+            return None;
+        }
+        let from = std::path::PathBuf::from(data_dir).join(&pointed);
+        let raw = tokio::fs::read_to_string(&from).await.ok()?;
+        let proper = std::path::PathBuf::from(format!("{data_dir}/graphs/text_{graph_id}.json"));
+        if from != proper {
+            let object_store_path = format!("graphs/text_{graph_id}.json");
+            let moved = (|| -> Result<(), String> {
+                if let Some(dir) = proper.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+                let mut graph: TextGraph = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                graph.graph_id = graph_id;
+                let tmp = proper.with_extension("json.tmp");
+                std::fs::write(&tmp, serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                std::fs::rename(&tmp, &proper).map_err(|e| e.to_string())
+            })();
+            match moved {
+                Ok(()) => {
+                    let named = zsei_query(serde_json::json!({
+                        "UpdateContainer": {
+                            "container_id": graph_id,
+                            "updates": { "metadata": null, "context": null, "storage": { "db_shard_id": null, "vector_index_ref": null, "object_store_path": object_store_path.as_str(), "compression_type": "None" }, "hints": null }
+                        }
+                    }))
+                    .await;
+                    if let Err(e) = named {
+                        catch_rejected_candidate("graph_file", "object_store_path_not_set", 0, &serde_json::json!({ "container_id": graph_id, "object_store_path": object_store_path, "error": e }), "");
+                    }
+                }
+                Err(e) => catch_rejected_candidate("graph_file", "stored_under_the_creation_mint_not_moved", 0, &serde_json::json!({ "container_id": graph_id, "path": pointed, "error": e }), ""),
+            }
+        }
+        Some(raw)
     }
 
     /// Query graph
@@ -10853,6 +11045,8 @@ RESPOND ONLY WITH JSON."#,
                 None => return TextModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("Graph {graph_id} not found")), ..Default::default() },
             }
         };
+        // 2026-12-25 (W1-T item 10): the graph as it was read; the write-back merges onto the file as it is then
+        let before = graph.clone();
         let now = chrono::Utc::now().to_rfc3339();
         let (mut nodes_processed, mut edges_added, mut annotations_added) = (0usize, 0usize, 0usize);
         let mut errors: Vec<String> = Vec::new();
@@ -10953,23 +11147,25 @@ Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation":
             }
         }
         graph.updated_at = now;
-        self.graph_cache.write().await.insert(graph_id, graph.clone());
-        // durable replace to graphs/text_<id>.json — the file load_graph_from_disk and the host read (the write update_graph does)
-        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-        let path = std::path::PathBuf::from(format!("{}/graphs/text_{graph_id}.json", data_dir));
-        let tmp = path.with_extension("json.tmp");
-        let saved = serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())
-            .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
-            .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
-        let mut errors = errors;
-        if let Err(e) = saved { errors.push(format!("graph update NOT saved ({}): {e}", path.display())); }
+        // 2026-12-25 (W1-T item 10): written back onto the file as it is NOW (write_back_merged), never over it: a judged pass or an update that wrote the file while this
+        // hook ran keeps what it wrote. The graph returned is the graph as written.
+        let written = match self.write_back_merged(graph_id, &before, &graph, &[], false).await {
+            Ok((written, _)) => Some(written),
+            Err(e) => {
+                errors.push(format!("graph update NOT saved: {e}"));
+                None
+            }
+        };
+        if let Some(w) = &written {
+            self.graph_cache.write().await.insert(graph_id, w.clone());
+        }
         let ok = errors.is_empty();
         let hook_result = HookResult { hook_type, success: ok, nodes_processed, edges_added, annotations_added, processing_time_ms: start.elapsed().as_millis() as u64, errors: errors.clone() };
         TextModalityOutput {
             success: ok,
             graph_id: Some(graph_id),
             hook_result: Some(hook_result),
-            graph: Some(graph),
+            graph: Some(written.unwrap_or(graph)),
             error: if ok { None } else { Some(errors.join("; ")) },
             ..Default::default()
         }
