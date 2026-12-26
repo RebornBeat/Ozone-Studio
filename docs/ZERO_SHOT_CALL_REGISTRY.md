@@ -1295,3 +1295,41 @@ Operator, 2026-12-19: "I find it weird it is only there for aromatics when there
 | `geo:route_snap` | geospatial `ComputeRoute { judge }` | a node of the routable network within twice the distance of the nearest to a waypoint is the one it joins | the nearest confirmed one is used, else the nearest; each verdict in `query_result.snaps` |
 
 Not a new site, only widened: the nominators behind `geo:on_route` and `geo:located_at` (the nearest only, or a name match only), `NearTo` (geospatial, the nearest other place only; a geometric relation, not judged), `ComputeRoute`'s candidate snap. Still owed under the same question: thermal, sonar, electromagnetic, haptic, CAD, proteomics, radar, 3D, depth, network, IMU and kinematics (their rows are added as each crate is read).
+
+## Text: every vote under its own site, and what each proposal is asked (master prompt 0.14, W1-T; 2026-12-25 to 26; edits only, NOT run)
+
+Until `4eff47ae` every yes/no question of the text crate ran under ONE pipeline label, `text_yes_no_vote`, and every sample row was written as `text_vote`, so no text site could be told apart in the ledger or in `judgment_samples.jsonl`. There are 31 vote site names now, counted by script, each the label of its own call and of its own sample row. The table names each with the function that casts it and what happens on a NO, read in the code.
+
+**The creation path without a model (0.13 B, `b5e8fa86`).** Fifteen of these sites are reached from RULES, not from a model reply: `text_sentence_order_vote`, `text_sentence_correction_vote`, `text_sentence_duplicate_vote`, `text_sentence_remaining_vote`, `text_section_order_vote`, `text_section_class_vote`, `text_paragraph_order_vote`, `text_paragraph_boundary_vote`, `text_modality_order_vote`, `text_modality_class_vote`, `text_paragraph_join_vote`, `text_paragraph_pool_vote`, `text_paragraph_start_vote`, `text_line_label_vote`, `text_topic_from_heading_vote` (and the two document questions). While no model has answered a call of the process, such a vote is NOT asked: the vote core retries a failed call until a model answers, so the creation would have waited at the first one for good. The candidate is taken as the rule or the caller stated it, unjudged; each is counted per site on the structural graph (`metadata.votes_not_obtained`) and written to the review queue with its whole question. From the first model answer on it is the same strength-N vote.
+
+| site | cast in | the question | on a NO |
+|---|---|---|---|
+| `text_document_abstract_vote`, `text_document_toc_vote` | `document_structure` | does the document have an abstract, a table of contents, of its own | the property is not set; with no model answered: no verdict, not a yes |
+| `text_document_type_vote` | `document_structure` | is this a document of the type the model named | the type stays `Unknown` |
+| `text_language_vote` | `document_structure` | is this written in the language whose code the model named | the language stays absent |
+| `text_grammar_type_vote` | `vote_grammar_types` | is the span a `<type>` in this sentence (the definition beside it) | the resolution site is asked; with nothing confirmed the node stays `Unknown` with its proposed type and a review row |
+| `text_grammar_type_resolution_vote` | `vote_grammar_types` | is the span the type the resolution named | the node stays `Unknown`; review row (`text_grammar_type_unresolved`) |
+| `text_sentence_order_vote` | `sentence_order_validation` | do the sentences stand in this order | not confirmed; the validation's review row (`sentence_order_validation`) |
+| `text_sentence_correction_vote` | `sentence_correction_validation` | is the corrected sentence what the text says | not confirmed; review row (`sentence_correction_validation`) |
+| `text_sentence_duplicate_vote` | `sentence_duplicate_validation` | is this sentence a repeat of one already taken (wants NO) | a YES: not taken; review row (`sentence_duplicate_validation`) |
+| `text_sentence_remaining_vote` | `extract_sentences_ordered` | is this remaining sentence already among those taken (wants NO) | a YES: not added |
+| `text_section_order_vote`, `text_section_class_vote` | `validate_section_event` | do the sections stand in this order; is the section of the class proposed | not confirmed; review row (`validate_section_event`) |
+| `text_paragraph_order_vote`, `text_paragraph_boundary_vote` | `validate_paragraph` | do the paragraphs stand in this order; does a paragraph end here | not confirmed; review row (`validate_paragraph`) |
+| `text_modality_order_vote`, `text_modality_class_vote` | `validate_modality` | do the embedded modalities stand in this order; is the detection of the class proposed | not confirmed; review row (`validate_modality`) |
+| `text_paragraph_join_vote` | `construct_structure_from_graphs` | are these two paragraphs one | not joined; review row (`phase4_paragraph_confirmation`) |
+| `text_paragraph_pool_vote`, `text_paragraph_start_vote` | `union`, `process_chunk_path3` | is this a paragraph of the pool; does a paragraph start here | not confirmed: not applied |
+| `text_line_label_vote` | `construct_structure_from_graphs` (pattern nominators) | is this really a web address, an e-mail address, a telephone number, a date | not added; review row (`entity_by_pattern`, `label_vote`) |
+| `text_named_entity_vote` | `construct_structure_from_graphs` (entities by traversal) | is this a named entity in this sentence | not added; review row (`entity_by_traversal`, `entity_vote`) |
+| `text_topic_from_subject_vote` | `construct_structure_from_graphs` | is this recurring grammatical subject a topic of the text | not added; review row (`topic_by_traversal`, `topic_vote`) |
+| `text_topic_from_heading_vote` | `construct_structure_from_graphs` | is this heading, whose section holds more than one paragraph, a topic of the text | not added; review row (`hub_heading_vote`) |
+| `text_grammar_relationship_vote` | `extract_grammar_from_graphs` | does the sentence state this relationship between the two spans | not an edge; review row (`grammar_edge`, `grammar_edge_vote`) |
+| `text_sentence_relationship_vote` | `extract_grammar_from_graphs` | does the relationship hold from sentence A to sentence B | not made; review row (`cross_sentence_relationship`, `relationship_vote`) |
+| `text_coreference_vote` | `extract_grammar_from_graphs` | are these mentions one chain | not merged; review row (`coreference_merge`, `coreference_merge_vote`) |
+| `text_proposed_type_vote` | `enrich_graph` | is the proposed name the relation between the two nodes | the relation stays `RelatesTo` with its note; review row (`relation_type`, `proposed_type_not_confirmed`); then the next site is asked |
+| `text_relation_type_resolution_vote` | `enrich_graph` | do the two nodes' own words state FROM `<declared type>` TO (the type the judge named from the 47 offered) | the relation stays `RelatesTo`; review row (`relation_type`, `resolved_type_not_confirmed`) |
+| `text_semantic_hook_vote` | `trigger_semantic_hook` | do the two nodes' own words state the proposed relation (after three rules let it through) | no edge; kept on the graph (`metadata.semantic_hook.rejected`) and in the review queue (`semantic_hook_relation`, `relation_vote`) |
+| `text_supplementary_section_vote`, `text_inferred_concept_vote` | `draw_document_parts` (only with `judge`) | is this text a supplementary section; is the text about this concept | no node |
+
+Not votes, but the calls that PROPOSE, each now recorded when it fails (`2b96e390`): `text_grammar_relationships` (the legacy per-chunk extractor), `text_grammar_extraction` (one sentence's grammar), `text_sentence_relationships` (a sentence against its following ones), `text_grammar_tree`, `text_semantic_hook`; a failed call, a blank reply, confetti and an unparseable reply each leave a review row with the sentence or text it was asked about. `text_document_type`, `text_language` and `text_entity_type` are one-word asks (a failed entity-type call is recorded as the failure it is). `text_relation_type_resolution` is the judge's one-word ask of `4c758ec0`.
+
+Still owed for text: after the rebuild, the rows measured on real graphs; a pure class route on the host for the Lexicon (the resolve route records a use per word it knows).
