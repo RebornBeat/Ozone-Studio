@@ -372,15 +372,44 @@ pub enum MathAction {
         judge: bool,
     },
 
+    /// 2026-12-26 (master prompt 0.14, W1.3e): the analysis of raw content — what the host sends a math file or a math span as. The host sent a whole document as ONE
+    /// `ParseExpression` and no proof analysis, so a proof's steps, assumptions, variables and scopes (which the graph build has drawn since 2026-12-16) could never be
+    /// reached from it. The content is read both ways it can be read, and nothing of it is dropped: as one expression (`ParseExpression`: its tree, its variables, the
+    /// gaps kept for review) and, when it holds more than one line, as a proof (`AnalyzeProof`: each line a step, with what each step's own text states, each step
+    /// verified, the completeness checked). `judge` asks the judge at both. The output's `analysis` carries both readings.
+    AnalyzeContent {
+        #[serde(alias = "expression", alias = "text")]
+        content: String,
+        #[serde(default)]
+        format: MathFormat,
+        #[serde(default)]
+        judge: bool,
+        #[serde(default)]
+        goal: Option<String>,
+    },
+
     /// Analyze complete mathematical proof
     AnalyzeProof {
         proof: String,
         #[serde(default)]
         format: MathFormat,
+        /// 2026-12-26 (master prompt 0.14, W1.3e): verify each step with what this crate has (`verify_step`: that each cited step exists, that an assumption's stated range
+        /// covers the step, that a discharged assumption is active, and, with the judge, whether each assumption is properly introduced). Before, `verify` was an error
+        /// ("this pipeline has no proof verifier") while `verify_step` sat in the file with one caller, the `VerifyStep` action.
         #[serde(default)]
         verify: bool,
+        /// 2026-12-26: run the completeness check (`check_completeness`: the undischarged assumptions, and whether the final step establishes the goal). The flag only
+        /// named it before; the analysis dropped it.
         #[serde(default)]
         check_completeness: bool,
+        /// judge each claim a rule derived about this proof (the justification and the type of each step, the technique, the statement proved, each variable a step
+        /// introduces and its stated type, each assumption a step states, whether the final step establishes the goal); the host sets it. Absent = each claim stays as
+        /// the rule read it, and the result says how many were not judged.
+        #[serde(default)]
+        judge: bool,
+        /// what the proof is to establish, when the caller knows it; the completeness check measures against it
+        #[serde(default)]
+        goal: Option<String>,
     },
 
     /// Verify individual proof step
@@ -389,6 +418,10 @@ pub enum MathAction {
         context: ProofContext,
         #[serde(default)]
         allowed_rules: Option<Vec<String>>,
+        /// 2026-12-26: whether the assumption-introduction site (`math:assumption_introduction`) is put to the judge. It was asked on every call; the host's seam sets the
+        /// flag for its own calls, so they judge as before. Absent = not asked, and the result says so for each assumption it would have asked about.
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Build variable scope tree
@@ -458,6 +491,10 @@ pub enum MathAction {
     CheckCompleteness {
         proof_steps: Vec<ProofStep>,
         goal: String,
+        /// 2026-12-26 (master prompt 0.14, W1.3e): ask whether the final step establishes the goal (`math:goal_reached`). Absent = the rule's reading only (one of the two
+        /// texts contains the other), and the result says it was not judged.
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Find all uses of a variable
@@ -505,6 +542,8 @@ pub struct MathModalityOutput {
 pub enum MathResult {
     Parse(ParseResult),
     Proof(ProofAnalysis),
+    /// 2026-12-26: the `AnalyzeContent` result — the content read as an expression and as a proof
+    Analysis(MathAnalysisResult),
     Verification(VerificationResult),
     ScopeTree(ScopeTree),
     Evaluation(EvaluationResult),
@@ -608,6 +647,18 @@ pub struct ParseResult {
     /// cross-link with text/code graphs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub content_keywords: Vec<String>,
+    /// 2026-12-26 (master prompt 0.14, W1.3e): every verdict the judge gave on a fragment of this expression or on a variable's stated type — the site, the node's
+    /// path in the tree, the fragment, the question, the verdict and its strength. The verdict was written to the judgement samples and dropped, so the caller saw a
+    /// node's annotation and never what was asked. Empty when nothing was asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub judgements: Vec<serde_json::Value>,
+    /// What the rule derived and no judge was asked about, and why (this call did not ask for the judge, or the fragment was empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_judged: Option<serde_json::Value>,
+    /// 2026-12-26: the text this expression was read from, kept with the result. It existed only inside the parse, so a later question about the expression — the
+    /// graph build asking whether a variable's stated type is right — had none of it.
+    #[serde(default)]
+    pub source: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -830,6 +881,27 @@ pub struct ProofAnalysis {
     /// benefited — `parse_result` is always `None` for a proof analysis.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub content_keywords: Vec<String>,
+    /// 2026-12-26 (master prompt 0.14, W1.3e): the verification of each step, in step order, when `verify` was asked. Empty when it was not; `is_valid` is then false,
+    /// and `not_obtained` says verification was not asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_verifications: Vec<StepVerification>,
+    /// 2026-12-26: the completeness check, when `check_completeness` was asked (the flag was read and dropped before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completeness: Option<CompletenessResult>,
+    /// 2026-12-26: each claim a rule derived about this proof and the verdict on it, when the judge was asked. The claim stays as the rule read it whatever the verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claim_judgements: Vec<serde_json::Value>,
+    /// 2026-12-26: what was not obtained, and why: the claims left unjudged (counted by site), the checks the call did not ask for, a proposal call that gave no
+    /// readable reply. Absent when everything asked for was obtained.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_obtained: Option<serde_json::Value>,
+}
+
+/// 2026-12-26: one step's verification inside a proof analysis (`ProofAnalysis.step_verifications`).
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct StepVerification {
+    pub step_number: usize,
+    pub result: VerificationResult,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -892,6 +964,14 @@ pub struct Justification {
     pub explanation: Option<String>,
     /// Referenced steps
     pub referenced_steps: Vec<usize>,
+    /// 2026-12-26 (master prompt 0.14, W1.3e): what the step's own text showed for this justification when a rule read it (the steps it cites, the words that state an
+    /// assumption or a discharge, its place in the proof). Absent when the caller stated the justification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    /// 2026-12-26: whether a judge confirmed this justification: absent = not judged (the rule's reading, or the caller's); true = confirmed; false = disputed.
+    /// The type stays as it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1088,6 +1168,18 @@ pub struct VerificationResult {
     pub warnings: Vec<String>,
     /// Applied rules
     pub applied_rules: Vec<String>,
+    /// 2026-12-26 (master prompt 0.14, W1.3e): every verdict record of this verification (the site, the assumption, the question, the verdict and its strength), kept
+    /// beside the result. The record was written to the judgement samples and dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub judgements: Vec<serde_json::Value>,
+    /// What was not asked and why (this call did not ask for the judge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_judged: Option<serde_json::Value>,
+    /// 2026-12-26: the step's state taken from its details — Valid (no error and no detail uncertain or invalid), Invalid (an error), Uncertain (no error, but an
+    /// assumption not confirmed as properly introduced, or not judged). `is_valid` keeps its meaning: no structural error was found.
+    pub status: ValidationStatus,
+    /// What this verification is: structural checks only, and not a formal logical verification of the step.
+    pub scope: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1192,6 +1284,13 @@ pub struct CompletenessResult {
     pub undischarged_assumptions: Vec<Assumption>,
     pub unused_hypotheses: Vec<String>,
     pub suggestions: Vec<String>,
+    /// 2026-12-26 (master prompt 0.14, W1.3e): the verdict on whether the final step establishes the goal (`math:goal_reached`), when the judge was asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub judgements: Vec<serde_json::Value>,
+    /// 2026-12-26: how each part of this result was obtained and which part was not measured: the goal (when none was given, whether the final step reaches it is
+    /// NOT measured), how `goal_reached` was read, and the two lists this check does not derive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1475,10 +1574,12 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 }
 
 /// A successful ParseExpression / AnalyzeProof also carries `analysis` holding that one result unchanged, typed by the action that ran. No graph is created here.
+/// 2026-12-26: an `AnalyzeContent` result already IS the analysis (the content read as an expression and, when it holds more than one line, as a proof); it is carried as it is.
 fn results_as_analysis(mut out: Value) -> Value {
     if out["success"] != serde_json::json!(true) || out.get("analysis").is_some() { return out; }
     let result = out["result"].clone();
     let (kind, parse, proof) = match out["action"].as_str() {
+        Some("AnalyzeContent") => { out["analysis"] = result; return out; }
         Some("ParseExpression") => (MathAnalysisType::Expression, result, Value::Null),
         Some("AnalyzeProof") => (MathAnalysisType::Proof, Value::Null, result),
         _ => return out,
@@ -1526,10 +1627,21 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             simplify,
             judge,
         } => {
-            let mut parse_result =
-                parse_expression(&expression, format, extract_variables, simplify).await?;
-            judge_fragments(&SubprocessExecutor, &mut parse_result.ast, &expression, judge).await;
+            let parse_result = parse_expression_judged(&expression, format, extract_variables, simplify, judge).await?;
             ("ParseExpression", MathResult::Parse(parse_result))
+        }
+
+        // 2026-12-26 (master prompt 0.14, W1.3e): the content read as one expression and, when it holds more than one line, as a proof (see the action)
+        MathAction::AnalyzeContent { content, format, judge, goal } => {
+            let parse_result = parse_expression_judged(&content, format, true, false, judge).await?;
+            let holds_more_than_one_line = content.lines().map(str::trim).filter(|l| !l.is_empty()).count() > 1;
+            let proof_analysis = if holds_more_than_one_line {
+                Some(analyze_proof(&content, format, true, true, judge, goal.as_deref()).await?)
+            } else {
+                None
+            };
+            let analysis_type = if proof_analysis.is_some() { MathAnalysisType::Mixed } else { MathAnalysisType::Expression };
+            ("AnalyzeContent", MathResult::Analysis(MathAnalysisResult { analysis_type, parse_result: Some(parse_result), proof_analysis }))
         }
 
         MathAction::AnalyzeProof {
@@ -1537,8 +1649,10 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             format,
             verify,
             check_completeness,
+            judge,
+            goal,
         } => {
-            let analysis = analyze_proof(&proof, format, verify, check_completeness).await?;
+            let analysis = analyze_proof(&proof, format, verify, check_completeness, judge, goal.as_deref()).await?;
             ("AnalyzeProof", MathResult::Proof(analysis))
         }
 
@@ -1546,8 +1660,9 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             step,
             context,
             allowed_rules,
+            judge,
         } => {
-            let result = verify_step(&step, &context, allowed_rules.as_deref()).await?;
+            let result = verify_step(&step, &context, allowed_rules.as_deref(), judge).await?;
             ("VerifyStep", MathResult::Verification(result))
         }
 
@@ -1601,8 +1716,8 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             ("GetGraph", MathResult::Graph(graph))
         }
 
-        MathAction::CheckCompleteness { proof_steps, goal } => {
-            let result = check_completeness(&proof_steps, &goal).await?;
+        MathAction::CheckCompleteness { proof_steps, goal, judge } => {
+            let result = check_completeness(&proof_steps, &goal, judge).await?;
             ("CheckCompleteness", MathResult::Completeness(result))
         }
 
@@ -1846,7 +1961,8 @@ fn stated_variable_type(text: &str, name: &str) -> Option<VariableType> {
         if let Some(m) = c.get(1).or_else(|| c.get(2)) { return by_letter(m.as_str()); }
         if let Some(m) = c.get(3) { return match m.as_str() { "ℝ" => Some(VariableType::Real), "ℤ" => Some(VariableType::Integer), "ℕ" => Some(VariableType::Natural), "ℚ" => Some(VariableType::Rational), "ℂ" => Some(VariableType::Complex), _ => None }; }
     }
-    let prose = Regex::new(&format!(r"(?i){lead}{n}\s+(?:is|be|are)\s+(?:an?\s+)?(real|integer|natural|rational|complex)\b")).ok()?;
+    // 2026-12-26: "an arbitrary real number", "a fixed integer" — the adjective between the article and the kind was not allowed, so the most common proof phrasing went unread
+    let prose = Regex::new(&format!(r"(?i){lead}{n}\s+(?:is|be|are)\s+(?:an?\s+)?(?:(?:arbitrary|fixed)\s+)?(real|integer|natural|rational|complex)\b")).ok()?;
     prose.captures(text).and_then(|c| match c.get(1)?.as_str().to_lowercase().as_str() { "real" => Some(VariableType::Real), "integer" => Some(VariableType::Integer), "natural" => Some(VariableType::Natural), "rational" => Some(VariableType::Rational), "complex" => Some(VariableType::Complex), _ => None })
 }
 
@@ -1890,20 +2006,25 @@ fn extract_assumption_introduction(statement: &str) -> Option<(String, Assumptio
     Some((clause, assumption_type))
 }
 
+/// 2026-12-26: the words by which a step says a supposition is closed — it discharges one, or it states or reaches a contradiction. The detector's own list was
+/// narrower ("discharg", "drop the assumption", "contradicts our/the assumption"), so "…, a contradiction" and "which contradicts step 2" closed nothing.
+/// Whether anything IS closed is for the caller to measure: it discharges only an assumption that is in force at that step.
+fn states_a_closed_supposition(lower: &str) -> bool {
+    const CLOSING: [&str; 9] = ["discharg", "drop the assumption", "contradicts", "a contradiction", "this is a contradiction", "we have a contradiction", "reach a contradiction", "reaches a contradiction", "contradiction with"];
+    CLOSING.iter().any(|word| lower.contains(word))
+}
+
 /// Real discharge-reference detection: which earlier STEP's assumption(s)
 /// this step's own text says it is discharging/dropping/contradicting.
 /// Returns real earlier step numbers only (resolved to actual assumption
 /// ids by the caller, which tracks which assumption(s) each step
 /// introduced) — a step with no discharge language returns empty, never
-/// guessed.
+/// guessed. 2026-12-26: called (it never was), and a step with closing words
+/// but no cited number returns empty too — the caller then closes what is in force.
 fn extract_discharge_step_refs(statement: &str, current_step_number: usize) -> Vec<usize> {
     let mut found = Vec::new();
     let lower = statement.to_lowercase();
-    let has_discharge_language = lower.contains("discharg")
-        || lower.contains("drop the assumption")
-        || lower.contains("contradicts our assumption")
-        || lower.contains("contradicts the assumption");
-    if !has_discharge_language {
+    if !states_a_closed_supposition(&lower) {
         return found;
     }
     if let Ok(re) = Regex::new(r"(?i)\b(?:step|assumption)\s*#?\s*(\d+)\b") {
@@ -2095,11 +2216,16 @@ impl PipelineExecutor for SubprocessExecutor {
 /// subset after the regex pass, merging results above a confidence floor)
 /// is the real remaining work. Left as dead code (compiles clean, unused
 /// function warning only) rather than force-wired without verification.
-#[allow(dead_code)]
+///
+/// 2026-12-26 (master prompt 0.14, W1.3e): WIRED into `analyze_proof` with the judge on — it had no caller since the day above. It proposes and the caller
+/// judges: each proposed reference and each named result is put to the strength-N yes/no (`math:implicit_step_reference`, `math:cited_result`) before it is
+/// taken. A reply that gives no readable array is an Err with the reason (it returned an empty list, which read as "nothing to propose"); the call is still
+/// captured by `capture_zero_shot_call`. The two attempts are kept, and the caller reports them. Each proposed result comes with its kind (theorem, lemma,
+/// corollary, proposition, axiom, definition, other); a plain name under the earlier key `cited_theorems` is read as a theorem, as the key says.
 async fn resolve_implicit_step_references(
     executor: &dyn PipelineExecutor,
     unresolved_steps: &[(usize, String)],
-) -> Vec<(usize, Vec<usize>, Vec<String>)> {
+) -> Result<Vec<(usize, Vec<usize>, Vec<(String, String)>)>, String> {
     let steps_json: Vec<serde_json::Value> = unresolved_steps
         .iter()
         .map(|(n, statement)| serde_json::json!({"step_number": n, "statement": statement}))
@@ -2112,7 +2238,7 @@ STEPS:
 {}
 
 Return ONLY a JSON array, one object per step, in this exact shape:
-[{{"step_number": <int>, "cited_steps": [<int>, ...], "cited_theorems": ["<name>", ...]}}]
+[{{"step_number": <int>, "cited_steps": [<int>, ...], "cited_results": [{{"name": "<name>", "kind": "theorem | lemma | corollary | proposition | axiom | definition | other"}}, ...]}}]
 
 RESPOND ONLY WITH THE JSON ARRAY."#,
         serde_json::to_string_pretty(&steps_json).unwrap_or_default()
@@ -2128,9 +2254,12 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
 
     const MAX_ATTEMPTS: u32 = 2;
     let mut attempt = 0;
+    // the last call's own error, when a call failed (said with the reason when no reply can be read)
+    let mut call_error: Option<String> = None;
     loop {
         attempt += 1;
         let result = executor.execute(9, input.clone()).await;
+        if let Err(e) = &result { call_error = Some(e.clone()); }
         capture::capture_zero_shot_call(
             "math",
             "resolve_implicit_step_references",
@@ -2158,7 +2287,7 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
                 "resolve_implicit_step_references: still confetti after {} attempts, giving up",
                 attempt
             );
-            return Vec::new();
+            return Err(format!("{} conflicting JSON candidates in one reply (confetti) after {attempt} attempts", candidates.len()));
         }
         let parsed = candidates
             .into_iter()
@@ -2166,7 +2295,7 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
             .and_then(|json_str| serde_json::from_str::<Vec<serde_json::Value>>(&json_str).ok());
         match parsed {
             Some(arr) => {
-                return arr
+                return Ok(arr
                     .iter()
                     .filter_map(|v| {
                         let step_number = v.get("step_number")?.as_u64()? as usize;
@@ -2175,17 +2304,35 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
                             .and_then(|c| c.as_array())
                             .map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect())
                             .unwrap_or_default();
-                        let cited_theorems = v
+                        // (2026-12-26) a named result with its kind, as proposed; a plain name under the earlier key `cited_theorems` is a theorem, as the key says
+                        let cited_results: Vec<(String, String)> = v
+                            .get("cited_results")
+                            .and_then(|c| c.as_array())
+                            .map(|a| a.iter().filter_map(|x| {
+                                let name = x.get("name")?.as_str()?.trim().to_string();
+                                if name.is_empty() { return None; }
+                                let kind = x.get("kind").and_then(|k| k.as_str()).map(|k| k.trim().to_lowercase()).unwrap_or_else(|| "theorem".to_string());
+                                Some((name, kind))
+                            }).collect())
+                            .unwrap_or_default();
+                        let cited_theorems: Vec<(String, String)> = v
                             .get("cited_theorems")
                             .and_then(|c| c.as_array())
-                            .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                            .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| (s.trim().to_string(), "theorem".to_string()))).filter(|(name, _)| !name.is_empty()).collect())
                             .unwrap_or_default();
-                        Some((step_number, cited_steps, cited_theorems))
+                        let mut cited = cited_results;
+                        for (name, kind) in cited_theorems {
+                            if !cited.iter().any(|(n, _)| n == &name) { cited.push((name, kind)); }
+                        }
+                        Some((step_number, cited_steps, cited))
                     })
-                    .collect();
+                    .collect());
             }
             None if attempt < MAX_ATTEMPTS => continue,
-            None => return Vec::new(),
+            None => {
+                let why = call_error.clone().map(|e| format!("; the last call failed: {e}")).unwrap_or_default();
+                return Err(format!("no JSON array could be read from the model's reply after {attempt} attempts{why}"));
+            }
         }
     }
 }
@@ -2617,6 +2764,9 @@ async fn parse_expression(
             range: None,
             properties: vec![],
             normalized: Some(mexpr::to_string(&ex)),
+            judgements: vec![],
+            not_judged: None,
+            source: expression.to_string(),
         });
     }
 
@@ -2648,7 +2798,7 @@ async fn parse_expression(
         let variables: Vec<Variable> = if extract_variables { vars.into_iter().map(|name| { let var_type = stated_variable_type(expression, &name).unwrap_or(VariableType::Unknown); Variable { name, var_type, constraints: vec![], scope: None, quantifier: None, initial_value: None } }).collect() } else { vec![] };
         let operations: Vec<MathOperation> = ops.into_iter().map(|(kind, sym)| MathOperation { name: kind, symbol: sym, operand_types: vec![], result_type: String::new(), associativity: None, precedence: None }).collect();
         let normalized = if gaps.is_empty() { expression.to_string() } else { format!("{expression} [{} gap(s) kept for review: {}]", gaps.len(), gaps.join("; ")) };
-        return Ok(ParseResult { ast, expression_type, variables, operations, content_keywords: extract_content_keywords(expression), constants: vec![], domain: None, range: None, properties: vec![], normalized: Some(normalized) });
+        return Ok(ParseResult { ast, expression_type, variables, operations, content_keywords: extract_content_keywords(expression), constants: vec![], domain: None, range: None, properties: vec![], normalized: Some(normalized), judgements: vec![], not_judged: None, source: expression.to_string() });
     }
     #[allow(unreachable_code)]
     let mut variables = Vec::new();
@@ -2749,6 +2899,9 @@ async fn parse_expression(
         range: None,
         properties: vec![],
         normalized: Some(expression.to_string()),
+        judgements: vec![],
+        not_judged: None,
+        source: expression.to_string(),
     })
 }
 
@@ -2756,7 +2909,9 @@ async fn parse_expression(
 /// Here the rule NOMINATES the readings that fit the fragment's shape and, when judging is asked, each is put to the yes/no strength-N judge in turn: "is this a
 /// function applied to ...", "is this a relation sign", "is this an operator". The first confirmed reading becomes the node's type; none confirmed leaves the fragment as
 /// it was, marked. Every verdict is recorded as a labelled hit. Nothing is refused or dropped.
-async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, expression: &str, judge_on: bool) {
+/// 2026-12-26 (master prompt 0.14, W1.3e): the verdict records are RETURNED, to be kept beside the result (`ParseResult.judgements`), each with the node's path and the
+/// fragment it was asked about; the second item says what was not asked and why. The record was written to the samples and dropped, so the caller never saw the question.
+async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, expression: &str, judge_on: bool) -> (Vec<serde_json::Value>, Option<serde_json::Value>) {
     fn collect(n: &MathNode, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         let unknown_command = matches!(n.node_type, MathNodeType::Function | MathNodeType::Symbol) && n.value.as_deref().map_or(false, |v| v.starts_with('\\')) && n.type_annotation.is_none();
         let ambiguous = n.type_annotation.as_deref().map_or(false, |a| a.starts_with("ambiguous:"));
@@ -2766,27 +2921,34 @@ async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, ex
     fn at_mut<'a>(n: &'a mut MathNode, path: &[usize]) -> &'a mut MathNode { match path.split_first() { None => n, Some((i, rest)) => at_mut(&mut n.children[*i], rest) } }
     let mut paths = Vec::new();
     collect(ast, &mut Vec::new(), &mut paths);
+    let mut judgements: Vec<serde_json::Value> = Vec::new();
+    // what was not put to the judge: an ambiguous reading kept as the rule read it, a fragment kept unread, a fragment with no text to ask about
+    let (mut ambiguous_kept, mut unread_kept, mut empty) = (0usize, 0usize, 0usize);
     for path in paths {
         // an AMBIGUOUS reading (call site 168): the rule chose one; the judge confirms it, else the other reading is taken. Never refused, always marked.
         let ambiguity = at_mut(ast, &path).type_annotation.clone().filter(|a| a.starts_with("ambiguous:"));
         if let Some(kind) = ambiguity {
             let (arrow, shown) = (kind.ends_with("arrow"), { let n = at_mut(ast, &path); n.value.clone().unwrap_or_default() });
-            if !judge_on { at_mut(ast, &path).type_annotation = Some(format!("{kind}; the rule's reading kept; not judged")); continue; }
+            if !judge_on { at_mut(ast, &path).type_annotation = Some(format!("{kind}; the rule's reading kept; not judged")); ambiguous_kept += 1; continue; }
             let q = if arrow { format!("In the mathematical expression `{expression}`, the arrow `\\{shown}` joins two parts. Is it a LOGICAL IMPLICATION between two statements (and not a function arrow, a map, or a limit's 'tends to')?") }
                 else { format!("In the mathematical expression `{expression}`, a single bar `|` joins two parts. Does it mean DIVIDES (a | b), and not the bar of an absolute value or a set-builder?") };
             let yes = judge::confirm(move |p: String| async move {
                 let input = serde_json::json!({ "call_site": "math:ambiguous_reading", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
                 executor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
             }, &q, true).await;
-            let _ = judge::verdict_record("math:ambiguous_reading", "the parser read the symbol one way", &q, yes);
+            let mut record = judge::verdict_record("math:ambiguous_reading", "the parser read the symbol one way", &q, yes);
+            record["path"] = serde_json::json!(path.as_slice());
+            record["fragment"] = serde_json::Value::from(shown);
+            record["reading_taken"] = serde_json::Value::from(if yes { "the rule's reading" } else { "the other reading" });
+            judgements.push(record);
             let n = at_mut(ast, &path);
             if !yes && arrow { n.node_type = MathNodeType::Relation; n.value = Some("→".into()); }
             n.type_annotation = Some(format!("{kind}; judged {} (strength {})", if yes { "as the rule read it" } else { "the other reading" }, k_validation::configured_strength()));
             continue;
         }
         let (fragment, args) = { let n = at_mut(ast, &path); (n.value.clone().unwrap_or_default(), n.children.len()) };
-        if fragment.is_empty() { at_mut(ast, &path).type_annotation = Some("empty fragment (the text ends where a value was expected)".into()); continue; }
-        if !judge_on { at_mut(ast, &path).type_annotation = Some("not read by the rule; kept; not judged".into()); continue; }
+        if fragment.is_empty() { at_mut(ast, &path).type_annotation = Some("empty fragment (the text ends where a value was expected)".into()); empty += 1; continue; }
+        if !judge_on { at_mut(ast, &path).type_annotation = Some("not read by the rule; kept; not judged".into()); unread_kept += 1; continue; }
         // the readings that fit the shape, most specific first
         let candidates: Vec<(MathNodeType, &str)> = if args > 0 {
             vec![(MathNodeType::Function, "a function or operator applied to its braced arguments"), (MathNodeType::UnaryOp, "a decoration (accent, style or mark) on its argument")]
@@ -2800,7 +2962,11 @@ async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, ex
                 let input = serde_json::json!({ "call_site": "math:unread_fragment", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
                 executor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
             }, &q, true).await;
-            let _ = judge::verdict_record("math:unread_fragment", "the parser kept the fragment unread", &q, yes);
+            let mut record = judge::verdict_record("math:unread_fragment", "the parser kept the fragment unread", &q, yes);
+            record["path"] = serde_json::json!(path.as_slice());
+            record["fragment"] = serde_json::Value::from(fragment.clone());
+            record["reading"] = serde_json::Value::from(meaning);
+            judgements.push(record);
             if yes { chosen = Some((kind, meaning)); break; }
         }
         let n = at_mut(ast, &path);
@@ -2809,13 +2975,203 @@ async fn judge_fragments(executor: &dyn PipelineExecutor, ast: &mut MathNode, ex
             None => n.type_annotation = Some("not read by the rule; no nominated reading confirmed; kept".into()),
         }
     }
+    let not_judged = if judge_on {
+        (empty > 0).then(|| serde_json::json!({ "empty_fragment": empty, "why": "the text ends where a value was expected: there is no fragment to put to the judge" }))
+    } else {
+        Some(serde_json::json!({ "ambiguous_reading": ambiguous_kept, "unread_fragment": unread_kept, "empty_fragment": empty, "why": JUDGE_NOT_ASKED }))
+    };
+    (judgements, not_judged)
 }
 
+/// 2026-12-26: said with a result whose rule-derived claims no judge was asked about.
+const JUDGE_NOT_ASKED: &str = "this call did not ask for the judge: each claim stays as the rule read it";
+
+/// 2026-12-26: the crate's own model call for a judged nomination, under the site's name it is given (the shared judge hands the site as a borrowed str; it owns
+/// what it captures, so a vote can run as its own task). The same call `ask_math` makes for a site named in the code.
+fn ask_math_at(site: &str, p: String) -> impl std::future::Future<Output = Result<String, String>> + Send + 'static {
+    let site = site.to_string();
+    async move {
+        let input = serde_json::json!({ "call_site": site, "prompt": p, "max_tokens": 20, "temperature": 0.0 });
+        SubprocessExecutor.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+    }
+}
+
+/// 2026-12-26: put one entry into a "not judged / not obtained" object, making the object when it is absent.
+fn note_not(obtained: &mut Option<serde_json::Value>, key: &str, value: serde_json::Value) {
+    let entry = obtained.get_or_insert_with(|| serde_json::json!({}));
+    if let serde_json::Value::Object(o) = entry { o.insert(key.to_string(), value); }
+}
+
+/// What a variable type means in words, for the question that asks about it.
+fn variable_type_meaning(t: &VariableType) -> String {
+    match t {
+        VariableType::Real => "real number".to_string(),
+        VariableType::Integer => "integer".to_string(),
+        VariableType::Natural => "natural number".to_string(),
+        VariableType::Rational => "rational number".to_string(),
+        VariableType::Complex => "complex number".to_string(),
+        VariableType::Boolean => "Boolean (a truth value)".to_string(),
+        VariableType::Set => "set".to_string(),
+        VariableType::Function => "function".to_string(),
+        VariableType::Vector => "vector".to_string(),
+        VariableType::Matrix => "matrix".to_string(),
+        VariableType::Unknown => "variable of unstated type".to_string(),
+        VariableType::Custom(named) => named.clone(),
+    }
+}
+
+/// 2026-12-26 (master prompt 0.14, W1.3e): the type a variable is read as from the text's own statement (`stated_variable_type`: `x \in \mathbb{R}`, "let x be an
+/// integer") is a rule's claim. With the judge on each is asked at `math:variable_type`, with the text beside it; without it each is counted. A variable the text
+/// does not constrain claims nothing and is not asked. Returns the records and how many stated types were not judged.
+async fn judge_variable_types(text: &str, variables: &[Variable], judge: bool) -> (Vec<serde_json::Value>, usize) {
+    let stated: Vec<&Variable> = variables.iter().filter(|v| not_stated::is_stated(&v.var_type)).collect();
+    if stated.is_empty() { return (Vec::new(), 0); }
+    if !judge { return (Vec::new(), stated.len()); }
+    let asks: Vec<judge::Nomination> = stated.iter().enumerate().map(|(i, v)| judge::Nomination {
+        id: i as u64,
+        site: "math:variable_type",
+        nominated_by: "the text states the set the variable ranges over, or calls it a kind of number".to_string(),
+        question: format!("In the mathematical text:\n{text}\n\nThe type of the variable {} is read as {:?}. Is {} a {} in this text?", v.name, v.var_type, v.name, variable_type_meaning(&v.var_type)),
+    }).collect();
+    let mut out = Vec::new();
+    for (i, mut record, _yes) in judge::judge_nominations(&asks, |site: &str, p: String| ask_math_at(site, p)).await {
+        let Some(v) = stated.get(i as usize) else { continue };
+        record["variable"] = serde_json::Value::from(v.name.clone());
+        record["as_read"] = serde_json::Value::from(format!("{:?}", v.var_type));
+        // named as every kept record is, so the graph build finds it instead of asking again
+        record["claim"] = serde_json::Value::from("variable_type");
+        record["step"] = serde_json::Value::from(0u64);
+        record["subject"] = serde_json::Value::from(v.name.clone());
+        out.push(record);
+    }
+    // a vote whose task did not finish leaves its nomination without a record (the review store has the row)
+    (out, stated.len() - out.len())
+}
+
+/// 2026-12-26 (master prompt 0.14, W1.3e): `parse_expression`, then what the judge says about what the rule derived — each fragment the rule did not read
+/// (`judge_fragments`) and the stated type of each variable the text constrains (`judge_variable_types`). Every verdict is kept on the result. With the judge off
+/// nothing is asked, and the result says what was not.
+async fn parse_expression_judged(expression: &str, format: MathFormat, extract_variables: bool, simplify: bool, judge: bool) -> Result<ParseResult, String> {
+    let mut parse = parse_expression(expression, format, extract_variables, simplify).await?;
+    let (judgements, not_judged) = judge_fragments(&SubprocessExecutor, &mut parse.ast, expression, judge).await;
+    parse.judgements = judgements;
+    parse.not_judged = not_judged;
+    let (types, types_not_judged) = judge_variable_types(expression, &parse.variables, judge).await;
+    parse.judgements.extend(types);
+    if types_not_judged > 0 {
+        note_not(&mut parse.not_judged, "variable_type", serde_json::json!(types_not_judged));
+        if !judge { note_not(&mut parse.not_judged, "why", serde_json::Value::from(JUDGE_NOT_ASKED)); }
+    }
+    Ok(parse)
+}
+
+/// 2026-12-26: a step in the context of its proof — how many steps there are, the step's own text, its place and the step before it — as every question about a
+/// step states it. `at` is the step's place in the list.
+fn step_context(steps: &[ProofStep], at: usize) -> String {
+    let count = steps.len();
+    let place = if at == 0 { "It is the first step of the proof.".to_string() } else if at + 1 == count { "It is the last step of the proof.".to_string() } else { format!("It is step {} of {count}.", steps[at].step_number) };
+    let before = if at > 0 { format!(" The step before it states: {}", steps[at - 1].statement) } else { String::new() };
+    format!("A proof has {count} steps. Step {} states: {}\n{place}{before}", steps[at].step_number, steps[at].statement)
+}
+
+/// 2026-12-26: the question that asks what a step of a proof is — its type — with what the reading rests on.
+fn step_type_question(context: &str, k: usize, step_type: &StepType, basis: &str) -> String {
+    format!("{context}\n\nThe step's type is read as {step_type:?}, because {basis}. Is step {k} a {step_type:?} of this proof ({})?", step_type_meaning(step_type))
+}
+
+/// 2026-12-26: the question that asks why a step of a proof holds — its justification — with what the reading rests on.
+fn justification_question(context: &str, k: usize, justification: &JustificationType, rests_on: &str) -> String {
+    format!("{context}\n\nThe justification of step {k} is read as {}: that {}. This reading rests on this: {rests_on}. Is that the justification of this step?", justification.to_string(), justification_meaning(justification))
+}
+
+/// 2026-12-26: the verdict record an analysis kept for one claim, by the claim's name, the step it is about (0: the whole proof or expression) and what it is about
+/// inside it (`claim`, `step`, `subject` on every record). The graph build writes it where the claim is drawn instead of asking again.
+fn kept_judgement<'a>(records: &'a [serde_json::Value], claim: &str, step: usize, subject: &str) -> Option<&'a serde_json::Value> {
+    records.iter().find(|r| r["claim"] == claim && r["step"].as_u64() == Some(step as u64) && r["subject"] == subject)
+}
+
+/// 2026-12-26: the words a line of a proof text begins with when it states what is to be proved.
+const STATEMENT_OPENERS: [&str; 14] = ["theorem", "proposition", "lemma", "corollary", "claim", "conjecture", "prove that", "prove:", "prove ", "show that", "we prove", "we show", "to show", "goal"];
+
+/// 2026-12-26: what each step type means, for the question that asks about it.
+fn step_type_meaning(t: &StepType) -> &'static str {
+    match t {
+        StepType::Given => "a given premise, not derived in the proof",
+        StepType::Assumption => "an assumption made for the sake of the argument",
+        StepType::Application => "the application of a known result (an axiom, a theorem, a definition)",
+        StepType::Deduction => "a deduction from the steps before it",
+        StepType::Substitution => "a substitution",
+        StepType::Algebraic => "an algebraic manipulation",
+        StepType::CaseIntro => "the introduction of a case",
+        StepType::CaseAnalysis => "the analysis of cases",
+        StepType::InductionBase => "the base case of an induction",
+        StepType::InductionHypothesis => "the induction hypothesis",
+        StepType::InductionStep => "the induction step",
+        StepType::Contradiction => "the point where a contradiction is reached",
+        StepType::Conclusion => "the conclusion of the proof",
+    }
+}
+
+/// 2026-12-26: what each justification means, for the question that asks about it.
+fn justification_meaning(t: &JustificationType) -> &'static str {
+    match t {
+        JustificationType::Axiom => "it rests on an axiom",
+        JustificationType::Theorem => "it rests on a theorem",
+        JustificationType::Definition => "it rests on a definition",
+        JustificationType::LogicalRule => "it follows from the steps before it by a logical rule, with no axiom, theorem or definition named",
+        JustificationType::Algebraic => "it is an algebraic manipulation",
+        JustificationType::Substitution => "it is a substitution",
+        JustificationType::Hypothesis => "it is a hypothesis introduced for the sake of the argument, to be discharged later",
+        JustificationType::Given => "it is given (a premise of the argument, not derived here)",
+        JustificationType::PreviousResult => "it follows from the result of an earlier step",
+        JustificationType::Contradiction => "it derives a contradiction",
+        JustificationType::CaseExhaustion => "it closes a case analysis",
+        JustificationType::Induction => "it is an induction step",
+    }
+}
+
+/// 2026-12-26: what an assumption is made for, for the question that asks about it.
+fn assumption_type_meaning(t: &AssumptionType) -> &'static str {
+    match t {
+        AssumptionType::Direct => "a direct argument: none of the other kinds",
+        AssumptionType::Contradiction => "a proof by contradiction",
+        AssumptionType::Case => "a case in a case analysis",
+        AssumptionType::Induction => "an induction argument (its premise or hypothesis)",
+        AssumptionType::Arbitrary => "an arbitrary element, to prove something of every element",
+    }
+}
+
+/// 2026-12-26: what a proof technique means, for the question that asks about it.
+fn technique_meaning(t: &ProofTechnique) -> String {
+    match t {
+        ProofTechnique::Contradiction => "contradiction (an assumption is made and shown to be impossible)".to_string(),
+        ProofTechnique::Induction => "mathematical induction".to_string(),
+        ProofTechnique::CaseAnalysis => "case analysis (the claim is shown separately in cases)".to_string(),
+        ProofTechnique::Direct => "direct deduction from the premises to the conclusion".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// 2026-12-26 (master prompt 0.14, W1.3e) — what this analysis does now, and did not before:
+/// - each step's variables, assumptions and discharges are read from the step's OWN text by this file's detectors (`extract_variable_introduction`,
+///   `extract_assumption_introduction`, `extract_discharge_step_refs`): they were written on 2026-09-22 and never called, so every step came back with the three
+///   lists empty, and the assumption judge, the completeness check and every scope but the global one could only see what a caller typed in;
+/// - `verify` runs `verify_step` on each step, with the steps before it as its context (it was an error: "this pipeline has no proof verifier");
+/// - `check_completeness` runs the completeness check (the flag was read and dropped);
+/// - the scope tree is built from what the steps state (`build_scope_tree`; it was None);
+/// - with `judge`, each claim a rule derived is put to the strength-N yes/no with its context, and every verdict is kept (`claim_judgements`): the justification
+///   and the type of each step, the technique, the statement proved, each variable a step introduces and its stated type, each assumption a step states and its
+///   kind, whether the final step establishes the goal. The claim stays as the rule read it whatever the verdict;
+/// - with `judge`, the steps that cite nothing by number are asked for an implicit reference or a named result (`resolve_implicit_step_references`, which had
+///   no caller), and each proposal is judged before it is taken;
+/// - what was not judged, not asked for or not obtained is said (`not_obtained`), never left as an empty list that reads as "none found".
 async fn analyze_proof(
     proof: &str,
     _format: MathFormat,
     verify: bool,
     check_completeness: bool,
+    judge: bool,
+    goal: Option<&str>,
 ) -> Result<ProofAnalysis, String> {
     // Line-based step analysis with real per-step reference detection (no formal proof parser).
 
@@ -2830,6 +3186,12 @@ async fn analyze_proof(
     let mut theorems_used = Vec::new();
     let mut definitions_used = Vec::new();
     let mut gaps = Vec::new();
+    // (2026-12-26) what this analysis could not obtain, said with the result; and the proposal calls it made
+    let mut not_obtained: serde_json::Value = serde_json::json!({});
+    let mut proposal_calls: Vec<serde_json::Value> = Vec::new();
+    // (2026-12-26) per step: what its type rests on, and the earlier steps whose assumptions its text says it discharges
+    let mut step_evidence: Vec<String> = Vec::new();
+    let mut discharge_refs: Vec<(usize, Vec<usize>)> = Vec::new();
 
     for (i, line) in lines.iter().enumerate() {
         // Real per-step reference detection (fixes the fabricated-dependency
@@ -2837,51 +3199,282 @@ async fn analyze_proof(
         // actually cites an earlier step/equation/result get a dependency —
         // no default to "always the previous step".
         let real_refs = extract_step_references(line, i + 1);
+        // (2026-12-26) what the step's own text states: a variable it introduces, an assumption it makes, the earlier steps whose assumptions it says it discharges.
+        // Each is the rule's reading, kept with what it rests on, and (with the judge) put to the judge below.
+        let introduced = extract_variable_introduction(line).into_iter().collect::<Vec<_>>();
+        let assumption = extract_assumption_introduction(line).map(|(clause, assumption_type)| Assumption {
+            // the detector returns at most one assumption per step, so the step's number names it
+            assumption_id: i + 1,
+            statement: clause,
+            scope_start: i + 1,
+            // closed below at the first later step that says it discharges this step's assumption; open to the end of the proof when none does
+            scope_end: None,
+            assumption_type,
+        });
+        // a step that states an assumption is not read as closing one, whatever its words ("for the sake of a contradiction")
+        let lower_line = line.to_lowercase();
+        let closes_a_supposition = states_a_closed_supposition(&lower_line) && assumption.is_none();
+        let cited_for_discharge = if closes_a_supposition { extract_discharge_step_refs(line, i + 1) } else { Vec::new() };
+        if closes_a_supposition { discharge_refs.push((i + 1, cited_for_discharge)); }
+        let speaks_of_contradiction = lower_line.contains("contradict");
+        let first = i == 0;
+        let last = i + 1 == lines.len();
+        let (justification_type, evidence) = if let Some((clause, _)) = &assumption {
+            (JustificationType::Hypothesis, format!("the step's own text states an assumption: \"{clause}\""))
+        } else if closes_a_supposition && speaks_of_contradiction {
+            (JustificationType::Contradiction, "the step's own text states a contradiction (it closes the supposition in force)".to_string())
+        } else if first {
+            (JustificationType::Given, "it is the first step of the proof".to_string())
+        } else if !real_refs.is_empty() {
+            // where the step's own text cites a step, it rests on that step's result (no citation in the text gives no reference — see extract_step_references)
+            (JustificationType::PreviousResult, format!("its own text cites step(s) {}", real_refs.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")))
+        } else {
+            // it names no step and states no assumption: the reading is that it follows by a logical rule, and with the judge it is asked as such
+            (JustificationType::LogicalRule, "it is not the first step, cites no step by number and states no assumption; no rule here reads a named axiom, theorem or definition".to_string())
+        };
+        let (step_type, step_basis) = if let Some((_, kind)) = &assumption {
+            (match kind { AssumptionType::Case => StepType::CaseIntro, AssumptionType::Induction => StepType::InductionHypothesis, AssumptionType::Contradiction | AssumptionType::Direct | AssumptionType::Arbitrary => StepType::Assumption },
+                format!("its own text states an assumption, read as {kind:?} from its wording"))
+        } else if closes_a_supposition && speaks_of_contradiction {
+            (StepType::Contradiction, "the step's own text states a contradiction (it closes the supposition in force)".to_string())
+        } else if first {
+            (StepType::Given, "it is the first step of the proof".to_string())
+        } else if last {
+            (StepType::Conclusion, "it is the last step of the proof".to_string())
+        } else {
+            (StepType::Deduction, "it is neither the first nor the last step, and its own text states no assumption".to_string())
+        };
+        step_evidence.push(step_basis);
         let step = ProofStep {
             step_number: i + 1,
             statement: line.to_string(),
             justification: Justification {
-                justification_type: if i == 0 {
-                    JustificationType::Given
-                } else if !real_refs.is_empty() {
-                    JustificationType::PreviousResult
-                } else {
-                    // Honest fallback: no citation evidence in the step's own
-                    // text, so we don't claim a specific reference relationship.
-                    JustificationType::LogicalRule
-                },
+                justification_type,
                 rule_name: None,
                 explanation: None,
                 referenced_steps: real_refs.clone(),
+                evidence: Some(evidence),
+                judged: None,
             },
             dependencies: real_refs,
-            introduced_variables: vec![],
-            assumptions: vec![],
+            introduced_variables: introduced,
+            assumptions: assumption.into_iter().collect(),
             discharged_assumptions: vec![],
-            step_type: if i == 0 {
-                StepType::Given
-            } else if i == lines.len() - 1 {
-                StepType::Conclusion
-            } else {
-                StepType::Deduction
-            },
+            step_type,
         };
         steps.push(step);
     }
 
-    // Determine proof technique
-    let proof_technique = if proof.contains("contradiction") || proof.contains("suppose not") {
-        ProofTechnique::Contradiction
-    } else if proof.contains("induction") || proof.contains("base case") {
-        ProofTechnique::Induction
+    // (2026-12-26) a step that states an assumption is not read as closing one. A step with closing words discharges the assumption of a step it names; when it
+    // names none, or the step it names states no assumption, it closes every assumption still in force at it (a contradiction ends the supposition it was made
+    // under). With none in force nothing is closed, and the words are kept as a note: nothing is invented to fill them.
+    let mut discharge_notes: Vec<String> = Vec::new();
+    // record that step `step_number` discharges assumption `id`, and close the assumption's stated range there (at the FIRST step that discharges it)
+    let discharge = |steps: &mut Vec<ProofStep>, step_number: usize, id: usize| {
+        if let Some(step) = steps.iter_mut().find(|s| s.step_number == step_number) {
+            if !step.discharged_assumptions.contains(&id) { step.discharged_assumptions.push(id); }
+        }
+        for s in steps.iter_mut() {
+            for a in s.assumptions.iter_mut() {
+                if a.assumption_id == id && a.scope_end.map_or(true, |end| step_number < end) { a.scope_end = Some(step_number); }
+            }
+        }
+    };
+    for (step_number, refs) in &discharge_refs {
+        // the assumptions in force at this step: stated before it, and not closed before it
+        let mut in_force: Vec<usize> = Vec::new();
+        if let Some(at) = steps.iter().position(|s| s.step_number == *step_number) {
+            for earlier in &steps[..at] {
+                for a in &earlier.assumptions { if !in_force.contains(&a.assumption_id) { in_force.push(a.assumption_id); } }
+                for gone in &earlier.discharged_assumptions { in_force.retain(|id| id != gone); }
+            }
+        }
+        let (mut named, mut named_none) = (0usize, 0usize);
+        for cited in refs {
+            match steps.iter().find(|s| s.step_number == *cited).and_then(|s| s.assumptions.first()).map(|a| a.assumption_id) {
+                Some(id) => { discharge(&mut steps, *step_number, id); named += 1; }
+                None => named_none += 1,
+            }
+        }
+        if !refs.is_empty() && named_none == 0 { continue; }
+        // no step named, or a named step that states no assumption: the step closes the supposition in force
+        if in_force.is_empty() {
+            discharge_notes.push(if refs.is_empty() {
+                format!("step {step_number} speaks of closing a supposition, and no assumption is in force at it")
+            } else {
+                format!("step {step_number} speaks of closing a supposition and cites step(s) that state no assumption, and no assumption is in force at it")
+            });
+            continue;
+        }
+        for id in in_force { discharge(&mut steps, *step_number, id); }
+        if named_none > 0 {
+            discharge_notes.push(format!("step {step_number} cites {} step that states no assumption; the assumptions in force at it are taken as closed instead", named_none));
+        }
+    }
+
+    // Determine proof technique from the proof's own words. A technique no word of the text names is Unknown (2026-12-26: `Direct` was returned for every
+    // proof without a keyword, a reading nothing in the text supported). "contradiction" and "induction" are read in any case, as a sentence may begin with them.
+    let lower_proof = proof.to_lowercase();
+    let (proof_technique, technique_evidence) = if lower_proof.contains("contradiction") || lower_proof.contains("suppose not") {
+        (ProofTechnique::Contradiction, "the text speaks of a contradiction, or says 'suppose not'")
+    } else if lower_proof.contains("induction") || lower_proof.contains("base case") {
+        (ProofTechnique::Induction, "the text speaks of induction, or of a base case")
     } else if proof.contains("case 1") || proof.contains("Case ") {
-        ProofTechnique::CaseAnalysis
+        (ProofTechnique::CaseAnalysis, "the text has 'case 1', or 'Case '")
     } else {
-        ProofTechnique::Direct
+        (ProofTechnique::Unknown, "no word of the text names a technique")
     };
 
-    // Build dependencies from real per-step citations only (was: an
-    // unconditional i-1 chain regardless of content — see extract_step_references).
+    // The statement the proof sets out to prove (2026-12-26: it was the last line for every proof): the line that states it — one beginning with a theorem,
+    // proposition, lemma, corollary, claim, or "prove / show that"; when no line does, the last line, by its position. Either reading is put to the judge as such.
+    let stated = lines.iter().enumerate().find(|(_, l)| STATEMENT_OPENERS.iter().any(|word| l.to_lowercase().starts_with(word)));
+    let (statement, statement_evidence) = match stated {
+        Some((_, line)) => (line.to_string(), "a line of the text states what is to be proved (it begins with a theorem, proposition, lemma, corollary, claim, or 'prove / show that')".to_string()),
+        None => (lines.last().map(|s| s.to_string()).unwrap_or_default(), "no line of the text states what is to be proved; the last line is taken, by its position".to_string()),
+    };
+
+    // EDIT #313: there is NO proof verifier in this pipeline (`gaps` is never filled, `check_completeness` is never read, `verify_step`
+    // is not wired). The old `is_valid = verify && gaps.is_empty()` therefore returned VALID for any text analysed with `verify: true`,
+    // with a literal 0.90/0.60 "confidence". Now: asking for verification is an honest failure; without it `is_valid` is false and means
+    // "NOT verified" (not "invalid"), and `confidence` is 0.0 = not computed (same convention as the keyword-heuristic parse above).
+    // (2026-12-26) The refusal that stood here is withdrawn: `verify` runs `verify_step` on each step and `check_completeness` runs the completeness check
+    // (see the function's doc). `is_valid` is true only when every step was verified and none is invalid or uncertain.
+
+    // (2026-12-26) EACH CLAIM A RULE DERIVED, with its context: put to the judge in one call when `judge` is asked, else counted as not judged. `step` is 0
+    // for a claim about the whole proof; `subject` names what the claim is about inside the step.
+    struct Claim { site: &'static str, claim: &'static str, step: usize, subject: String, nominated_by: String, question: String }
+    let mut claims: Vec<Claim> = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        let context = step_context(&steps, at);
+        claims.push(Claim { site: "math:step_type", claim: "step_type", step: step.step_number, subject: format!("{:?}", step.step_type), nominated_by: step_evidence[at].clone(), question: step_type_question(&context, step.step_number, &step.step_type, &step_evidence[at]) });
+        claims.push(Claim { site: "math:justification", claim: "justification", step: step.step_number, subject: step.justification.justification_type.to_string(), nominated_by: step.justification.evidence.clone().unwrap_or_default(),
+            question: justification_question(&context, step.step_number, &step.justification.justification_type, &step.justification.evidence.clone().unwrap_or_default()) });
+        for var in &step.introduced_variables {
+            claims.push(Claim { site: "math:variable_introduced", claim: "variable_introduced", step: step.step_number, subject: var.name.clone(), nominated_by: "the step's text says \"let <name> be\"".to_string(),
+                question: format!("{context}\n\nDoes step {} introduce (fix, choose or define) the variable {}?", step.step_number, var.name) });
+            if not_stated::is_stated(&var.var_type) {
+                claims.push(Claim { site: "math:variable_type", claim: "variable_type", step: step.step_number, subject: var.name.clone(), nominated_by: "the step's text states the set the variable ranges over, or calls it a kind of number".to_string(),
+                    question: format!("{context}\n\nThe type of the variable {} is read as {:?}. Is {} a {} here?", var.name, var.var_type, var.name, variable_type_meaning(&var.var_type)) });
+            }
+        }
+        for assumption in &step.assumptions {
+            claims.push(Claim { site: "math:assumption_stated", claim: "assumption_stated", step: step.step_number, subject: assumption.statement.clone(), nominated_by: "the step's text says \"assume\" or \"suppose\"".to_string(),
+                question: format!("{context}\n\nDoes step {} state an ASSUMPTION for the sake of the argument (something supposed, to be discharged later, and not asserted as proven), namely: {}?", step.step_number, assumption.statement) });
+            claims.push(Claim { site: "math:assumption_type", claim: "assumption_type", step: step.step_number, subject: format!("{:?}", assumption.assumption_type), nominated_by: "the step's wording (contradiction, case, induction)".to_string(),
+                question: format!("{context}\n\nStep {} states the assumption: {}\nIt is read as made for a {:?}. Is that what it is made for ({})?", step.step_number, assumption.statement, assumption.assumption_type, assumption_type_meaning(&assumption.assumption_type)) });
+        }
+    }
+    if !matches!(proof_technique, ProofTechnique::Unknown) {
+        claims.push(Claim { site: "math:proof_technique", claim: "proof_technique", step: 0, subject: format!("{proof_technique:?}"), nominated_by: technique_evidence.to_string(),
+            question: format!("The text of a proof:\n{proof}\n\nIts technique is read as {proof_technique:?}, because {technique_evidence}. Is this proof a proof by {}?", technique_meaning(&proof_technique)) });
+    }
+    claims.push(Claim { site: "math:statement_proved", claim: "statement_proved", step: 0, subject: statement.clone(), nominated_by: statement_evidence.clone(),
+        question: format!("The text of a proof:\n{proof}\n\nIs the statement this proof sets out to prove the following one?\n{}", statement) });
+
+    // (2026-12-26) with the judge: the steps after the first that cite no step by number are asked, in one call, whether each implicitly refers to an earlier step or
+    // names a result. Each proposal is one more claim, judged with the rest before anything is taken.
+    let mut proposals_unusable: Vec<String> = Vec::new();
+    if judge {
+        let unresolved: Vec<(usize, String)> = steps.iter().filter(|s| s.step_number > 1 && s.dependencies.is_empty()).map(|s| (s.step_number, s.statement.clone())).collect();
+        if unresolved.is_empty() {
+            proposal_calls.push(serde_json::json!({ "site": "math:resolve_implicit_step_references", "status": "not called", "why": "every step after the first cites an earlier step by number" }));
+        } else {
+            match resolve_implicit_step_references(&SubprocessExecutor, &unresolved).await {
+                Ok(rows) => {
+                    proposal_calls.push(serde_json::json!({ "site": "math:resolve_implicit_step_references", "status": "a readable reply", "steps_asked_about": unresolved.len(), "steps_answered_about": rows.len(),
+                        "proposed_references": rows.iter().map(|row| row.1.len()).sum::<usize>(), "proposed_results": rows.iter().map(|row| row.2.len()).sum::<usize>() }));
+                    for (step_number, cited_steps, cited) in &rows {
+                        let Some(at) = steps.iter().position(|s| s.step_number == *step_number) else {
+                            proposals_unusable.push(format!("the reply names step {step_number}, which this proof does not have"));
+                            continue;
+                        };
+                        for cited_step in cited_steps {
+                            if *cited_step < 1 || *cited_step >= *step_number {
+                                proposals_unusable.push(format!("a proposed reference from step {step_number} to step {cited_step}, which is not an earlier step of this proof"));
+                                continue;
+                            }
+                            claims.push(Claim { site: "math:implicit_step_reference", claim: "implicit_step_reference", step: *step_number, subject: cited_step.to_string(),
+                                nominated_by: "a model read the step as referring to that earlier step, though its text cites no number".to_string(),
+                                question: format!("Step {} of a proof states: {}\nAn earlier step, step {cited_step}, states: {}\nDoes step {step_number} refer to (use the result of) step {cited_step}, though its text names no step number?", steps[at].statement, steps[*cited_step - 1].statement) });
+                        }
+                        for (name, kind) in cited {
+                            claims.push(Claim { site: "math:cited_result", claim: "cited_result", step: *step_number, subject: format!("{kind}:{name}"),
+                                nominated_by: "a model read the step as naming that result".to_string(),
+                                question: format!("Step {step_number} of a proof states: {}\nDoes this step apply or invoke the {kind} named \"{name}\"?", steps[at].statement) });
+                        }
+                    }
+                }
+                Err(why) => proposal_calls.push(serde_json::json!({ "site": "math:resolve_implicit_step_references", "status": "no readable reply", "steps_asked_about": unresolved.len(), "why": why })),
+            }
+        }
+    }
+
+    let mut claim_judgements: Vec<serde_json::Value> = Vec::new();
+    let mut claims_not_judged: Option<serde_json::Value> = None;
+    // (step, claim, subject) → the verdict, for what the verdicts change below
+    let mut verdicts: HashMap<(usize, &'static str, String), bool> = HashMap::new();
+    if judge && !claims.is_empty() {
+        let asks: Vec<judge::Nomination> = claims.iter().enumerate().map(|(i, c)| judge::Nomination { id: i as u64, site: c.site, nominated_by: c.nominated_by.clone(), question: c.question.clone() }).collect();
+        let obtained = judge::judge_nominations(&asks, |site: &str, p: String| ask_math_at(site, p)).await;
+        let without = claims.len() - obtained.len();
+        for (i, mut record, yes) in obtained {
+            let Some(c) = claims.get(i as usize) else { continue };
+            record["claim"] = serde_json::Value::from(c.claim);
+            record["step"] = serde_json::Value::from(c.step);
+            record["subject"] = serde_json::Value::from(c.subject.clone());
+            verdicts.insert((c.step, c.claim, c.subject.clone()), yes);
+            claim_judgements.push(record);
+        }
+        if without > 0 {
+            not_obtained["claims_without_a_verdict"] = serde_json::json!({ "count": without, "why": "the judgement task did not finish for these; each is written to the review store, and the claim keeps the rule's reading" });
+        }
+    } else if !claims.is_empty() {
+        let mut by_site: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for c in &claims { *by_site.entry(c.site).or_insert(0) += 1; }
+        claims_not_judged = Some(serde_json::json!({ "by_site": by_site, "total": claims.len(), "why": JUDGE_NOT_ASKED }));
+    }
+
+    // (2026-12-26) WHAT THE VERDICTS CHANGE. A claim the rule read stays as it was read whatever the verdict (the verdict is on its record, and a justification
+    // carries its `judged` mark); what a PROPOSAL named is taken only on a YES, and a refused proposal goes to the review store.
+    let mut confirmed_references: Vec<(usize, usize)> = Vec::new();
+    for ((step_number, claim, subject), yes) in &verdicts {
+        if *claim == "implicit_step_reference" && *yes {
+            if let Ok(cited) = subject.parse::<usize>() { confirmed_references.push((*step_number, cited)); }
+        }
+        if !*yes && matches!(*claim, "implicit_step_reference" | "cited_result") {
+            if let Some(c) = claims.iter().find(|c| c.step == *step_number && c.claim == *claim && c.subject == *subject) {
+                judge::record_unresolved(c.site, &format!("step {step_number}: {} {subject}", c.claim), &c.question);
+            }
+        }
+    }
+    for step in steps.iter_mut() {
+        let cited: Vec<usize> = confirmed_references.iter().filter(|(from, _)| *from == step.step_number).map(|(_, to)| *to).collect();
+        if !cited.is_empty() {
+            for to in &cited {
+                if !step.dependencies.contains(to) { step.dependencies.push(*to); }
+                if !step.justification.referenced_steps.contains(to) { step.justification.referenced_steps.push(*to); }
+            }
+            step.justification.justification_type = JustificationType::PreviousResult;
+            step.justification.evidence = Some(format!("its text names no step number; a model read it as referring to step(s) {}, and the judge confirmed each", cited.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")));
+            step.justification.judged = Some(true);
+        } else if let Some(yes) = verdicts.get(&(step.step_number, "justification", step.justification.justification_type.to_string())) {
+            step.justification.judged = Some(*yes);
+        }
+    }
+    let mut results_of_other_kind: Vec<String> = Vec::new();
+    for ((step_number, claim, subject), yes) in &verdicts {
+        if *claim != "cited_result" || !*yes { continue; }
+        let Some((kind, name)) = subject.split_once(':') else { continue };
+        let named = format!("named in step {step_number} of this proof (read by a model, confirmed by the judge)");
+        match kind {
+            "axiom" => { if !axioms_used.iter().any(|a| &a.name == name) { axioms_used.push(Axiom { name: name.to_string(), statement: format!("(its statement is not given in this proof; step {step_number} names it)"), system: None }); } }
+            "definition" => { if !definitions_used.iter().any(|d| &d.name == name) { definitions_used.push(Definition { name: name.to_string(), symbol: String::new(), meaning: format!("(its meaning is not given in this proof; step {step_number} names it)") }); } }
+            "theorem" | "lemma" | "corollary" | "proposition" => { if !theorems_used.iter().any(|t| &t.name == name) { theorems_used.push(TheoremReference { name: name.to_string(), statement: None, source: Some(named) }); } }
+            other => results_of_other_kind.push(format!("step {step_number}: {other} \"{name}\"")),
+        }
+    }
+
+    // Build dependencies from real per-step citations only (was: an unconditional i-1 chain regardless of content — see extract_step_references).
     let dependencies: Vec<StepDependency> = steps.iter()
         .flat_map(|s| s.dependencies.iter().map(move |&dep| StepDependency {
             from_step: dep,
@@ -2890,15 +3483,74 @@ async fn analyze_proof(
         }))
         .collect();
 
-    // EDIT #313: there is NO proof verifier in this pipeline (`gaps` is never filled, `check_completeness` is never read, `verify_step`
-    // is not wired). The old `is_valid = verify && gaps.is_empty()` therefore returned VALID for any text analysed with `verify: true`,
-    // with a literal 0.90/0.60 "confidence". Now: asking for verification is an honest failure; without it `is_valid` is false and means
-    // "NOT verified" (not "invalid"), and `confidence` is 0.0 = not computed (same convention as the keyword-heuristic parse above).
+    // (2026-12-26) the scope tree from what the steps state (it was None for every proof, though `build_scope_tree` reads these lists)
+    let scope_tree = Some(build_scope_tree(&steps, true).await?);
+
+    // (2026-12-26) each step verified with the steps before it as its context: what the earlier steps state and discharge is what is active at this step
+    let mut step_verifications: Vec<StepVerification> = Vec::new();
     if verify {
-        return Err("proof verification was requested but this pipeline has no proof verifier (AnalyzeProof can only decompose a proof into steps); refusing to report a proof as valid".to_string());
+        for (at, step) in steps.iter().enumerate() {
+            let mut active_assumptions: Vec<Assumption> = Vec::new();
+            for earlier in &steps[..at] {
+                for assumption in &earlier.assumptions {
+                    if !active_assumptions.iter().any(|a| a.assumption_id == assumption.assumption_id) { active_assumptions.push(assumption.clone()); }
+                }
+                for discharged in &earlier.discharged_assumptions { active_assumptions.retain(|a| a.assumption_id != *discharged); }
+            }
+            let context = ProofContext { previous_steps: steps[..at].to_vec(), available_axioms: axioms_used.clone(), available_theorems: theorems_used.clone(), available_definitions: definitions_used.clone(), current_scope: None, active_assumptions };
+            step_verifications.push(StepVerification { step_number: step.step_number, result: verify_step(step, &context, None, judge).await? });
+        }
     }
-    let _ = check_completeness; // completeness checking is not implemented either; reported as not performed (gaps stays empty = unknown)
-    let is_valid = false;
+    // true only when every step was verified and none is invalid or uncertain; false when verification was not asked for (it then means "not verified", which
+    // `not_obtained` says) or when a step has an error or an assumption unresolved
+    let is_valid = verify && step_verifications.iter().all(|v| matches!(&v.result.status, ValidationStatus::Valid));
+
+    // (2026-12-26) the completeness check, against the goal the caller gave, else the line of the text that states what is to be proved; with neither, whether the
+    // final step reaches the goal is not measured (the check says so)
+    let goal_used = goal.map(|g| g.trim()).filter(|g| !g.is_empty()).map(str::to_string).or_else(|| stated.map(|(_, line)| line.to_string())).unwrap_or_default();
+    let mut completeness: Option<CompletenessResult> = None;
+    if check_completeness {
+        completeness = Some(check_completeness(&steps, &goal_used, judge).await?);
+    }
+
+    // (2026-12-26) the gaps this analysis can see: each verification error at its step, and (when the completeness check ran) each assumption left undischarged
+    for v in &step_verifications {
+        for error in &v.result.errors {
+            gaps.push(ProofGap { step_number: error.location.unwrap_or(v.step_number), description: format!("{}: {}", error.error_type, error.message), severity: GapSeverity::Major, suggested_fix: error.suggestion.clone() });
+        }
+    }
+    if let Some(found) = &completeness {
+        for assumption in &found.undischarged_assumptions {
+            gaps.push(ProofGap { step_number: assumption.scope_start, description: format!("Assumption {} (\"{}\") is never discharged", assumption.assumption_id, assumption.statement), severity: GapSeverity::Moderate,
+                suggested_fix: Some("discharge the assumption (close the case, end the induction, or derive the contradiction)".to_string()) });
+        }
+    }
+
+    // (2026-12-26) what was not obtained, said with the result
+    if let Some(counted) = claims_not_judged { not_obtained["claims_not_judged"] = counted; }
+    if !verify { not_obtained["verification"] = serde_json::json!("not asked for (verify was false): no step was verified, and no gap was looked for among the steps"); }
+    if !check_completeness { not_obtained["completeness"] = serde_json::json!("not asked for (check_completeness was false)"); }
+    if !gaps.is_empty() {
+        not_obtained["gaps"] = serde_json::json!("each gap is a verification error at its step, or an assumption the completeness check found undischarged; its severity is by the kind of finding (a step that cites a step that does not exist, or uses an assumption outside its stated range: Major; an assumption never discharged: Moderate) and was not put to the judge");
+    }
+    let results_basis = if !judge {
+        "not looked for: the judge was not asked, and no step is read for a named axiom, theorem or definition without it".to_string()
+    } else if axioms_used.is_empty() && theorems_used.is_empty() && definitions_used.is_empty() {
+        if proposal_calls.iter().any(|p| p["status"] == "no readable reply") { "not obtained: the call that reads a step for a named result gave no readable reply (see proposal_calls)".to_string() }
+        else { "none was confirmed: no step's reading produced a named axiom, theorem or definition that the judge confirmed".to_string() }
+    } else {
+        "each entry was read from a step's text by a model and confirmed by the judge (math:cited_result); a statement, meaning or source the proof does not give is said to be not given".to_string()
+    };
+    for key in ["axioms_used", "theorems_used", "definitions_used"] { not_obtained[key] = serde_json::Value::from(results_basis.clone()); }
+    not_obtained["statement_basis"] = serde_json::Value::from(statement_evidence.clone());
+    not_obtained["proof_technique_basis"] = serde_json::json!({ "technique": format!("{proof_technique:?}"), "rests_on": technique_evidence });
+    not_obtained["title"] = serde_json::json!("not read: this analysis takes no title from the text");
+    not_obtained["judged_at_the_graph_build"] = serde_json::json!("three readings of the steps are judged where the graph draws them, not here: that a step uses a step it cites by number (math:uses_cited_step), that it discharges an assumption (math:discharges), that it uses a variable its text names (math:uses_variable)");
+    if !discharge_notes.is_empty() { not_obtained["discharge_references_to_no_assumption"] = serde_json::json!(discharge_notes); }
+    if !proposals_unusable.is_empty() { not_obtained["proposals_not_taken"] = serde_json::json!(proposals_unusable); }
+    if !results_of_other_kind.is_empty() { not_obtained["cited_results_of_a_kind_this_result_has_no_list_for"] = serde_json::json!(results_of_other_kind); }
+    if !proposal_calls.is_empty() { not_obtained["proposal_calls"] = serde_json::json!(proposal_calls); }
+    let not_obtained = if not_obtained.as_object().map_or(false, |o| !o.is_empty()) { Some(not_obtained) } else { None };
 
     // P4 extended to proofs: parse_result is always None here, so the
     // existing P4 supplement in derive_math_keywords never fired for proof
@@ -2913,7 +3565,7 @@ async fn analyze_proof(
 
     Ok(ProofAnalysis {
         title: None,
-        statement: lines.last().map(|s| s.to_string()).unwrap_or_default(),
+        statement,
         steps,
         axioms_used,
         theorems_used,
@@ -2921,16 +3573,26 @@ async fn analyze_proof(
         is_valid,
         gaps,
         proof_technique,
-        scope_tree: None,
+        scope_tree,
         dependencies,
         content_keywords,
+        step_verifications,
+        completeness,
+        claim_judgements,
+        not_obtained,
     })
 }
 
+/// 2026-12-26: what a verification by `verify_step` is, said on every result.
+const VERIFY_SCOPE: &str = "structural checks only: that each step this one cites exists before it, that an assumption's stated range covers this step, that an assumption it discharges is active, and, when the judge was asked, whether each assumption is properly introduced; not a formal logical verification of the step";
+
+/// 2026-12-26 (master prompt 0.14, W1.3e): `judge_on` says whether the assumption-introduction site is put to the judge (it was asked on every call). Every verdict
+/// record is kept on the result (`VerificationResult.judgements`); it was written to the judgement samples and dropped. What was not asked is counted.
 async fn verify_step(
     step: &ProofStep,
     context: &ProofContext,
     _allowed_rules: Option<&[String]>,
+    judge_on: bool,
 ) -> Result<VerificationResult, String> {
     // Structural checks only (dependency existence, scope); NOT a formal logical verification.
 
@@ -2938,6 +3600,8 @@ async fn verify_step(
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut applied_rules = Vec::new();
+    let mut judgements: Vec<serde_json::Value> = Vec::new();
+    let mut not_judged = 0usize;
 
     // Check that dependencies exist
     for dep in &step.dependencies {
@@ -2977,12 +3641,20 @@ async fn verify_step(
         let before = context.previous_steps.iter().map(|s| format!("{}. {}", s.step_number, s.statement)).collect::<Vec<_>>().join("\n");
         let q = format!("Earlier proof steps:\n{}\n\nStep {} states: {}\nIt relies on the assumption: {}\n\nQUESTION: is this assumption properly introduced here (as a hypothesis, a case, an induction premise or a supposition to be discharged), and not asserted as something already proven?",
             if before.is_empty() { "(none)".to_string() } else { before }, step.step_number, step.statement, assumption.statement);
+        if !judge_on {
+            not_judged += 1;
+            details.push(ValidationDetail { aspect, status: ValidationStatus::Uncertain, message: "not judged: this call did not ask for the judge, so whether the assumption is properly introduced was not put to it (its stated range covers this step)".to_string() });
+            continue;
+        }
         let ex = &executor;
         let yes = judge::confirm(move |p: String| async move {
             let input = serde_json::json!({ "call_site": "math:assumption_introduction", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
             ex.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
         }, &q, true).await;
-        let _ = judge::verdict_record("math:assumption_introduction", "the step states the assumption", &q, yes);
+        let mut record = judge::verdict_record("math:assumption_introduction", "the step states the assumption", &q, yes);
+        record["step"] = serde_json::Value::from(step.step_number);
+        record["assumption"] = serde_json::Value::from(assumption.assumption_id);
+        judgements.push(record);
         details.push(ValidationDetail {
             aspect,
             status: if yes { ValidationStatus::Valid } else { ValidationStatus::Uncertain },
@@ -3006,6 +3678,15 @@ async fn verify_step(
     applied_rules.push(step.justification.justification_type.clone().to_string());
 
     let is_valid = errors.is_empty();
+    // (2026-12-26) the state of the step as a whole: an error is Invalid; no error but an assumption not confirmed, or not judged, is Uncertain; else Valid
+    let status = if !errors.is_empty() {
+        ValidationStatus::Invalid
+    } else if details.iter().any(|d| matches!(&d.status, ValidationStatus::Invalid | ValidationStatus::Uncertain)) {
+        ValidationStatus::Uncertain
+    } else {
+        ValidationStatus::Valid
+    };
+    let not_judged = (not_judged > 0).then(|| serde_json::json!({ "assumption_introduction": not_judged, "why": JUDGE_NOT_ASKED }));
 
     Ok(VerificationResult {
         is_valid,
@@ -3013,6 +3694,10 @@ async fn verify_step(
         errors,
         warnings,
         applied_rules,
+        judgements,
+        not_judged,
+        status,
+        scope: VERIFY_SCOPE.to_string(),
     })
 }
 
@@ -3280,6 +3965,22 @@ async fn simplify_expression(
     })
 }
 
+/// 2026-12-26: write a kept verdict beside a node's own property (`<property>_judged`, `<property>_judgement`), as the judged pass writes a verdict it asked for.
+fn mark_property(nodes: &mut [MathGraphNode], node_id: u64, property: &str, record: &serde_json::Value) {
+    if let Some(node) = nodes.iter_mut().find(|n| n.node_id == node_id) {
+        node.properties.insert(format!("{property}_judged").to_string(), Value::from(record["verdict"] == "yes"));
+        node.properties.insert(format!("{property}_judgement").to_string(), record.clone());
+    }
+}
+
+/// 2026-12-26: write a kept verdict on an edge the analysis already judged (`judged`, `judgement`), as the judged pass does.
+fn mark_edge(edges: &mut [MathGraphEdge], edge_id: u64, record: &serde_json::Value) {
+    if let Some(e) = edges.iter_mut().find(|e| e.edge_id == edge_id) {
+        e.properties.insert("judged".to_string(), Value::from(record["verdict"] == "yes"));
+        e.properties.insert("judgement".to_string(), record.clone());
+    }
+}
+
 /// 2026-12-18 (master prompt 0.13 B): a structural creation (the judge off) keeps its own input beside the stored graph for its judged pass. This crate's graph file is named
 /// by the id the build minted (`file_id`), while the host knows the container's id, so the file id travels inside the kept input.
 fn keep_for_judged_pass(container_id: u64, file_id: u64) {
@@ -3356,7 +4057,9 @@ async fn create_graph(
     // A rule NOMINATES; a strength-N yes/no that sees the evidence decides. Each nomination is collected in BOTH passes, so the two builds line up: the structural pass writes
     // it on the node it comes from as pending (`pending_judgements`), the judged pass asks it and writes the verdict. `edge_type` Some: a relation the rules do not write,
     // made on a YES (a generalisation is written with its inverse). None: the rule already wrote the edges in `edges`; they stay whatever the verdict, which is written beside them.
-    struct Nom { from: u64, to: u64, edge_type: Option<MathEdgeType>, site: &'static str, by: String, question: String, edges: Vec<u64> }
+    struct Nom { from: u64, to: u64, edge_type: Option<MathEdgeType>, site: &'static str, by: String, question: String, edges: Vec<u64>, property: Option<&'static str> }
+    // (2026-12-26) `property`: the claim is about a NODE's own property (a step's type or justification, the proof's technique, a variable's or an assumption's type). The
+    // verdict is then written beside that property on the node the claim is about (`to`), whatever it is; `edges` is empty for such a claim.
     let mut nominations: Vec<Nom> = Vec::new();
     let said = |nodes: &[MathGraphNode], id: u64| nodes.iter().find(|n| n.node_id == id).map(|n| n.content.clone()).unwrap_or_default();
 
@@ -3367,6 +4070,16 @@ async fn create_graph(
         if let Some(rn) = nodes.iter_mut().find(|n| n.node_id == root_node_id) {
             rn.properties.insert("proof_technique".to_string(), serde_json::to_value(&proof.proof_technique).unwrap_or(Value::Null));
             rn.properties.insert("content_keywords".to_string(), serde_json::to_value(&proof.content_keywords).unwrap_or(Value::Null));
+        }
+        // (2026-12-26) the technique is the analysis's reading of the proof's own words (Unknown when none names one). An analysis that judged it carries the verdict;
+        // otherwise THIS build nominates it, and the verdict is written beside the property.
+        let technique = format!("{:?}", proof.proof_technique);
+        if !matches!(proof.proof_technique, ProofTechnique::Unknown) {
+            let shown = proof.steps.iter().map(|s| s.statement.as_str()).collect::<Vec<_>>().join("\n");
+            match kept_judgement(&proof.claim_judgements, "proof_technique", 0, &technique) {
+                Some(record) => mark_property(&mut nodes, root_node_id, "proof_technique", record),
+                None => nominations.push(Nom { from: root_node_id, to: root_node_id, edge_type: None, site: "math:proof_technique", by: "the proof's own words name the technique".to_string(), question: format!("The steps of a proof, in order:\n{shown}\n\nIts technique is read as {technique}. Is this proof a proof by {}?", technique_meaning(&proof.proof_technique)), edges: vec![], property: Some("proof_technique") }),
+            }
         }
         let mut cited: Vec<(u64, String)> = Vec::new();
         for ax in &proof.axioms_used {
@@ -3387,7 +4100,7 @@ async fn create_graph(
             edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: root_node_id, to_node: id, edge_type: MathEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
             cited.push((id, df.name.clone()));
         }
-        for step in &proof.steps {
+        for (at, step) in proof.steps.iter().enumerate() {
             let step_node_id = node_id_counter;   // 2026-11-30: ids from ONE counter (assumptions were counter + 1000 — the SAME id for every assumption of a step; variables counter + 2000 + n)
             node_id_counter += 1;
             nodes.push(MathGraphNode {
@@ -3404,6 +4117,20 @@ async fn create_graph(
                 },
                 annotations: vec![],
             });
+            // (2026-12-26, master prompt 0.14, W1.3e) the step's type and justification are claims a rule derived (the step's place in the proof and its own wording), and
+            // were written here as settled. An analysis that judged them carries the verdict (`claim_judgements`): it is written beside them. Otherwise THIS build
+            // nominates them — listed as pending in the structural pass, asked in the judged pass — and the verdict is written beside the property.
+            for (key, as_read) in [("step_type", format!("{:?}", step.step_type)), ("justification", step.justification.justification_type.to_string())] {
+                let (site, question) = if key == "step_type" {
+                    ("math:step_type", step_type_question(&step_context(&proof.steps, at), step.step_number, &step.step_type, "its place in the proof, and its own wording"))
+                } else {
+                    ("math:justification", justification_question(&step_context(&proof.steps, at), step.step_number, &step.justification.justification_type, &step.justification.evidence.clone().unwrap_or_else(|| "the caller stated it".to_string())))
+                };
+                match kept_judgement(&proof.claim_judgements, key, step.step_number, &as_read) {
+                    Some(record) => mark_property(&mut nodes, step_node_id, key, record),
+                    None => nominations.push(Nom { from: step_node_id, to: step_node_id, edge_type: None, site, by: "the analysis's rule: the step's place in the proof, and its own wording".to_string(), question, edges: vec![], property: Some(key) }),
+                }
+            }
             // LIVE NODE EVENT (2026-10-19, additive — same pattern as 3D's
             // first real producer). Fire-and-forget, detached, never slows
             // real graph construction. Uses this file's own shared static
@@ -3437,7 +4164,7 @@ async fn create_graph(
                     let eid = edges.len() as u64 + 1;
                     edges.push(MathGraphEdge { edge_id: eid, from_node: step_node_id, to_node: *cid, edge_type: MathEdgeType::References, weight: 1.0, properties: HashMap::from([("basis".to_string(), Value::from("the step's statement names it"))]) });
                     // (2026-12-19) a name occurring in the step's text is the rule's NOMINATION (a substring match: "Lemma 1" also occurs in "Lemma 10"): it is judged
-                    nominations.push(Nom { from: step_node_id, to: *cid, edge_type: None, site: "math:references_named", by: "the step's statement contains the name".to_string(), question: format!("A step of a proof states: {}\nThe proof names a result \"{}\", whose statement is: {}\nDoes this step refer to THAT result (it uses it, invokes it, or discusses it), and not merely a similar name?", step.statement, cname, said(&nodes, *cid)), edges: vec![eid] });
+                    nominations.push(Nom { from: step_node_id, to: *cid, edge_type: None, site: "math:references_named", by: "the step's statement contains the name".to_string(), question: format!("A step of a proof states: {}\nThe proof names a result \"{}\", whose statement is: {}\nDoes this step refer to THAT result (it uses it, invokes it, or discusses it), and not merely a similar name?", step.statement, cname, said(&nodes, *cid)), edges: vec![eid], property: None });
                 }
             }
 
@@ -3483,7 +4210,7 @@ async fn create_graph(
                         properties: HashMap::new(),
                     });
                     // (2026-12-19) a cited step number is the rule's nomination that the step USES that step's result: it is judged
-                    nominations.push(Nom { from: step_node_id, to: dep_node.node_id, edge_type: None, site: "math:uses_cited_step", by: "the step's text cites that step number".to_string(), question: format!("Step {} of a proof states: {}\nA later step, step {}, states: {}\nThe later step's text cites step {}. Does the later step USE the result of step {}?", dep, said(&nodes, dep_node.node_id), step.step_number, step.statement, dep, dep), edges: vec![eid] });
+                    nominations.push(Nom { from: step_node_id, to: dep_node.node_id, edge_type: None, site: "math:uses_cited_step", by: "the step's text cites that step number".to_string(), question: format!("Step {} of a proof states: {}\nA later step, step {}, states: {}\nThe later step's text cites step {}. Does the later step USE the result of step {}?", dep, said(&nodes, dep_node.node_id), step.step_number, step.statement, dep, dep), edges: vec![eid], property: None });
                 }
             }
 
@@ -3500,14 +4227,19 @@ async fn create_graph(
                     annotations: vec![],
                 });
 
-                edges.push(MathGraphEdge {
-                    edge_id: edges.len() as u64 + 1,
-                    from_node: step_node_id,
-                    to_node: assumption_node_id,
-                    edge_type: MathEdgeType::AssumesIn,
-                    weight: 1.0,
-                    properties: HashMap::new(),
-                });
+                let assumes_id = edges.len() as u64 + 1;
+                edges.push(MathGraphEdge { edge_id: assumes_id, from_node: step_node_id, to_node: assumption_node_id, edge_type: MathEdgeType::AssumesIn, weight: 1.0, properties: HashMap::new() });
+                // (2026-12-26) that the step states this assumption is the analysis's reading of its own text ("assume", "suppose"), and its kind a reading of its wording.
+                // An analysis that judged them carries the verdicts; otherwise THIS build nominates them.
+                match kept_judgement(&proof.claim_judgements, "assumption_stated", step.step_number, &assumption.statement) {
+                    Some(record) => mark_edge(&mut edges, assumes_id, record),
+                    None => nominations.push(Nom { from: step_node_id, to: assumption_node_id, edge_type: None, site: "math:assumption_stated", by: "the step's text says \"assume\" or \"suppose\"".to_string(), question: format!("{}\n\nDoes step {} state an ASSUMPTION for the sake of the argument (something supposed, to be discharged later, and not asserted as proven), namely: {}?", step_context(&proof.steps, at), step.step_number, assumption.statement), edges: vec![assumes_id], property: None }),
+                }
+                let kind = format!("{:?}", assumption.assumption_type);
+                match kept_judgement(&proof.claim_judgements, "assumption_type", step.step_number, &kind) {
+                    Some(record) => mark_property(&mut nodes, assumption_node_id, "type", record),
+                    None => nominations.push(Nom { from: step_node_id, to: assumption_node_id, edge_type: None, site: "math:assumption_type", by: "the step's wording (contradiction, case, induction)".to_string(), question: format!("{}\n\nStep {} states the assumption: {}\nIt is read as made for a {:?}. Is that what it is made for ({})?", step_context(&proof.steps, at), step.step_number, assumption.statement, assumption.assumption_type, assumption_type_meaning(&assumption.assumption_type)), edges: vec![], property: Some("type") }),
+                }
 
                 assumptions_count += 1;
             }
@@ -3525,14 +4257,20 @@ async fn create_graph(
                     annotations: vec![],
                 });
 
-                edges.push(MathGraphEdge {
-                    edge_id: edges.len() as u64 + 1,
-                    from_node: step_node_id,
-                    to_node: var_node_id,
-                    edge_type: MathEdgeType::Defines,
-                    weight: 1.0,
-                    properties: HashMap::new(),
-                });
+                let defines_id = edges.len() as u64 + 1;
+                edges.push(MathGraphEdge { edge_id: defines_id, from_node: step_node_id, to_node: var_node_id, edge_type: MathEdgeType::Defines, weight: 1.0, properties: HashMap::new() });
+                // (2026-12-26) that the step introduces this variable is the analysis's reading of its own text ("let x be"); the type, when the text states one, is a
+                // reading of the text too. An analysis that judged them carries the verdicts; otherwise THIS build nominates them.
+                match kept_judgement(&proof.claim_judgements, "variable_introduced", step.step_number, &var.name) {
+                    Some(record) => mark_edge(&mut edges, defines_id, record),
+                    None => nominations.push(Nom { from: step_node_id, to: var_node_id, edge_type: None, site: "math:variable_introduced", by: "the step's text says \"let <name> be\"".to_string(), question: format!("{}\n\nDoes step {} introduce (fix, choose or define) the variable {}?", step_context(&proof.steps, at), step.step_number, var.name), edges: vec![defines_id], property: None }),
+                }
+                if not_stated::is_stated(&var.var_type) {
+                    match kept_judgement(&proof.claim_judgements, "variable_type", step.step_number, &var.name) {
+                        Some(record) => mark_property(&mut nodes, var_node_id, "type", record),
+                        None => nominations.push(Nom { from: step_node_id, to: var_node_id, edge_type: None, site: "math:variable_type", by: "the step's text states the set the variable ranges over, or calls it a kind of number".to_string(), question: format!("{}\n\nThe type of the variable {} is read as {:?}. Is {} a {} here?", step_context(&proof.steps, at), var.name, var.var_type, var.name, variable_type_meaning(&var.var_type)), edges: vec![], property: Some("type") }),
+                    }
+                }
                 // K17 (EDITED 2026-11-25, compiles, unit tests pass 2026-12-14): a variable introduced WITH a quantifier (forall / exists) is BOUND by the step that introduces it
                 if var.quantifier.is_some() {
                     edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: step_node_id, to_node: var_node_id, edge_type: MathEdgeType::BindsVariable, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("quantifier".to_string(), serde_json::json!(format!("{:?}", var.quantifier))); p } });
@@ -3598,7 +4336,7 @@ async fn create_graph(
                             properties: HashMap::new(),
                         });
                         // (2026-12-19) the analysis's list of discharged assumptions is the rule's nomination: it is judged
-                        nominations.push(Nom { from: step_node.node_id, to: assumption_node.node_id, edge_type: None, site: "math:discharges", by: "the proof analysis lists that assumption as discharged at this step".to_string(), question: format!("A step of a proof states: {}\nAn assumption made earlier states: {}\nDoes this step DISCHARGE that assumption (close it: end the part of the argument in which it may be used)?", step.statement, assumption_node.content), edges: vec![eid] });
+                        nominations.push(Nom { from: step_node.node_id, to: assumption_node.node_id, edge_type: None, site: "math:discharges", by: "the proof analysis lists that assumption as discharged at this step".to_string(), question: format!("A step of a proof states: {}\nAn assumption made earlier states: {}\nDoes this step DISCHARGE that assumption (close it: end the part of the argument in which it may be used)?", step.statement, assumption_node.content), edges: vec![eid], property: None });
                     }
                 }
             }
@@ -3627,6 +4365,14 @@ async fn create_graph(
                 weight: 1.0,
                 properties: HashMap::new(),
             });
+            // (2026-12-26) a type the text states for this variable is a rule's reading of the text: judged in the analysis when the judge was asked there (the record is
+            // kept on the parse result), else nominated here, with the expression's own text beside the question
+            if not_stated::is_stated(&var.var_type) {
+                match kept_judgement(&parse.judgements, "variable_type", 0, &var.name) {
+                    Some(record) => mark_property(&mut nodes, var_node_id, "type", record),
+                    None => nominations.push(Nom { from: root_node_id, to: var_node_id, edge_type: None, site: "math:variable_type", by: "the text states the set the variable ranges over, or calls it a kind of number".to_string(), question: format!("In the mathematical text:\n{}\n\nThe type of the variable {} is read as {:?}. Is {} a {} in this text?", parse.source, var.name, var.var_type, var.name, variable_type_meaning(&var.var_type)), edges: vec![], property: Some("type") }),
+                }
+            }
 
             variables_count += 1;
             node_id_counter += 1;
@@ -3674,7 +4420,7 @@ async fn create_graph(
                 let eid = edges.len() as u64 + 1;
                 edges.push(MathGraphEdge { edge_id: eid, from_node: *sid, to_node: *vid, edge_type: MathEdgeType::UsesVariable, weight: 1.0, properties: HashMap::new() });
                 // (2026-12-19) a token match is the rule's nomination that the step uses the variable: it is judged
-                nominations.push(Nom { from: *sid, to: *vid, edge_type: None, site: "math:uses_variable", by: "the step's statement contains the variable's name as a token".to_string(), question: format!("A step of a proof states: {}\nDoes this step use the variable {} (and not merely a word, or another name, that contains those letters)?", said(&nodes, *sid), name), edges: vec![eid] });
+                nominations.push(Nom { from: *sid, to: *vid, edge_type: None, site: "math:uses_variable", by: "the step's statement contains the variable's name as a token".to_string(), question: format!("A step of a proof states: {}\nDoes this step use the variable {} (and not merely a word, or another name, that contains those letters)?", said(&nodes, *sid), name), edges: vec![eid], property: None });
             }
         } }
     }
@@ -3689,7 +4435,7 @@ async fn create_graph(
             let eid = edges.len() as u64 + 1;
             edges.push(MathGraphEdge { edge_id: eid, from_node: from, to_node: cited.0, edge_type: MathEdgeType::Requires, weight: 1.0, properties });
             // (2026-12-19) a citation by label is stated evidence; that it makes the statement REQUIRE the cited one is the rule's nomination: it is judged
-            nominations.push(Nom { from, to: cited.0, edge_type: None, site: "math:requires_labelled", by: "the statement cites that earlier labelled statement".to_string(), question: format!("Statement A: {}\nStatement B: {}\nA cites B by its label (\"{}\"). Does A REQUIRE B: does its argument use B's result?", said(&nodes, from), said(&nodes, cited.0), cited.1), edges: vec![eid] });
+            nominations.push(Nom { from, to: cited.0, edge_type: None, site: "math:requires_labelled", by: "the statement cites that earlier labelled statement".to_string(), question: format!("Statement A: {}\nStatement B: {}\nA cites B by its label (\"{}\"). Does A REQUIRE B: does its argument use B's result?", said(&nodes, from), said(&nodes, cited.0), cited.1), edges: vec![eid], property: None });
         }
         // `References`: a citation of a statement labelled later in the text
         for (from, cited) in forward_references(&steps) {
@@ -3697,7 +4443,7 @@ async fn create_graph(
             properties.insert("cited".to_string(), serde_json::json!(cited.1));
             let eid = edges.len() as u64 + 1;
             edges.push(MathGraphEdge { edge_id: eid, from_node: from, to_node: cited.0, edge_type: MathEdgeType::References, weight: 1.0, properties });
-            nominations.push(Nom { from, to: cited.0, edge_type: None, site: "math:references_forward", by: "the statement cites a statement labelled later in the text".to_string(), question: format!("Statement A: {}\nStatement B: {}\nA cites B by its label (\"{}\"), though B is stated later in the text. Does A REFER to that statement B?", said(&nodes, from), said(&nodes, cited.0), cited.1), edges: vec![eid] });
+            nominations.push(Nom { from, to: cited.0, edge_type: None, site: "math:references_forward", by: "the statement cites a statement labelled later in the text".to_string(), question: format!("Statement A: {}\nStatement B: {}\nA cites B by its label (\"{}\"), though B is stated later in the text. Does A REFER to that statement B?", said(&nodes, from), said(&nodes, cited.0), cited.1), edges: vec![eid], property: None });
         }
     }
 
@@ -3710,14 +4456,14 @@ async fn create_graph(
         let shares = |a: u64, b: u64| uses.iter().any(|&(x, v)| x == a && uses.contains(&(b, v)));
         for (i, (a, ta)) in steps.iter().enumerate() {
             for (b, tb) in steps.iter().skip(i + 1) {
-                nominations.push(Nom { from: *b, to: *a, edge_type: Some(MathEdgeType::Derives), site: "math:derives", by: "an earlier and a later step of one proof".to_string(), question: format!("Earlier step A: {ta}\nLater step B: {tb}\nIs step B derived from step A (does its argument use A's result)?"), edges: vec![] });
-                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Implies), site: "math:implies", by: "two statements of one proof".to_string(), question: format!("Statement A: {ta}\nStatement B: {tb}\nDoes statement A logically imply statement B?"), edges: vec![] });
+                nominations.push(Nom { from: *b, to: *a, edge_type: Some(MathEdgeType::Derives), site: "math:derives", by: "an earlier and a later step of one proof".to_string(), question: format!("Earlier step A: {ta}\nLater step B: {tb}\nIs step B derived from step A (does its argument use A's result)?"), edges: vec![], property: None });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Implies), site: "math:implies", by: "two statements of one proof".to_string(), question: format!("Statement A: {ta}\nStatement B: {tb}\nDoes statement A logically imply statement B?"), edges: vec![], property: None });
                 if !shares(*a, *b) { continue; }
                 let both = |question: &str| format!("Statement A: {ta}\nStatement B: {tb}\n{question}");
-                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Generalizes), site: "math:generalizes", by: "a common variable".to_string(), question: both("Is statement A a strictly more general form of statement B?"), edges: vec![] });
-                nominations.push(Nom { from: *b, to: *a, edge_type: Some(MathEdgeType::Generalizes), site: "math:generalizes", by: "a common variable".to_string(), question: both("Is statement B a strictly more general form of statement A?"), edges: vec![] });
-                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Contradicts), site: "math:contradicts", by: "a common variable".to_string(), question: both("Do statements A and B contradict each other (both cannot hold)?"), edges: vec![] });
-                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::SimilarTo), site: "math:similar", by: "a common variable".to_string(), question: both("Do statements A and B assert essentially the same thing?"), edges: vec![] });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Generalizes), site: "math:generalizes", by: "a common variable".to_string(), question: both("Is statement A a strictly more general form of statement B?"), edges: vec![], property: None });
+                nominations.push(Nom { from: *b, to: *a, edge_type: Some(MathEdgeType::Generalizes), site: "math:generalizes", by: "a common variable".to_string(), question: both("Is statement B a strictly more general form of statement A?"), edges: vec![], property: None });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::Contradicts), site: "math:contradicts", by: "a common variable".to_string(), question: both("Do statements A and B contradict each other (both cannot hold)?"), edges: vec![], property: None });
+                nominations.push(Nom { from: *a, to: *b, edge_type: Some(MathEdgeType::SimilarTo), site: "math:similar", by: "a common variable".to_string(), question: both("Do statements A and B assert essentially the same thing?"), edges: vec![], property: None });
             }
         }
     }
@@ -3730,7 +4476,7 @@ async fn create_graph(
         for n in &nominations {
             let Some(node) = nodes.iter_mut().find(|x| x.node_id == n.from) else { continue };
             let list = node.properties.entry("pending_judgements".to_string()).or_insert_with(|| Value::Array(Vec::new()));
-            if let Value::Array(items) = list { items.push(serde_json::json!({ "judgement_site": n.site, "nominated_by": n.by, "question": n.question, "to_node": n.to })); }
+            if let Value::Array(items) = list { items.push(serde_json::json!({ "judgement_site": n.site, "nominated_by": n.by, "question": n.question, "to_node": n.to, "property": n.property })); }
         }
     } else {
         let ask = |site: &str, p: String| {
@@ -3743,6 +4489,9 @@ async fn create_graph(
         let mut refused: HashMap<u64, Vec<Value>> = HashMap::new();
         for (i, record, yes) in judge::judge_nominations(&asks, ask).await {
             let Some(n) = nominations.get(i as usize) else { continue };
+            // (2026-12-26) a claim about a NODE's own property (a step's type or justification, the proof's technique, a variable's or an assumption's type): the verdict
+            // goes beside that property on the node the claim is about, whatever it is
+            if let Some(key) = n.property { mark_property(&mut nodes, n.to, key, &record); }
             if !yes {
                 judge::record_unresolved(n.site, &format!("{} -> {} ({})", n.from, n.to, n.by), &n.question);
                 refused.entry(n.from).or_default().push(record.clone());
@@ -4430,9 +5179,13 @@ async fn get_graph(graph_id: u64) -> Result<MathGraph, String> {
     read_graph_container(graph_id).await
 }
 
+/// 2026-12-26 (master prompt 0.14, W1.3e): `goal` is what the proof is to establish. An empty goal is NO goal: whether the final step reaches it is then not measured
+/// (the rule that one of the two texts contains the other read an empty goal as reached by every proof). With the judge on, whether the final step establishes the
+/// goal is asked at `math:goal_reached` with both texts; the rule's reading is kept on the record. `basis` says how each part was obtained and which was not.
 async fn check_completeness(
     proof_steps: &[ProofStep],
     goal: &str,
+    judge: bool,
 ) -> Result<CompletenessResult, String> {
     let mut undischarged: Vec<Assumption> = Vec::new();
     let mut active_assumptions: HashSet<usize> = HashSet::new();
@@ -4457,20 +5210,61 @@ async fn check_completeness(
         }
     }
 
-    // Check if last step matches goal
-    let goal_reached = proof_steps.last()
-        .map(|s| s.statement.contains(goal) || goal.contains(&s.statement))
-        .unwrap_or(false);
+    // Check if the last step establishes the goal. An empty goal, or an empty final step, measures nothing: the containment rule reads an empty text as held by
+    // every text, so it is not taken for them.
+    let goal_given = !goal.trim().is_empty();
+    let last = proof_steps.last().map(|s| s.statement.as_str()).unwrap_or("");
+    let rule_says_reached = goal_given && !last.is_empty() && (last.contains(goal) || goal.contains(last));
+    let mut judgements: Vec<serde_json::Value> = Vec::new();
+    let mut verdict: Option<bool> = None;
+    if goal_given && !last.is_empty() && judge {
+        let asks = [judge::Nomination {
+            id: 0,
+            site: "math:goal_reached",
+            nominated_by: if rule_says_reached { "one of the final step and the goal contains the other".to_string() } else { "the completeness check of a proof against its goal".to_string() },
+            question: format!("The goal a proof is to establish:\n{}\n\nThe final step of the proof states:\n{}\n\nDoes this final step establish the goal?", goal.trim(), last),
+        }];
+        for (_i, mut record, yes) in judge::judge_nominations(&asks, |site: &str, p: String| ask_math_at(site, p)).await {
+            record["goal"] = serde_json::Value::from(goal.trim());
+            record["final_step"] = serde_json::Value::from(last);
+            record["rule_read"] = serde_json::Value::from(if rule_says_reached { "reached" } else { "not reached" });
+            judgements.push(record);
+            verdict = Some(yes);
+        }
+    }
 
-    let is_complete = goal_reached && undischarged.is_empty();
+    // whether the goal is established: the judge's verdict where there is one, else the rule's reading; with no goal, not measured
+    let goal_reached = if goal_given { verdict.unwrap_or(rule_says_reached) } else { false };
+
+    let is_complete = goal_given && goal_reached && undischarged.is_empty();
 
     let mut suggestions = Vec::new();
-    if !goal_reached {
-        suggestions.push("The final step does not appear to establish the goal".to_string());
+    if !goal_given {
+        suggestions.push("No goal was given, so whether the final step establishes it was not measured".to_string());
+    } else if verdict == Some(false) {
+        suggestions.push("The judge did not confirm that the final step establishes the goal".to_string());
+    } else if verdict.is_none() && !rule_says_reached {
+        suggestions.push("The final step does not appear to establish the goal (read by text containment; not judged)".to_string());
     }
     for assumption in &undischarged {
         suggestions.push(format!("Assumption {} needs to be discharged", assumption.assumption_id));
     }
+
+    let goal_reached_by = if !goal_given {
+        "not measured: no goal was given"
+    } else if verdict.is_some() {
+        "judge (math:goal_reached): the final step and the goal put to the strength-N yes/no; the rule's own reading is kept on the record"
+    } else {
+        "rule: one of the final step and the goal contains the other; not judged"
+    };
+    let basis = serde_json::json!({
+        "goal": if goal_given { serde_json::Value::from(goal.trim()) } else { serde_json::Value::Null },
+        "goal_reached_by": goal_reached_by,
+        "goal_reached_by_the_rule": if goal_given { serde_json::Value::from(rule_says_reached) } else { serde_json::Value::Null },
+        "undischarged_assumptions_by": "the assumptions the steps state, less those a later step lists as discharged",
+        "missing_steps": "not derived: this check names no missing step",
+        "unused_hypotheses": "not looked for",
+    });
 
     Ok(CompletenessResult {
         is_complete,
@@ -4479,6 +5273,8 @@ async fn check_completeness(
         undischarged_assumptions: undischarged,
         unused_hypotheses: vec![],
         suggestions,
+        judgements,
+        basis: Some(basis),
     })
 }
 
@@ -4881,7 +5677,7 @@ mod tests {
     #[tokio::test]
     async fn test_analyze_proof_does_not_fabricate_dependencies() {
         let proof = "Let x be an integer.\nLet y be an integer.\nUsing step 1, x is real.";
-        let analysis = analyze_proof(proof, MathFormat::Plain, false, false).await.unwrap();
+        let analysis = analyze_proof(proof, MathFormat::Plain, false, false, false, None).await.unwrap();
 
         assert_eq!(analysis.steps.len(), 3);
         assert_eq!(analysis.steps[0].dependencies, Vec::<usize>::new());
@@ -4924,6 +5720,8 @@ mod tests {
                             rule_name: None,
                             explanation: None,
                             referenced_steps: vec![],
+                            evidence: None,
+                            judged: None,
                         },
                         dependencies: vec![],
                         introduced_variables: vec![Variable {
@@ -4946,6 +5744,8 @@ mod tests {
                             rule_name: Some("positive_square".to_string()),
                             explanation: Some("Product of positive numbers is positive".to_string()),
                             referenced_steps: vec![1],
+                            evidence: None,
+                            judged: None,
                         },
                         dependencies: vec![1],
                         introduced_variables: vec![],
@@ -4967,6 +5767,10 @@ mod tests {
                     dependency_type: DependencyType::Uses,
                 }],
                 content_keywords: vec![],
+                step_verifications: vec![],
+                completeness: None,
+                claim_judgements: vec![],
+                not_obtained: None,
             }),
         };
 
@@ -5043,6 +5847,15 @@ mod carried_result_tests {
         assert_eq!(out["analysis"], serde_json::json!({ "analysis_type": "Proof", "parse_result": null, "proof_analysis": { "is_valid": true } }));
         assert!(results_as_analysis(serde_json::json!({ "success": true, "action": "Evaluate", "result": {} })).get("analysis").is_none());
     }
+
+    /// 2026-12-26: an `AnalyzeContent` result already is the analysis; it is carried as it is
+    #[test]
+    fn an_analyzed_content_result_is_carried_as_the_analysis() {
+        let out = results_as_analysis(serde_json::json!({ "success": true, "action": "AnalyzeContent", "result": { "analysis_type": "Mixed", "parse_result": {"k": 1}, "proof_analysis": {"is_valid": false} } }));
+        assert_eq!(out["analysis"]["analysis_type"], "Mixed");
+        assert_eq!(out["analysis"]["parse_result"]["k"], 1);
+        assert_eq!(out["analysis"]["proof_analysis"]["is_valid"], false);
+    }
 }
 
 #[cfg(test)]
@@ -5052,7 +5865,187 @@ mod stated_variable_type_tests {
         assert!(matches!(stated_variable_type("x \\in \\mathbb{R}, y > 0", "x"), Some(VariableType::Real)));
         assert!(matches!(stated_variable_type("for n ∈ ℕ", "n"), Some(VariableType::Natural)));
         assert!(matches!(stated_variable_type("Let z be a complex number", "z"), Some(VariableType::Complex)));
+        // 2026-12-26: the adjective between the article and the kind
+        assert!(matches!(stated_variable_type("Let x be an arbitrary real number", "x"), Some(VariableType::Real)));
+        assert!(matches!(stated_variable_type("let n be a fixed integer", "n"), Some(VariableType::Integer)));
         assert!(stated_variable_type("x + y = 2", "x").is_none());
         assert!(stated_variable_type("ax \\in \\mathbb{R}", "x").is_none());
+    }
+}
+
+/// 2026-12-26 (master prompt 0.14, W1.3e): the proof analysis reads what the steps state, runs what the flags name, and says what it did not obtain.
+/// None of these asks a model: they run with the judge off and read the rule's readings, the counts and the kept records.
+#[cfg(test)]
+mod proof_analysis_tests {
+    use super::*;
+
+    fn given_step(number: usize, statement: &str) -> ProofStep {
+        ProofStep { step_number: number, statement: statement.to_string(), justification: Justification { justification_type: JustificationType::Given, rule_name: None, explanation: None, referenced_steps: vec![], evidence: None, judged: None }, dependencies: vec![], introduced_variables: vec![], assumptions: vec![], discharged_assumptions: vec![], step_type: StepType::Given }
+    }
+
+    /// The three detectors are called (every step came back with its three lists empty): a variable, an assumption, and the assumption a contradiction closes.
+    #[tokio::test]
+    async fn a_step_states_its_variable_and_its_assumption_and_a_contradiction_closes_it() {
+        let proof = "Theorem: If x is real then x^2 >= 0.\nLet x be an arbitrary real number.\nAssume, for contradiction, that x^2 < 0.\nThen x is not real, which contradicts step 2.\nHence x^2 >= 0.";
+        let analysis = analyze_proof(proof, MathFormat::Plain, false, false, false, None).await.unwrap();
+        assert_eq!(analysis.steps.len(), 5);
+        assert_eq!(analysis.statement, "Theorem: If x is real then x^2 >= 0.");
+        assert!(matches!(analysis.proof_technique, ProofTechnique::Contradiction));
+        // step 2: a variable, typed from its own words
+        assert_eq!(analysis.steps[1].introduced_variables.len(), 1);
+        assert_eq!(analysis.steps[1].introduced_variables[0].name, "x");
+        assert!(matches!(analysis.steps[1].introduced_variables[0].var_type, VariableType::Real));
+        // step 3: an assumption made for a contradiction. Its own words ("for contradiction") do not make it a step that closes one.
+        assert_eq!(analysis.steps[2].assumptions.len(), 1);
+        assert_eq!(analysis.steps[2].assumptions[0].assumption_id, 3);
+        assert!(matches!(analysis.steps[2].assumptions[0].assumption_type, AssumptionType::Contradiction));
+        assert!(matches!(analysis.steps[2].step_type, StepType::Assumption));
+        assert!(matches!(analysis.steps[2].justification.justification_type, JustificationType::Hypothesis));
+        assert!(analysis.steps[2].discharged_assumptions.is_empty());
+        // step 4 states a contradiction: it closes the assumption in force, though the step it cites states none, and the assumption's range ends there
+        assert!(matches!(analysis.steps[3].step_type, StepType::Contradiction));
+        assert_eq!(analysis.steps[3].discharged_assumptions, vec![3]);
+        assert_eq!(analysis.steps[2].assumptions[0].scope_end, Some(4));
+        assert!(analysis.steps[3].justification.evidence.as_deref().unwrap().contains("contradiction"));
+        // the scope tree is built from it
+        let tree = analysis.scope_tree.as_ref().expect("the scope tree is built from what the steps state");
+        let scope = tree.scopes.get("assumption-3").expect("the assumption has a scope");
+        assert_eq!(scope.step_range, (3, 4));
+        // nothing was judged: each claim is counted by site, and the two checks the call did not ask for are named
+        assert!(analysis.claim_judgements.is_empty());
+        let not_obtained = analysis.not_obtained.as_ref().unwrap();
+        let by_site = not_obtained["claims_not_judged"]["by_site"].as_object().unwrap();
+        for (site, count) in [("math:step_type", 5), ("math:justification", 5), ("math:variable_introduced", 1), ("math:variable_type", 1), ("math:assumption_stated", 1), ("math:assumption_type", 1), ("math:proof_technique", 1), ("math:statement_proved", 1)] {
+            assert_eq!(by_site.get(site).and_then(|n| n.as_u64()), Some(count), "{site}");
+        }
+        assert!(not_obtained.get("verification").is_some());
+        assert!(not_obtained.get("completeness").is_some());
+    }
+
+    /// A technique no word of the text names is Unknown: `Direct` was returned for every proof without a keyword.
+    #[tokio::test]
+    async fn a_technique_no_word_names_is_unknown() {
+        let analysis = analyze_proof("Let x be 1.\nThen x is 1.", MathFormat::Plain, false, false, false, None).await.unwrap();
+        assert!(matches!(analysis.proof_technique, ProofTechnique::Unknown));
+        let not_obtained = analysis.not_obtained.as_ref().unwrap();
+        assert_eq!(not_obtained["claims_not_judged"]["by_site"].get("math:proof_technique"), None);
+        assert_eq!(not_obtained["proof_technique_basis"]["rests_on"], "no word of the text names a technique");
+    }
+
+    /// `verify` and `check_completeness` run what the crate has (they were an error and a dropped flag). Without the judge each assumption says it was not judged.
+    #[tokio::test]
+    async fn verification_and_completeness_run_when_asked() {
+        let proof = "Let n be a natural number.\nAssume n is even.\nThen 2 divides n, by step 2.\nTherefore 2 divides n.";
+        let analysis = analyze_proof(proof, MathFormat::Plain, true, true, false, Some("2 divides n")).await.unwrap();
+        assert_eq!(analysis.step_verifications.len(), analysis.steps.len());
+        // no step has an error: each cites only steps that exist
+        assert!(analysis.step_verifications.iter().all(|v| v.result.errors.is_empty()));
+        // the step that states an assumption: its detail says the judge was not asked, and the step is Uncertain for it
+        assert!(matches!(analysis.step_verifications[1].result.status, ValidationStatus::Uncertain));
+        assert!(analysis.step_verifications[1].result.details.iter().any(|d| d.message.starts_with("not judged")));
+        assert!(analysis.step_verifications[1].result.judgements.is_empty());
+        assert!(analysis.step_verifications[1].result.not_judged.is_some());
+        assert!(analysis.step_verifications[0].result.is_valid);
+        // the proof is not valid: one step is not Valid
+        assert!(!analysis.is_valid);
+        assert!(analysis.not_obtained.as_ref().unwrap().get("verification").is_none());
+        // the completeness check ran against the goal: reached by the rule (not judged), and one assumption is never discharged
+        let completeness = analysis.completeness.as_ref().expect("the completeness check was asked for");
+        assert!(completeness.goal_reached);
+        assert!(!completeness.is_complete);
+        assert_eq!(completeness.undischarged_assumptions.len(), 1);
+        assert!(completeness.judgements.is_empty());
+        assert_eq!(completeness.basis.as_ref().unwrap()["goal_reached_by_the_rule"], serde_json::json!(true));
+        // that assumption is a gap
+        assert_eq!(analysis.gaps.len(), 1);
+        assert_eq!(analysis.gaps[0].step_number, 2);
+    }
+
+    /// An empty goal is no goal: the rule (one text contains the other) read it as reached by every proof.
+    #[tokio::test]
+    async fn an_empty_goal_is_not_a_reached_goal() {
+        let steps = vec![given_step(1, "x > 0")];
+        let none = check_completeness(&steps, "   ", false).await.unwrap();
+        assert!(!none.goal_reached);
+        assert!(!none.is_complete);
+        assert!(none.suggestions.iter().any(|s| s.contains("No goal was given")));
+        assert_eq!(none.basis.as_ref().unwrap()["goal"], serde_json::Value::Null);
+        let read = check_completeness(&steps, "x > 0", false).await.unwrap();
+        assert!(read.goal_reached);
+        assert!(read.judgements.is_empty());
+    }
+
+    /// `VerifyStep` without the judge says so for the assumption it would have asked about, and keeps the step's state beside `is_valid`.
+    #[tokio::test]
+    async fn a_verification_without_the_judge_says_what_it_did_not_ask() {
+        let mut step = given_step(2, "Assume n is even.");
+        step.assumptions.push(Assumption { assumption_id: 2, statement: "n is even".to_string(), scope_start: 2, scope_end: None, assumption_type: AssumptionType::Direct });
+        let context = ProofContext { previous_steps: vec![given_step(1, "n is a natural number.")], available_axioms: vec![], available_theorems: vec![], available_definitions: vec![], current_scope: None, active_assumptions: vec![] };
+        let result = verify_step(&step, &context, None, false).await.unwrap();
+        assert!(result.is_valid);
+        assert!(matches!(result.status, ValidationStatus::Uncertain));
+        assert!(result.judgements.is_empty());
+        assert_eq!(result.not_judged.as_ref().unwrap()["assumption_introduction"], serde_json::json!(1));
+        assert_eq!(result.scope, VERIFY_SCOPE);
+    }
+
+    /// What was not judged is said: a fragment the rule did not read is counted, and the text it was read from stays on the result.
+    #[tokio::test]
+    async fn a_fragment_left_unjudged_is_counted() {
+        let out = execute(serde_json::json!({ "action": { "type": "ParseExpression", "expression": "x \\foo{3} + y", "format": "LaTeX", "extract_variables": true, "simplify": false } })).await.unwrap();
+        assert_eq!(out["success"], serde_json::json!(true));
+        let parse: ParseResult = serde_json::from_value(out["result"].clone()).unwrap();
+        assert!(parse.judgements.is_empty());
+        assert!(parse.not_judged.as_ref().expect("a fragment was left unjudged")["unread_fragment"].as_u64().unwrap() >= 1);
+        assert_eq!(parse.source, "x \\foo{3} + y");
+        // the result is also carried as the analysis the graph build reads
+        assert_eq!(out["analysis"]["analysis_type"], "Expression");
+    }
+
+    /// The host's action: a document is read as one expression AND as a proof; one line is one expression only.
+    #[tokio::test]
+    async fn analyze_content_reads_a_document_both_ways() {
+        let content = "Theorem: x + 0 = x.\nLet x be a real number.\nBy the identity property, x + 0 = x.\nHence x + 0 = x.";
+        let out = execute(serde_json::json!({ "action": { "type": "AnalyzeContent", "content": content, "format": "Plain" } })).await.unwrap();
+        assert_eq!(out["action"], "AnalyzeContent");
+        let analysis: MathAnalysisResult = serde_json::from_value(out["analysis"].clone()).unwrap();
+        assert!(matches!(analysis.analysis_type, MathAnalysisType::Mixed));
+        assert_eq!(analysis.parse_result.as_ref().unwrap().source, content);
+        let proof = analysis.proof_analysis.expect("more than one line is read as a proof");
+        assert_eq!(proof.steps.len(), 4);
+        assert_eq!(out["analysis"]["proof_analysis"]["steps"].as_array().unwrap().len(), 4);
+        let one = execute(serde_json::json!({ "action": { "type": "AnalyzeContent", "expression": "x + 1 = 2", "format": "Plain" } })).await.unwrap();
+        let analysis: MathAnalysisResult = serde_json::from_value(one["analysis"].clone()).unwrap();
+        assert!(matches!(analysis.analysis_type, MathAnalysisType::Expression));
+        assert!(analysis.proof_analysis.is_none());
+    }
+
+    /// A structural build lists a step's type and justification (and the variable it introduces) as pending — they were written as settled — and a verdict the
+    /// analysis already kept is written beside them instead of being asked for again.
+    #[tokio::test]
+    async fn a_step_type_is_pending_in_a_structural_build_and_kept_when_already_judged() {
+        let proof = analyze_proof("Let x be 1.\nThen x is 1.", MathFormat::Plain, false, false, false, None).await.unwrap();
+        let build = |proof: ProofAnalysis| async move {
+            create_graph(MathAnalysisResult { analysis_type: MathAnalysisType::Proof, parse_result: None, proof_analysis: Some(proof) }, 1, None, false, false, None).await.unwrap()
+        };
+        let step_one = |graph: &MathGraph| graph.nodes.iter().find(|n| n.node_type == MathGraphNodeType::ProofStep && n.step_number == Some(1)).cloned().unwrap();
+        let graph = build(proof.clone()).await;
+        let step = step_one(&graph);
+        let pending = step.properties["pending_judgements"].as_array().unwrap().clone();
+        assert!(pending.iter().any(|p| p["judgement_site"] == "math:step_type" && p["property"] == "step_type"));
+        assert!(pending.iter().any(|p| p["judgement_site"] == "math:justification" && p["property"] == "justification"));
+        assert!(pending.iter().any(|p| p["judgement_site"] == "math:variable_introduced" && p["property"].is_null()));
+        assert!(step.properties.get("step_type_judged").is_none());
+        let defines = graph.edges.iter().find(|e| e.edge_type == MathEdgeType::Defines).expect("step 1 introduces x");
+        assert!(defines.properties.get("judged").is_none());
+        // a verdict the analysis kept: written beside the claim, and that claim is not listed again
+        let mut judged = proof;
+        judged.claim_judgements.push(serde_json::json!({ "judgement_site": "math:step_type", "claim": "step_type", "step": 1, "subject": "Given", "nominated_by": "it is the first step of the proof", "question": "(asked in the analysis)", "verdict": "no", "strength": 3 }));
+        let step = step_one(&build(judged).await);
+        assert_eq!(step.properties["step_type_judged"], serde_json::json!(false));
+        assert_eq!(step.properties["step_type_judgement"]["verdict"], "no");
+        let pending = step.properties["pending_judgements"].as_array().unwrap();
+        assert!(!pending.iter().any(|p| p["judgement_site"] == "math:step_type"));
+        assert!(pending.iter().any(|p| p["judgement_site"] == "math:justification"));
     }
 }

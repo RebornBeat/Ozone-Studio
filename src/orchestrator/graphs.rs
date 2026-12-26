@@ -81,7 +81,7 @@ pub(crate) const MODALITIES_WITH_LINK_HANDLER: &[&str] = &[
 /// How a modality handles a span of PROMPT TEXT in stage 4b (see the note at the call site).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromptSpanHandling {
-    /// text (100) / code (101) take prose through `Analyze`; math (105) through `ParseExpression`.
+    /// text (100) / code (101) take prose through `Analyze`; math (105) through `AnalyzeContent` (its `ParseExpression`, plus a proof reading of a text with more than one line, since 2026-12-26).
     AnalyzeText,
     /// every other modality: the span is a reference, nothing to analyse from prose.
     ReferenceOnly,
@@ -220,36 +220,38 @@ impl PromptOrchestrator {
             // same fix rather than reusing process_modality directly, since
             // it operates over aggregated modality text, not a single file.
             let graph_input = if pipeline_id == 105 {
+                // 2026-12-26 (master prompt 0.14, W1.3e): the math content is read BOTH ways the pipeline can read it (`AnalyzeContent`): as one expression, and —
+                // when it holds more than one line — as a proof, with its steps, assumptions, variables and scopes. This path sent it as ONE `ParseExpression`
+                // and built every graph with `proof_analysis: null`, so a proof's steps never reached a math graph from the host.
                 let parse_action = serde_json::json!({
                     "action": {
-                        "type": "ParseExpression",
-                        "expression": if modality == "text" {
+                        "type": "AnalyzeContent",
+                        "content": if modality == "text" {
                             state.cleaned_prompt.clone()
                         } else {
                             modality_text.clone()
                         },
-                        "format": "LaTeX",
-                        "extract_variables": true,
-                        "simplify": false
+                        "format": "LaTeX"
                     }
                 });
                 let parse_out = {
-                    tracing::info!(stage = "4b", "[4b.math] ParseExpression execute start");
+                    tracing::info!(stage = "4b", "[4b.math] AnalyzeContent execute start");
                     let r = self.executor.execute(pipeline_id, parse_action).await;
-                    tracing::info!(stage = "4b", "[4b.math] ParseExpression execute done");
-                    // NO SKIP (operator 2026-11-11): a failed ParseExpression is a failure — the walk pauses and retries, it never builds a graph from an empty parse
-                    r.map_err(|e| format!("modality '{modality}' ParseExpression failed: {e}"))?
+                    tracing::info!(stage = "4b", "[4b.math] AnalyzeContent execute done");
+                    // NO SKIP (operator 2026-11-11): a failed analysis is a failure — the walk pauses and retries, it never builds a graph from an empty one
+                    r.map_err(|e| format!("modality '{modality}' AnalyzeContent failed: {e}"))?
                 };
                 let parse_result = parse_out.get("result").cloned();
                 // 2026-11-27: no `confidence` (MathAnalysisResult no longer declares it)
                 serde_json::json!({
                     "action": {
                         "type": "CreateGraph",
-                        "analysis": {
+                        // the pipeline's own `analysis` (both readings). An output without one (an older pipeline binary) is graphed from its one parse result, as before
+                        "analysis": parse_out.get("analysis").cloned().unwrap_or_else(|| serde_json::json!({
                             "analysis_type": "Expression",
                             "parse_result": parse_result,
                             "proof_analysis": null
-                        },
+                        })),
                         "project_id": project_id,
                         // INTENTIONALLY false (2026-11-01): stage-4b graphs are built from
                         // aggregated prompt-span text of THIS request; their edges come from
@@ -802,12 +804,12 @@ impl PromptOrchestrator {
         // (extract_entities etc., which code's/math's actions don't declare)
         // are silently ignored by serde, harmless either way.
         if pipeline_id == 105 {
+            // 2026-12-26 (master prompt 0.14, W1.3e): `AnalyzeContent`, the pipeline's own analysis of raw content — the whole text as one expression, and a text
+            // with more than one line also as a proof. This branch sent the whole text as ONE `ParseExpression`, so a proof's steps never reached a math graph.
             let action = serde_json::json!({
-                "type": "ParseExpression",
-                "expression": text,
-                "format": "LaTeX",
-                "extract_variables": true,
-                "simplify": false
+                "type": "AnalyzeContent",
+                "content": text,
+                "format": "LaTeX"
             });
             return self
                 .executor

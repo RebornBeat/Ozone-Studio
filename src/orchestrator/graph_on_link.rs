@@ -867,7 +867,11 @@ mod tests {
         assert!(a["action"]["language"].is_null());
         assert_eq!(a["action"]["file_path"], "/x/a.rs");
         let m = file_reader::text_analyze_input(105, "x+1", &["math".to_string()], "/x/a.tex");
-        assert_eq!(m["action"]["type"], "ParseExpression");
+        // 2026-12-26: the math content is read as an expression and, when it holds more than one line, as a proof
+        assert_eq!(m["action"]["type"], "AnalyzeContent");
+        assert_eq!(m["action"]["content"], "x+1");
+        let p = file_reader::text_analyze_input(105, "Theorem: x + 0 = x.\nLet x be real.\nThen x + 0 = x.", &["math".to_string()], "/x/a.tex");
+        assert_eq!(p["action"]["type"], "AnalyzeContent");
         let g = file_reader::create_graph_input(100, &json!({"analysis": {"k": 1}}), 7);
         assert_eq!(g["action"]["link_to_existing"], true);
         assert_eq!(g["action"]["project_id"], 7);

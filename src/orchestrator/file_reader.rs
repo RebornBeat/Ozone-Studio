@@ -43,7 +43,7 @@ pub enum Prepared {
 pub enum Shape {
     /// text 100 / code 101: `{"action":{"type":"Analyze", text|code …}}` → `analysis` / top-level `graph_id`
     TextLike,
-    /// math 105: `ParseExpression` → `result` / `result.graph_id`
+    /// math 105: `AnalyzeContent` → `analysis` (the content as one expression and, when it holds more than one line, as a proof) / `result.graph_id`
     Math,
     /// `{"action":{…}}` in, `result` out
     Wrapped,
@@ -78,8 +78,9 @@ fn head(path: &str, n: usize) -> Result<Vec<u8>, String> {
 /// The `Analyze` input for text (100), code (101) and math (105) from the file's text.
 pub fn text_analyze_input(pipeline_id: u64, text: &str, available_modalities: &[String], path: &str) -> Value {
     if pipeline_id == 105 {
-        // math has no `Analyze`: ParseExpression is its "analyze this raw content"
-        return json!({"action": {"type": "ParseExpression", "expression": text, "format": "LaTeX", "extract_variables": true, "simplify": false}});
+        // math has no `Analyze`: its analysis of raw content is `AnalyzeContent` (2026-12-26, master prompt 0.14, W1.3e). It was `ParseExpression` on the WHOLE text —
+        // a document read as one expression, and no proof analysis at all, so a proof's steps, assumptions and scopes never reached a graph from the host.
+        return json!({"action": {"type": "AnalyzeContent", "content": text, "format": "LaTeX"}});
     }
     let mut action = json!({
         "type": "Analyze", "depth": "Standard", "extract_entities": true, "extract_topics": true, "extract_structure": false,
