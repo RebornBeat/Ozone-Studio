@@ -1333,3 +1333,49 @@ Until `4eff47ae` every yes/no question of the text crate ran under ONE pipeline 
 Not votes, but the calls that PROPOSE, each now recorded when it fails (`2b96e390`): `text_grammar_relationships` (the legacy per-chunk extractor), `text_grammar_extraction` (one sentence's grammar), `text_sentence_relationships` (a sentence against its following ones), `text_grammar_tree`, `text_semantic_hook`; a failed call, a blank reply, confetti and an unparseable reply each leave a review row with the sentence or text it was asked about. `text_document_type`, `text_language` and `text_entity_type` are one-word asks (a failed entity-type call is recorded as the failure it is). `text_relation_type_resolution` is the judge's one-word ask of `4c758ec0`.
 
 Still owed for text: after the rebuild, the rows measured on real graphs; a pure class route on the host for the Lexicon (the resolve route records a use per word it knows).
+
+## Code and math: the analysis actions (master prompt 0.14, W1.3e; 2026-12-26; edits only, NOT run)
+
+The operator's order of 2026-12-25: "continue with all chemestry text code ensureing all complete math". A modality's analysis actions were read against the same question as its graph build: what does a rule derive here, and does a judge see it? In code and in math the answer was the same as in chemistry the day before: the build judged its claims, the analysis returned them as settled. Each row's "on a NO" is read from the crate's own code.
+
+### Code (`6ae581f4`): `Analyze`, `SuggestMethodologies`
+
+`Analyze` takes a `judge` field (serde default false); the host's seam sets it for the host's own calls (pipeline 101 is in the seam's `Analyze` list). Each verdict record is kept beside its claim in `claim_judgements`, with `judged: true` or `false`; the claim itself stays as the rule derived it. Without the judge the result carries `claims_not_judged` (how many, by site, and why).
+
+| site | cast in | the question | on a NO |
+|---|---|---|---|
+| `code:package_dependency` (widened to the action on 2026-12-26; the build asked it since `20f1ae0`) | `judge_analysis` (`Analyze`), and the graph build | is this import external to the project (with the import line, the file and its other imports) | the import's `is_external` stays as read; the record beside it says no. In the build: the edge stays, with the verdict on it |
+| `code:entry_point` (new) | `judge_analysis` (`Analyze`) | is this function an entry point (with its signature, its first lines and how often this file calls it) | the function stays listed as an entry point; the record beside it says no |
+| `code:language` (new) | `judge_analysis` (`Analyze`, when the caller stated no language) | is the source written in the detected language (with its opening lines) | the detected language stays; the record beside it says no |
+| `code:methodology_applies` (widened on 2026-12-26: its records were computed and thrown away) | `suggest_methodologies` | does this methodology apply to this code (with the piece of code it was asked about) | the methodology is not applicable; its record is KEPT now (`relation_judgements`), YES and NO alike, with the methodology's id and name |
+
+Owed in code: the graph build judges four rule-derived claims and not the entry-point rule.
+
+### Math (`c5d17d1f`): `ParseExpression`, `AnalyzeContent`, `AnalyzeProof`, `VerifyStep`, `CheckCompleteness`
+
+Fifteen site names were in the math file before this commit and 26 are now (counted by script): three existed and were widened to the actions, and eleven are new: nine claims of the analysis and its two judged proposals. `AnalyzeContent` is new: the host's analysis of raw math content (one expression, and a proof when the content has more than one line); the host's three math call sites send it. The analysis actions are NOT in the seam's judged list: the host's own `CreateGraph` payload carries `judge: true`, and the build judges these claims where it draws them (a verdict the analysis kept is written instead of asked again), so nothing waits on a vote at the analysis. `VerifyStep` IS in the seam's list (it judged on every call before it had a flag).
+
+| site | cast in | the question | on a NO |
+|---|---|---|---|
+| `math:ambiguous_reading` (widened to `ParseExpression` and `AnalyzeContent`; the record is kept now) | `judge_fragments` | is this arrow a logical implication; does this bar mean divides | an arrow is written as a relation (`→`), a bar is marked as the other reading; the record (`path`, `fragment`, `reading_taken`) is kept on `ParseResult.judgements` |
+| `math:unread_fragment` (widened; the record is kept now) | `judge_fragments` | is the fragment a function, a decoration, a symbol, a relation sign, an operator (each nominated reading in turn) | the next reading is asked; none confirmed: the fragment is kept, marked; every record kept |
+| `math:variable_type` (new) | `judge_variable_types` (`ParseExpression`, `AnalyzeContent`); `analyze_proof`; the graph build (a parse variable, or one a step introduces) | is the variable a real number, an integer … as its stated set or the prose says | the type stays as read; the record is kept, or written beside the variable node's `type` property |
+| `math:assumption_introduction` (widened: `VerifyStep` gained a `judge` flag; `AnalyzeProof` and `AnalyzeContent` verify each step; the record is kept now) | `verify_step` | is the assumption properly introduced here, and not asserted as already proven (with the earlier steps and this one) | the detail is `Uncertain` ("not confirmed as properly introduced"); the step's `status` is `Uncertain`; the proof's `is_valid` is false. Without the judge the detail says "not judged" and `not_judged` counts it. A failed call is re-asked, never counted as a NO |
+| `math:step_type` (new) | `analyze_proof`; the graph build when the analysis kept no verdict | is this step a given premise, an assumption, a deduction, the conclusion … (with its text, its place and the step before it) | the type stays as read; the verdict beside the step node's `step_type` property (`step_type_judged: false`) |
+| `math:justification` (new) | `analyze_proof`; the graph build likewise | is the step's justification what it is read as (with what the reading rests on) | the justification stays; `judged: false` on it, and beside the node's `justification` property |
+| `math:variable_introduced` (new) | `analyze_proof`; the graph build | does the step introduce this variable | the variable stays introduced; the verdict on its `Defines` edge |
+| `math:assumption_stated` (new) | `analyze_proof`; the graph build | does the step state an assumption for the sake of the argument, namely this | the assumption stays; the verdict on its `AssumesIn` edge |
+| `math:assumption_type` (new) | `analyze_proof`; the graph build | is the assumption made for a contradiction, a case, an induction, a direct argument | the kind stays; the verdict beside the assumption node's `type` property |
+| `math:proof_technique` (new; asked only where a word of the text names a technique) | `analyze_proof`; the graph build | is this a proof by contradiction, by induction, by case analysis | the technique stays; the verdict beside the root's `proof_technique` property. No word naming one: `Unknown`, nothing asked |
+| `math:statement_proved` (new) | `analyze_proof` | is this the statement the proof sets out to prove | the statement stays (the line that states it, else the last line); the record is kept |
+| `math:goal_reached` (new; `CheckCompleteness` gained a `judge` flag) | `check_completeness` | does the final step establish the goal | `goal_reached` false, `is_complete` false, the suggestion says the judge did not confirm it; the rule's own reading is kept on the record |
+| `math:implicit_step_reference` (new; a judged proposal) | `analyze_proof` (with `judge`) | does this step refer to that earlier step, though its text names no number | no dependency; a review row (`judge::record_unresolved`); the record is kept |
+| `math:cited_result` (new; a judged proposal) | `analyze_proof` (with `judge`) | does this step apply or invoke the named theorem, lemma, axiom, definition | not added to any list; a review row; the record is kept |
+
+Not a vote, but the call that PROPOSES: `math:resolve_implicit_step_references` had no caller since 2026-09-22 and is wired now (`analyze_proof`, with `judge`, over the steps after the first that cite no number). Its two attempts are kept; a reply with no readable array is an `Err` carrying the reason (it returned an empty list, which read as "nothing to propose"), and the analysis reports it in `not_obtained.proposal_calls`. The call itself is still captured by `capture_zero_shot_call`. Each proposed result carries its kind (a plain name under the earlier key `cited_theorems` is a theorem).
+
+What the analysis says when it is not asked (`not_obtained`, `not_judged`): the rule-derived claims counted by site; the checks the call did not ask for (verification, completeness); why `axioms_used`, `theorems_used` and `definitions_used` are empty; how the statement and the technique were read; which readings are judged at the graph build instead (`math:uses_cited_step`, `math:discharges`, `math:uses_variable`); a discharge that names no assumption; proposals not taken; the severity rule of the gaps.
+
+**For the operator:** the math build nominates `math:derives` and `math:implies` for every ordered pair of steps. The host never fed it a proof before `c5d17d1f`; now every line of a multi-line math document is a step, so n lines mean n(n−1) such nominations at `CreateGraph` with the judge on.
+
+Owed in math: a proof's title is not read; `VerifyStep`'s `allowed_rules` is unread; `BuildScopeTree`, `ExprStudy`, `Evaluate` and `Simplify` are sent by nothing in the host.
