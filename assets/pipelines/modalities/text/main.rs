@@ -1857,6 +1857,10 @@ pub enum TextModalityAction {
         /// None (omitted or null) = every ranked candidate, no truncation.
         #[serde(default)]
         max_keywords: Option<usize>,
+        /// 2026-12-25 (W1.6): the text's language (ISO 639-1 code), when the caller states it: the Lexicon shard asked for the word class of its words. Absent = every
+        /// installed language is asked and the shard that knows the most of the text is used; a shard's classes are applied only when it knows 80% of the text's words.
+        #[serde(default)]
+        language: Option<String>,
     },
 
     /// Extract entities (2026-12-11: every entity is located in the text —
@@ -3116,11 +3120,10 @@ fn fill_spans(text: &str, entities: &mut [ExtractedEntity]) {
 // place (superseded, never removed): derive_keywords_frequency, fill_spans.
 // ============================================================================
 
-/// The keyword measurement method's stop-word floor — applied ONLY to
-/// text-derived candidates (caller-supplied and model terms are measured as
-/// given, never filtered), on lower-cased tokens, and stated verbatim in the
-/// output (`method_stop_words`). Same floor as derive_keywords_frequency's;
-/// that fn keeps its own copy (superseded, not removed).
+/// Retired 2026-12-25 (master prompt 0.14, W1-T item 12 = W1.6). It was the keyword measurement method's stop-word floor for text-derived candidates (lower-cased
+/// tokens, listed verbatim in the output as `method_stop_words`): an English list, applied to a text of any language. Word class from the host's graphed Lexicon replaces
+/// it (`LexiconClasses`). Kept as the record of the former floor and stated in the output as `former_stop_word_floor`; it is no longer applied.
+#[allow(dead_code)]
 const KEYWORD_MEASURE_STOPWORDS: &[&str] = &[
     "the", "and", "for", "are", "but", "not", "you", "all", "any", "can",
     "had", "her", "was", "one", "our", "out", "day", "get", "has", "him",
@@ -3130,6 +3133,73 @@ const KEYWORD_MEASURE_STOPWORDS: &[&str] = &[
     "like", "time", "just", "know", "take", "into", "your", "than", "then",
     "them", "these", "some", "could", "other", "also", "because",
 ];
+
+/// 2026-12-25 (W1.6): word class from the host's graphed Lexicon (`src/lexicon.rs`: `<data_dir>/lexicon/<lang>/classes.tsv`, `word<TAB>function`), the source the two static
+/// stop-word lists gave way to. `class` is per lower-cased word as the Lexicon states it (`function` / `content`). It is applied only when the shard knows enough of the text
+/// for the text to be in its language; `note` says what was measured otherwise, or why the Lexicon could not be asked. With no class for a word the caller keeps its own
+/// length floor: a stop list is never applied in the Lexicon's place.
+#[derive(Debug, Default, Clone)]
+pub struct LexiconClasses {
+    /// how many distinct words were asked, and for how many the shard has an entry
+    pub asked: usize,
+    pub known: usize,
+    pub language: Option<String>,
+    pub note: Option<String>,
+    pub class: HashMap<String, String>,
+}
+
+/// A text counts as written in the shard's language when the shard has an entry for this share of its distinct words. Measured, never assumed: one language's
+/// function words are not applied to a text in another language.
+const LEXICON_LANGUAGE_COVERAGE_MIN: f64 = 0.8;
+
+/// The route's limit (`/lexicon/resolve`): at most this many words per request.
+const LEXICON_WORDS_PER_REQUEST: usize = 2000;
+
+impl LexiconClasses {
+    /// (W1.6) does a lower-cased token of the text qualify as a keyword candidate? A function word per the Lexicon does not. A word the Lexicon classes otherwise does, at any
+    /// length. A word with NO class here does when it has `min_chars` characters (the caller's floor, kept as the stated fallback).
+    pub fn qualifies(&self, lower: &str, min_chars: usize) -> bool {
+        match self.class.get(lower).map(String::as_str) {
+            Some("function") => false,
+            Some(_) => true,
+            None => lower.chars().count() >= min_chars,
+        }
+    }
+
+    /// (W1.6) the rule as the output states it
+    pub fn stated(&self) -> String {
+        let (known, asked, min_chars) = (self.known, self.asked, KEYWORD_MIN_TOKEN_CHARS);
+        match (&self.language, self.note.as_deref()) {
+            (Some(lang), None) => format!("text-derived candidates are the tokens the Lexicon does not class as function words (language {lang}: its shard has an entry for {known} of {asked} distinct words, so its classes are applied at any length)"),
+            (_, Some(why)) => format!("text-derived candidates are tokens of at least {min_chars} characters (no stop list): {why}"),
+            (None, None) => format!("text-derived candidates are tokens of at least {min_chars} characters (no stop list); the Lexicon was not asked"),
+        }
+    }
+}
+
+/// 2026-12-25 (W1-T item 12 = W1.6): the tests of the word class rule. Pure: the classes are given as the Lexicon would state them.
+#[cfg(test)]
+mod lexicon_word_class_tests {
+    use super::*;
+
+    /// a function word is not a candidate, a classed word is one at any length, and a word with no class keeps the caller's length floor (no stop list in its place)
+    #[test]
+    fn test_word_class_from_the_lexicon_replaces_the_stop_list() {
+        let mut classes = LexiconClasses::default();
+        for (word, class) in [("the", "function"), ("and", "function"), ("cat", "content"), ("dog", "content"), ("run", "content"), ("ai", "content")] {
+            classes.class.insert(word.to_string(), class.to_string());
+        }
+        assert!(!classes.qualifies("the", 3));
+        assert!(classes.qualifies("ai", 3));
+        assert!(!classes.qualifies("go", 3));
+        assert!(classes.qualifies("bird", 3));
+        let ranked = TextModalityPipeline::derive_keywords_frequency("the cat and the dog run run", 3, &classes);
+        assert_eq!(ranked, vec!["run".to_string(), "cat".to_string(), "dog".to_string()]);
+        // with no class at all the floors stay exactly as they were: this tier counts words of at least 4 characters
+        assert!(TextModalityPipeline::derive_keywords_frequency("the cat and the dog run run", 3, &LexiconClasses::default()).is_empty());
+        assert_eq!(TextModalityPipeline::derive_keywords_frequency("birds sing, birds fly", 3, &LexiconClasses::default()), vec!["birds".to_string(), "sing".to_string()]);
+    }
+}
 
 /// Stated minimum token length (characters) for TEXT-DERIVED candidates.
 const KEYWORD_MIN_TOKEN_CHARS: usize = 3;
@@ -3316,6 +3386,7 @@ fn measured_keywords(
     supplied: &[String],
     llm_terms: &[String],
     documents: &[String],
+    word_class: &LexiconClasses,
 ) -> (Vec<MeasuredKeyword>, serde_json::Value) {
     let tokens = keyword_tokens(text);
     let token_count = tokens.len();
@@ -3358,13 +3429,15 @@ fn measured_keywords(
             &mut cands,
         );
     }
-    let qualifies = |lower: &str| {
-        lower.chars().count() >= KEYWORD_MIN_TOKEN_CHARS
-            && !KEYWORD_MEASURE_STOPWORDS.contains(&lower)
-    };
+    // 2026-12-25 (W1.6): the stop-word list is no longer applied here. A text-derived token is a candidate when the Lexicon does not class it as a function word (and with
+    // no class for it, when it has the stated minimum length). Every function word left out of THIS text's candidates is named in the output.
+    let mut function_words_excluded: Vec<String> = Vec::new();
+    let qualifies = |lower: &str| word_class.qualifies(lower, KEYWORD_MIN_TOKEN_CHARS);
     for tok in &tokens {
         if qualifies(&tok.lower) {
             push_candidate(&tok.orig, false, "text", &mut seen, &mut cands);
+        } else if word_class.class.get(&tok.lower).map(String::as_str) == Some("function") && !function_words_excluded.contains(&tok.lower) {
+            function_words_excluded.push(tok.lower.clone());
         }
     }
     for pair in tokens.windows(2) {
@@ -3512,10 +3585,10 @@ fn measured_keywords(
         .collect();
 
     let basis = format!(
-        "every number below is measured in the action's text ({} characters, {} word tokens): tokens are maximal alphanumeric runs; candidates are the caller's terms (measured as given), the model reply's terms, and the text's own words and adjacent word pairs (text-derived only: tokens of at least {} characters outside the method's stop-word floor, listed in method_stop_words), deduped on the lower-cased term, first source wins, no cap anywhere; single words are counted by whole-word token equality and multi-word phrases by consecutive-token equality (non-overlapping, punctuation and whitespace runs between words do not matter), matched case-insensitively with each occurrence also checked against the exact written form (match_mode states which: case_sensitive = every occurrence exact, case_insensitive = none, mixed_case = some); term_frequency = occurrence_count ÷ token count; spread = segments_hit ÷ segment_count over {} equal-length character segments; relevance = term_frequency × idf_component × spread × position_component, a product of factors each in [0,1] so the value is in [0,1] and finite; idf_component = ln(N/df) ÷ ln(N) natural logs over the {}-document set (the action's text is one member; neutral 1.0 when no document set is supplied); position_component = 1.0 when the first occurrence is inside the first {} of the text's characters, else 0.8 (neutral 1.0 when the term does not occur); ranked by relevance, then occurrence_count, then term",
+        "every number below is measured in the action's text ({} characters, {} word tokens): tokens are maximal alphanumeric runs; candidates are the caller's terms (measured as given), the model reply's terms, and the text's own words and adjacent word pairs (text-derived only: {}), deduped on the lower-cased term, first source wins, no cap anywhere; single words are counted by whole-word token equality and multi-word phrases by consecutive-token equality (non-overlapping, punctuation and whitespace runs between words do not matter), matched case-insensitively with each occurrence also checked against the exact written form (match_mode states which: case_sensitive = every occurrence exact, case_insensitive = none, mixed_case = some); term_frequency = occurrence_count ÷ token count; spread = segments_hit ÷ segment_count over {} equal-length character segments; relevance = term_frequency × idf_component × spread × position_component, a product of factors each in [0,1] so the value is in [0,1] and finite; idf_component = ln(N/df) ÷ ln(N) natural logs over the {}-document set (the action's text is one member; neutral 1.0 when no document set is supplied); position_component = 1.0 when the first occurrence is inside the first {} of the text's characters, else 0.8 (neutral 1.0 when the term does not occur); ranked by relevance, then occurrence_count, then term",
         total_chars,
         token_count,
-        KEYWORD_MIN_TOKEN_CHARS,
+        word_class.stated(),
         seg_bounds.len(),
         n_docs,
         KEYWORD_FIRST_SHARE,
@@ -3523,7 +3596,10 @@ fn measured_keywords(
 
     let analysis = serde_json::json!({
         "basis": basis,
-        "method_stop_words": KEYWORD_MEASURE_STOPWORDS,
+        "text_derived_rule": word_class.stated(),
+        "lexicon": { "source": "the host's graphed Lexicon, POST /lexicon/resolve", "language": word_class.language.clone(), "distinct_words_asked": word_class.asked, "distinct_words_known": word_class.known, "language_coverage_min": LEXICON_LANGUAGE_COVERAGE_MIN, "note": word_class.note.clone() },
+        "text_derived_function_words_excluded": function_words_excluded,
+        "former_stop_word_floor": KEYWORD_MEASURE_STOPWORDS,
         "min_token_chars_text_derived": KEYWORD_MIN_TOKEN_CHARS,
         "first_share": KEYWORD_FIRST_SHARE,
         "segment_count": seg_bounds.len(),
@@ -3975,9 +4051,10 @@ impl TextModalityPipeline {
                 text,
                 candidate_terms,
                 documents,
+                language,
                 max_keywords,
             } => {
-                self.extract_keywords_llm(&text, &candidate_terms, &documents, max_keywords)
+                self.extract_keywords_llm(&text, &candidate_terms, &documents, language.as_deref(), max_keywords)
                     .await
             }
 
@@ -4304,6 +4381,111 @@ impl TextModalityPipeline {
             }
         }
         (DocumentStructure { sections, has_title, has_abstract, has_toc, document_type }, language)
+    }
+
+    /// 2026-12-25 (master prompt 0.14, W1-T item 12 = W1.6): the word class of a text's words from the host's graphed Lexicon (`POST /lexicon/resolve`, with the host's internal
+    /// token, as the voice pipeline calls it). No language is assumed: a caller's `language` is asked; otherwise every installed language (`GET /lexicon/languages`) is asked and
+    /// the shard that knows the most of the text is used. Its classes are applied only when it has an entry for `LEXICON_LANGUAGE_COVERAGE_MIN` of the text's distinct words: the
+    /// measurement that the text is in that language. Otherwise, or when the Lexicon cannot be asked, `note` says what happened and no class is applied. Every distinct word is
+    /// asked, in batches the route accepts. The route records a use for each word it knows and a capture for each it does not (the Lexicon's own rule for a word it meets).
+    async fn lexicon_classes(&self, language: Option<&str>, words: &[String]) -> LexiconClasses {
+        let mut asked: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for w in words {
+            let w = w.trim().to_lowercase();
+            if !w.is_empty() && seen.insert(w.clone()) {
+                asked.push(w);
+            }
+        }
+        let mut out = LexiconClasses { asked: asked.len(), known: 0, language: None, note: None, class: HashMap::new() };
+        if asked.is_empty() {
+            return out;
+        }
+        let candidates: Vec<String> = match language {
+            Some(stated) => vec![stated.trim().to_lowercase()],
+            None => match self.lexicon_call(false, "/lexicon/languages", None).await {
+                Ok(v) => v.get("installed").and_then(|i| i.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+                Err(why) => {
+                    out.note = Some(why);
+                    return out;
+                }
+            },
+        };
+        let mut best: Option<(String, HashMap<String, String>, usize)> = None;
+        let mut first_refusal: Option<String> = None;
+        for lang in candidates {
+            match self.lexicon_resolve(&lang, &asked).await {
+                Ok((class, known)) => {
+                    if best.as_ref().map(|b| known > b.2).unwrap_or(true) {
+                        best = Some((lang, class, known));
+                    }
+                }
+                Err(why) => {
+                    // the language the CALLER stated was refused: that is said, and nothing is assumed in its place
+                    if language.is_some() {
+                        out.note = Some(why);
+                        return out;
+                    }
+                    if first_refusal.is_none() {
+                        first_refusal = Some(why);
+                    }
+                }
+            }
+        }
+        let Some((lang, class, known)) = best else {
+            out.note = Some(first_refusal.unwrap_or_else(|| "the Lexicon has no installed language".to_string()));
+            return out;
+        };
+        out.language = Some(lang.clone());
+        out.known = known;
+        let coverage = known as f64 / asked.len() as f64;
+        if coverage >= LEXICON_LANGUAGE_COVERAGE_MIN {
+            out.class = class;
+        } else {
+            let (n_asked, percent, floor) = (asked.len(), (coverage * 1000.0).round() / 10.0, (LEXICON_LANGUAGE_COVERAGE_MIN * 1000.0).round() / 10.0);
+            out.note = Some(format!("the Lexicon's {lang} shard has an entry for {known} of {n_asked} distinct words of the text ({percent}%), below the {floor}% at which its word classes are applied"));
+        }
+        out
+    }
+
+    /// (W1.6) one language's Lexicon request, in batches the route accepts: the class of each word it names, and for how many words the shard has an entry
+    async fn lexicon_resolve(&self, language: &str, words: &[String]) -> Result<(HashMap<String, String>, usize), String> {
+        let mut class: HashMap<String, String> = HashMap::new();
+        let mut known = 0usize;
+        for batch in words.chunks(LEXICON_WORDS_PER_REQUEST) {
+            let v = self.lexicon_call(true, "/lexicon/resolve", Some(&serde_json::json!({ "language": language, "words": batch, "context": "text:keywords" }))).await?;
+            if let Some(m) = v.get("words").and_then(|w| w.as_object()) {
+                for (w, r) in m {
+                    if r.get("phones").and_then(|p| p.as_str()).map(|p| !p.is_empty()).unwrap_or(false) {
+                        known += 1;
+                    }
+                    if let Some(c) = r.get("class").and_then(|c| c.as_str()) {
+                        class.insert(w.clone(), c.to_string());
+                    }
+                }
+            }
+        }
+        Ok((class, known))
+    }
+
+    /// (W1.6) a Lexicon route of the host, with the internal token when the process has one. `Err` carries the route's own reason (and, when the lack is the language, which are installed).
+    async fn lexicon_call(&self, post: bool, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        let host = ozone_host();
+        let url = format!("{host}{path}");
+        let mut req = if post { shared_http_client().post(url).json(&body) } else { shared_http_client().get(url) };
+        if let Ok(tok) = env::var("OZONE_INTERNAL_TOKEN") {
+            req = req.header("x-oz-internal", tok);
+        }
+        let resp = req.timeout(std::time::Duration::from_secs(20)).send().await.map_err(|e| format!("the host's Lexicon was not reached: {e}"))?;
+        let v: Value = resp.json().await.map_err(|e| format!("the host's Lexicon reply could not be read: {e}"))?;
+        if v.get("success").and_then(|s| s.as_bool()) != Some(true) {
+            let why = v.get("error").and_then(|e| e.as_str()).unwrap_or("the Lexicon refused the request").to_string();
+            return Err(match v.get("installed") {
+                Some(installed) => format!("{why} (installed: {installed})"),
+                None => why,
+            });
+        }
+        Ok(v)
     }
 
     /// 2026-12-25 (W1-T T5): `site` is the vote's own site; the call is captured, labelled and sampled under it.
@@ -5914,7 +6096,11 @@ Return ONLY a valid JSON array:
     /// (retry → frequency tier) is what guarantees attached-file graphs
     /// NEVER go empty-silent again (task 68, section-3 finding).
     /// (English-specific stopword floor — analysis.language is "en" today.)
-    fn derive_keywords_frequency(text: &str, max: usize) -> Vec<String> {
+    /// 2026-12-25 (master prompt 0.14, W1-T item 12 = W1.6): the stop-word list is no longer applied. Word class from the host's graphed Lexicon decides (`word_class`):
+    /// a function word is not counted, a word the Lexicon classes otherwise is counted at any length, and a word with no class here is counted from 4 characters (this tier's
+    /// own floor, kept as the stated fallback). The list stays as the record of the former floor.
+    fn derive_keywords_frequency(text: &str, max: usize, word_class: &LexiconClasses) -> Vec<String> {
+        #[allow(dead_code)]
         const STOPWORDS: &[&str] = &[
             "the", "and", "for", "are", "but", "not", "you", "all", "any", "can",
             "had", "her", "was", "one", "our", "out", "day", "get", "has", "him",
@@ -5931,7 +6117,7 @@ Return ONLY a valid JSON array:
                 .filter(|c| c.is_alphanumeric())
                 .collect::<String>()
                 .to_lowercase();
-            if w.chars().count() >= 4 && !STOPWORDS.contains(&w.as_str()) {
+            if word_class.qualifies(&w, 4) {
                 *freq.entry(w).or_insert(0) += 1;
             }
         }
@@ -6028,7 +6214,10 @@ Return ONLY a valid JSON array:
         // Chain exhausted.
         match which {
             ExtractionKind::Keywords => {
-                let terms = Self::derive_keywords_frequency(text, 20);
+                // 2026-12-25 (W1.6): the word class of every distinct word of the text from the host's graphed Lexicon (asked of the host; it needs no model)
+                let words: Vec<String> = keyword_tokens(text).iter().map(|t| t.lower.clone()).collect();
+                let word_class = self.lexicon_classes(None, &words).await;
+                let terms = Self::derive_keywords_frequency(text, 20, &word_class);
                 tracing::warn!(kind = ?which, terms = terms.len(), "all extraction attempts failed — deterministic frequency terms");
                 (terms, "deterministic_frequency")
             }
@@ -6318,6 +6507,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         text: &str,
         candidate_terms: &[String],
         documents: &[String],
+        language: Option<&str>,
         max_keywords: Option<usize>,
     ) -> TextModalityOutput {
         if text.trim().is_empty() {
@@ -6333,8 +6523,11 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         // The zero-shot model reply stays a candidate source (this action's
         // LLM contract); its terms are measured like any other candidate.
         let llm_terms = self.extract_keywords_from_text(text).await;
+        // 2026-12-25 (W1.6): the word class of every distinct word of the text, from the host's graphed Lexicon; the text's language is the caller's when it states one
+        let words: Vec<String> = keyword_tokens(text).iter().map(|t| t.lower.clone()).collect();
+        let word_class = self.lexicon_classes(language.as_deref(), &words).await;
         let (mut ranked, mut analysis) =
-            measured_keywords(text, candidate_terms, &llm_terms, documents);
+            measured_keywords(text, candidate_terms, &llm_terms, documents, &word_class);
         // how many terms the model's reply contributed, said as a number: 0 may mean the call
         // failed or that it named no term — the helper reports a failure as an empty list
         analysis["model_reply_term_count"] = Value::from(llm_terms.len() as u64);
@@ -6342,7 +6535,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             return TextModalityOutput {
                 success: false,
                 error: Some(
-                    "no keyword candidates: the text produced no tokens outside the method's stop-word floor and minimum length, and neither the caller (candidate_terms) nor the model supplied any term".to_string(),
+                    "no keyword candidates: the text produced no token that is a candidate under the stated rule for text-derived candidates (keyword_analysis.text_derived_rule), and neither the caller (candidate_terms) nor the model supplied any term".to_string(),
                 ),
                 keyword_analysis: Some(analysis),
                 ..Default::default()
@@ -12621,7 +12814,7 @@ mod keyword_entity_measure_tests {
     #[test]
     fn word_occurs_three_times_count_tf_spread_and_rank_are_measured() {
         let text = "Spam filters hate spam because spam grows.";
-        let (ranked, analysis) = measured_keywords(text, &[], &[], &[]);
+        let (ranked, analysis) = measured_keywords(text, &[], &[], &[], &LexiconClasses::default());
         let spam = ranked
             .iter()
             .find(|m| m.term.eq_ignore_ascii_case("spam"))
@@ -12664,7 +12857,7 @@ mod keyword_entity_measure_tests {
     #[test]
     fn phrase_twice_with_different_capitalisation_counts_both() {
         let text = "Machine learning rocks. MACHINE LEARNING rocks.";
-        let (ranked, _) = measured_keywords(text, &[], &[], &[]);
+        let (ranked, _) = measured_keywords(text, &[], &[], &[], &LexiconClasses::default());
         let phrase = ranked
             .iter()
             .find(|m| m.term.eq_ignore_ascii_case("machine learning"))
@@ -12743,7 +12936,7 @@ mod keyword_entity_measure_tests {
     #[test]
     fn frequent_early_term_outranks_rare_late_term_by_stated_formula() {
         let text = "alpha alpha alpha beta gamma";
-        let (ranked, _) = measured_keywords(text, &[], &[], &[]);
+        let (ranked, _) = measured_keywords(text, &[], &[], &[], &LexiconClasses::default());
         let alpha = ranked.iter().find(|m| m.term == "alpha").expect("alpha candidate");
         let beta = ranked.iter().find(|m| m.term == "beta").expect("beta candidate");
         assert_eq!(alpha.count, 3);
@@ -12771,7 +12964,7 @@ mod keyword_entity_measure_tests {
     fn supplied_absent_term_is_measured_to_zero_with_reasons() {
         let text = "Ada Lovelace wrote the first algorithm.";
         let supplied = vec!["grawlix".to_string()];
-        let (ranked, analysis) = measured_keywords(text, &supplied, &[], &[]);
+        let (ranked, analysis) = measured_keywords(text, &supplied, &[], &[], &LexiconClasses::default());
         let m = ranked
             .iter()
             .find(|k| k.term == "grawlix")
@@ -12805,7 +12998,7 @@ mod keyword_entity_measure_tests {
     fn document_set_gives_df_and_natural_log_idf() {
         let text = "spam and spam";
         let documents = vec!["spam toast".to_string(), "eggs".to_string()];
-        let (ranked, _) = measured_keywords(text, &[], &[], &documents);
+        let (ranked, _) = measured_keywords(text, &[], &[], &documents, &LexiconClasses::default());
         let spam = ranked.iter().find(|m| m.term == "spam").expect("spam candidate");
         assert_eq!(spam.count, 2);
         assert_eq!(spam.df, Some(2), "the action's text + \"spam toast\"");
@@ -12889,6 +13082,7 @@ mod keyword_entity_measure_tests {
                 text: "testing tested test".to_string(),
                 candidate_terms: vec![],
                 documents: vec![],
+                language: None,
                 max_keywords: None,
             },
         };
@@ -12925,6 +13119,7 @@ mod keyword_entity_measure_tests {
                 text: "testing tested test".to_string(),
                 candidate_terms: vec![],
                 documents: vec![],
+                language: None,
                 max_keywords: Some(2),
             },
         };
@@ -12953,6 +13148,7 @@ mod keyword_entity_measure_tests {
                     text: "   ".to_string(),
                     candidate_terms: vec![],
                     documents: vec![],
+                    language: None,
                     max_keywords: None,
                 },
             })
