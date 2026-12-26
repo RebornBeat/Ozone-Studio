@@ -43,6 +43,15 @@ fn ozone_host() -> String {
     env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string())
 }
 
+/// 2026-12-25 (master prompt 0.14, W1-T item 11 = 0.13 B): has a model answered any call of this process? The vote core retries a vote whose call failed until a model
+/// answers (a failed vote is never counted as a NO), so a creation that reaches a vote with no model reachable would wait there for good. Until a model has answered, a
+/// creation-path vote is NOT asked: the candidate is taken as the rule or the caller stated it, unjudged, and that is recorded here and on the graph (`votes_not_obtained`);
+/// the judged pass can judge it later. The first model answer ends this state for the rest of the process.
+static MODEL_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// (W1-T item 11) the votes of this process taken without a verdict because no model had answered: site → how many. Read into the graph's metadata by the structural build.
+static VOTES_NOT_OBTAINED: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+
 /// Process-wide HTTP client for host calls — keep-alive connection reuse.
 /// Measured (link_metrics, 2026-09-20): a fresh Client per zsei_query call
 /// costs a TCP connect every time; the shared client removes that from the
@@ -4340,6 +4349,10 @@ impl TextModalityPipeline {
             );
         }
         let result = result?;
+        // (W1-T item 11) the first answer of a model in this process
+        if result.get("response").and_then(|r| r.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false) {
+            MODEL_ANSWERED.store(true, Ordering::Relaxed);
+        }
         if let Some(tokens) = result.get("tokens_used").and_then(|t| t.as_u64()) {
             self.llm_tokens_used.fetch_add(tokens, Ordering::Relaxed);
         }
@@ -4375,6 +4388,11 @@ impl TextModalityPipeline {
         let judged = |site: &str, question: &str| {
             let prompt = format!("{shown}\n\nQUESTION: {question} Answer YES or NO.");
             async move {
+                // (W1-T item 11 = 0.13 B) no model has answered yet: the question stays without a verdict (counted, and in the review queue) instead of waiting for one
+                if !Self::model_answered() {
+                    Self::vote_not_obtained(site, &prompt, true);
+                    return None;
+                }
                 if self.confirm_times_yes(site, prompt.clone(), strength).await { Some(true) } else if self.confirm_times_no(site, prompt, strength).await { Some(false) } else { None }
             }
         };
@@ -4503,6 +4521,45 @@ impl TextModalityPipeline {
             });
         }
         Ok(v)
+    }
+
+    /// (W1-T item 11 = 0.13 B) a vote on the CREATION path. While no model has answered in this process it is not asked (the vote core would wait for one): the candidate is
+    /// taken as stated, unjudged; the site is counted (`votes_not_obtained` on the graph) and a review row is written. From the first model answer on it is the same
+    /// strength-N vote as `confirm_times`.
+    async fn confirm_structural(&self, site: &str, prompt: String, want: bool) -> bool {
+        if !Self::model_answered() {
+            Self::vote_not_obtained(site, &prompt, want);
+            return true;
+        }
+        self.confirm_times(site, prompt, k_validation::configured_strength(), want).await
+    }
+
+    /// (W1-T item 11) `confirm_structural` for a question whose wanted answer is YES
+    async fn confirm_structural_yes(&self, site: &str, prompt: String) -> bool {
+        self.confirm_structural(site, prompt, true).await
+    }
+
+    /// (W1-T item 11) `confirm_structural` for a question whose wanted answer is NO
+    async fn confirm_structural_no(&self, site: &str, prompt: String) -> bool {
+        self.confirm_structural(site, prompt, false).await
+    }
+
+    /// (W1-T item 11) has a model answered a call of this process?
+    fn model_answered() -> bool {
+        MODEL_ANSWERED.load(Ordering::Relaxed)
+    }
+
+    /// (W1-T item 11) a vote that was not asked because no model had answered: counted per site, and written to the review queue with the whole question
+    fn vote_not_obtained(site: &str, prompt: &str, expects_yes: bool) {
+        if let Ok(mut g) = VOTES_NOT_OBTAINED.lock() {
+            g.get_or_insert_with(HashMap::new).entry(site.to_string()).and_modify(|n| *n += 1).or_insert(1);
+        }
+        catch_rejected_candidate("vote", "not_asked_no_model_answered", 0, &serde_json::json!({ "site": site, "expects": if expects_yes { "YES" } else { "NO" } }), prompt);
+    }
+
+    /// (W1-T item 11) the votes this process took without a verdict (site → count); empty when there are none
+    fn votes_not_obtained() -> HashMap<String, u64> {
+        VOTES_NOT_OBTAINED.lock().ok().and_then(|g| g.clone()).unwrap_or_default()
     }
 
     /// 2026-12-25 (W1-T T5): `site` is the vote's own site; the call is captured, labelled and sampled under it.
@@ -4773,7 +4830,7 @@ Return ONLY valid JSON with a single one-word answer:
         );
         let chunk_view = fit_chunk_to_window("sentence_order_validation.chunk", chunk_text, 20, &build);
         let prompt = build(&chunk_view);
-        self.confirm_times_yes("text_sentence_order_vote", prompt, k_validation::configured_strength()).await
+        self.confirm_structural_yes("text_sentence_order_vote", prompt).await
     }
 
     /// Correction validation: does the corrected version preserve the
@@ -4797,7 +4854,7 @@ QUESTION: Is the corrected sentence a grammatically correct version of the origi
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#
         );
-        self.confirm_times_yes("text_sentence_correction_vote", prompt, k_validation::configured_strength()).await
+        self.confirm_structural_yes("text_sentence_correction_vote", prompt).await
     }
 
     /// Duplicate backstop — invoked ONLY when the deterministic span guard is
@@ -4834,7 +4891,7 @@ Return ONLY valid JSON with a single one-word answer:
             candidate = candidate.original,
         );
         // ONE vote primitive (was a hand-rolled copy of the same 5x-NO loop): the candidate is new only if EVERY vote says NO
-        self.confirm_times_no("text_sentence_duplicate_vote", prompt, k_validation::configured_strength()).await
+        self.confirm_structural_no("text_sentence_duplicate_vote", prompt).await
     }
 
     /// The Path 2 sentence loop: extract → deterministic span guard →
@@ -4918,7 +4975,7 @@ QUESTION: Is there any sentence in this chunk after the last captured one that h
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} if an uncaptured sentence remains, {{"answer": "NO"}} if the chunk is fully captured."#,
                     );
-                    if seen.is_empty() || self.confirm_times_no("text_sentence_remaining_vote", prompt, k_validation::configured_strength()).await {
+                    if seen.is_empty() || self.confirm_structural_no("text_sentence_remaining_vote", prompt).await {
                         completed_in_order = true;
                         break;
                     }
@@ -5208,7 +5265,7 @@ Return ONLY valid JSON with a single one-word answer:
         );
         let chunk_view = fit_chunk_to_window("validate_section_event.chunk", chunk_text, 20, &build);
         let order_prompt = build(&chunk_view);
-        if !self.confirm_times_yes("text_section_order_vote", order_prompt, k_validation::configured_strength()).await {
+        if !self.confirm_structural_yes("text_section_order_vote", order_prompt).await {
             return false;
         }
 
@@ -5233,7 +5290,7 @@ Return ONLY valid JSON with a single one-word answer:
             etype = etype,
             level = level,
         );
-        self.confirm_times_yes("text_section_class_vote", class_prompt, k_validation::configured_strength()).await
+        self.confirm_structural_yes("text_section_class_vote", class_prompt).await
     }
 
     /// Apply a validated section event to the carry state and emit a
@@ -5485,7 +5542,7 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#,
         );
         let chunk_view = fit_chunk_to_window("validate_paragraph.chunk", chunk_text, 20, &build);
         let order_prompt = build(&chunk_view);
-        if !self.confirm_times_yes("text_paragraph_order_vote", order_prompt, k_validation::configured_strength()).await {
+        if !self.confirm_structural_yes("text_paragraph_order_vote", order_prompt).await {
             return false;
         }
 
@@ -5503,7 +5560,7 @@ QUESTION: Does the text above form ONE coherent paragraph — a single block dev
 
 Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
                 );
-                return self.confirm_times_yes("text_paragraph_boundary_vote", boundary_prompt, k_validation::configured_strength()).await;
+                return self.confirm_structural_yes("text_paragraph_boundary_vote", boundary_prompt).await;
             }
         }
         true
@@ -5751,7 +5808,7 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#,
         );
         let chunk_view = fit_chunk_to_window("validate_modality.chunk", chunk_text, 20, &build);
         let order_prompt = build(&chunk_view);
-        if !self.confirm_times_yes("text_modality_order_vote", order_prompt, k_validation::configured_strength()).await {
+        if !self.confirm_structural_yes("text_modality_order_vote", order_prompt).await {
             return false;
         }
 
@@ -5774,7 +5831,7 @@ QUESTION: Is the content above correctly classified as modality '{m}' (and not p
 
 Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
         );
-        self.confirm_times_yes("text_modality_class_vote", class_prompt, k_validation::configured_strength()).await
+        self.confirm_structural_yes("text_modality_class_vote", class_prompt).await
     }
 
     /// Full per-chunk modality loop (both paths). Updates the carry; returns
@@ -7309,7 +7366,7 @@ QUESTION: do these two form ONE paragraph (the boundary between them is wrong)?
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#
                 );
-                if self.confirm_times_yes("text_paragraph_join_vote", q, k_validation::configured_strength()).await {
+                if self.confirm_structural_yes("text_paragraph_join_vote", q).await {
                     let b = chunks[ci].paragraph_nodes.remove(k + 1);
                     for sn in chunks[ci].sentence_nodes.iter_mut() { if sn.paragraph_id == Some(b_id) { sn.paragraph_id = Some(a_id); } }
                     let a = &mut chunks[ci].paragraph_nodes[k];
@@ -7400,7 +7457,7 @@ QUESTION: is "{}" really a {} in this text (not a version, a reference number or
 
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#, c.text, match c.kind { "URL" => "web address", "EMAIL" => "e-mail address", "PHONE" => "telephone number", _ => "date" });
-                    if !self.confirm_times_yes("text_line_label_vote", q, k_validation::configured_strength()).await {
+                    if !self.confirm_structural_yes("text_line_label_vote", q).await {
                         catch_rejected_candidate("entity_by_pattern", "label_vote", chunks[ci].index, &serde_json::json!({ "candidate": c.text, "kind": c.kind }), &line); // (W1-T item 7) a NO is recorded
                         continue;
                     }
@@ -7474,7 +7531,7 @@ QUESTION: is "{heading}" one of the topics this text is about (not a generic str
 
 Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#, list = shown.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"));
-                if self.confirm_times_yes("text_topic_from_heading_vote", q, k_validation::configured_strength()).await {
+                if self.confirm_structural_yes("text_topic_from_heading_vote", q).await {
                     chunks[ci].topics.push(heading);
                 } else {
                     catch_rejected_candidate("topic_by_traversal", "hub_heading_vote", chunks[ci].index, &serde_json::json!({ "candidate": heading, "paragraphs": paragraphs }), shown.first().map(String::as_str).unwrap_or(""));
@@ -7626,7 +7683,7 @@ Return ONLY valid JSON with a single one-word answer:
                     b_summary = b_summary,
                     subj = subj_a,
                 );
-                if self.confirm_times_yes("text_paragraph_pool_vote", prompt, k_validation::configured_strength()).await {
+                if self.confirm_structural_yes("text_paragraph_pool_vote", prompt).await {
                     let b_take = pools.remove(i + 1);
                     pools[i].extend(b_take);
                     continue;
@@ -8224,7 +8281,7 @@ Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#,
                     cur = units[i].0
                 );
-                self.confirm_times_yes("text_paragraph_start_vote", q, k_validation::configured_strength()).await
+                self.confirm_structural_yes("text_paragraph_start_vote", q).await
             };
         }
 
@@ -8581,6 +8638,10 @@ Return ONLY valid JSON:
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             result = executor.execute(pipeline_id, input).await;
             capture::capture_zero_shot_call("text", site, &prompt_preview, &result);
+        }
+        // (W1-T item 11) the first answer of a model in this process
+        if result.as_ref().ok().and_then(|v| v.get("response")).and_then(|r| r.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false) {
+            MODEL_ANSWERED.store(true, Ordering::Relaxed);
         }
         let tokens = match &result {
             Ok(v) => v.get("tokens_used").and_then(|t| t.as_u64()).unwrap_or(0),
@@ -10463,6 +10524,11 @@ RESPOND ONLY WITH JSON."#,
                 meta.insert("pass".to_string(), serde_json::json!("structural"));
                 meta.insert("state".to_string(), serde_json::json!("Created"));
                 meta.insert("structural_note".to_string(), serde_json::json!("built without one vote; relations kept as RelatesTo under a proposed name (judged: null), and the judged-only node types (SupplementarySection, InferredConcept), wait for the judged pass"));
+                // (W1-T item 11 = 0.13 B) the creation-path votes this process could not ask because no model had answered: taken as stated, unjudged, and said here
+                let not_obtained = Self::votes_not_obtained();
+                if !not_obtained.is_empty() {
+                    meta.insert("votes_not_obtained".to_string(), serde_json::json!({ "why": "no model had answered in this process, so these votes were not asked (they would have waited for one); each candidate was taken as the rule or the caller stated it, unjudged", "by_site": not_obtained }));
+                }
                 meta
             },
             created_at: now.clone(),
