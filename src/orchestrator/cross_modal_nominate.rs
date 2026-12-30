@@ -30,6 +30,10 @@ pub(crate) struct PairEvidence {
     pub fingerprint: u64,
     /// Which nominators fired, for the log.
     pub nominators: Vec<&'static str>,
+    /// 2026-12-30 (C4): which way the `mentioned` nominator pointed, kept so a typed kind can say which graph describes which. True when graph A's running text names
+    /// something graph B states / when graph B's running text names something graph A states.
+    pub a_names_what_b_states: bool,
+    pub b_names_what_a_states: bool,
 }
 
 /// Fields that describe the graph's own bookkeeping. A value shared through one of them says nothing about the subject.
@@ -375,6 +379,7 @@ pub(crate) struct Side<'a> {
 pub(crate) fn evidence(a: &Side, b: &Side) -> PairEvidence {
     let mut text = String::new();
     let mut nominators: Vec<&'static str> = Vec::new();
+    let (mut a_names_what_b_states, mut b_names_what_a_states) = (false, false);
     for (label, side) in [("A", a), ("B", b)] {
         text.push_str(&format!(
             "GRAPH {label} ({}): {}\n  keywords: {}\n  topics: {}\n",
@@ -413,8 +418,13 @@ pub(crate) fn evidence(a: &Side, b: &Side) -> PairEvidence {
             text.push_str(&line);
             text.push('\n');
         }
-        let mut mentioned = mentions(&va, &vb, "A", "B");
-        mentioned.extend(mentions(&vb, &va, "B", "A"));
+        // `mentions(from, into, ..)`: what `from` states occurs in `into`'s running text, so `into`'s text names it. The direction is kept (C4): it decides Describes or DescribedBy.
+        let b_text_names = mentions(&va, &vb, "A", "B");
+        let a_text_names = mentions(&vb, &va, "B", "A");
+        b_names_what_a_states = !b_text_names.is_empty();
+        a_names_what_b_states = !a_text_names.is_empty();
+        let mut mentioned = b_text_names;
+        mentioned.extend(a_text_names);
         for (name, title, lines) in [
             ("mentioned", "One graph names what the other states:", mentioned),
             ("shared_source", "Both graphs state the same source file, path or hash:", sources),
@@ -458,7 +468,7 @@ pub(crate) fn evidence(a: &Side, b: &Side) -> PairEvidence {
         h ^= byte as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
-    PairEvidence { text, content, fingerprint: h, nominators }
+    PairEvidence { text, content, fingerprint: h, nominators, a_names_what_b_states, b_names_what_a_states }
 }
 
 /// The questions that decide one pair, sized to the reading window. Usually one. When the two graphs' content does not fit, one per pair of parts: the pair is
@@ -497,6 +507,98 @@ pub(crate) fn record_no(data_dir: &std::path::Path, a_mod: &str, a_id: u64, b_mo
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{row}");
     }
+}
+
+/// 2026-12-30 (C4 steps 1 and 2, docs/FIX_PLAN_AND_CODE_MODIFICATIONS_2026-12-30.md section 4): the typed kind the nominators that fired point to, read from graph A to graph B,
+/// and the questions that put it to the judge (the pair's own questions with their last sentence replaced by the typed one). The first that applies: a text that names what the
+/// other graph states (Describes when A's text names what B states, DescribedBy when B's does; both ways or neither: none); a shared port with code on exactly one side
+/// (Implements when A is code, ImplementedIn when B is); the same bounding extent or volume (DepictsSameEntity); overlapping time or the same duration (SyncedTo). Every other
+/// nominator leaves the link generic. None when nothing names a kind. The generic link is already stored when this is asked; a NO leaves it as it is.
+pub(crate) fn typed_plan(e: &PairEvidence, a_mod: &str, b_mod: &str, window_tokens: usize) -> Option<(&'static str, Vec<String>)> {
+    let has = |n: &str| e.nominators.iter().any(|x| *x == n);
+    let by_text = if has("mentioned") {
+        match (e.a_names_what_b_states, e.b_names_what_a_states) {
+            (true, false) => Some("Describes"),
+            (false, true) => Some("DescribedBy"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let by_port = if has("shared_port") {
+        match (a_mod == "code", b_mod == "code") {
+            (true, false) => Some("Implements"),
+            (false, true) => Some("ImplementedIn"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let by_extent = (has("same_extent") || has("same_volume")).then_some("DepictsSameEntity");
+    let by_time = (has("shared_time") || has("same_duration")).then_some("SyncedTo");
+    let kind = by_text.or(by_port).or(by_extent).or(by_time)?;
+    let question = match kind {
+        "Describes" => "QUESTION: does graph A describe what graph B contains (A's own text names, explains or reports on what B states), so that \"graph A describes graph B\" is true? A shared topic or a common word is not enough.",
+        "DescribedBy" => "QUESTION: does graph B describe what graph A contains (B's own text names, explains or reports on what A states), so that \"graph A is described by graph B\" is true? A shared topic or a common word is not enough.",
+        "Implements" => "QUESTION: is graph A an implementation of what graph B states (A is the code that realises it), so that \"graph A implements graph B\" is true? Sharing only a number such as a port is not enough.",
+        "ImplementedIn" => "QUESTION: is graph B an implementation of what graph A states (B is the code that realises it), so that \"graph A is implemented in graph B\" is true? Sharing only a number such as a port is not enough.",
+        "DepictsSameEntity" => "QUESTION: do graph A and graph B depict the same physical thing (the same object or the same part), so that \"they depict the same entity\" is true? Sharing only a similar size is not enough.",
+        _ => "QUESTION: do graph A and graph B record the same event or period at the same time, so that \"graph A is synchronized to graph B\" is true? A similar duration, or an overlapping clock time that is not the same event, is not enough.",
+    };
+    const GENERIC: &str = "QUESTION: are graph A and graph B about the same subject";
+    let qs: Vec<String> = questions(e, window_tokens).into_iter().filter_map(|q| q.rfind(GENERIC).map(|i| format!("{}{}", &q[..i], question))).collect();
+    if qs.is_empty() { None } else { Some((kind, qs)) }
+}
+
+/// One yes/no question through the model route, at the configured strength: true only on the configured number of consecutive YES (the pair's own question is asked the same way).
+pub(crate) async fn confirm_question(executor: &dyn super::PipelineExecutor, q: &str) -> bool {
+    use crate::shared_contracts::k_validation;
+    let policy = k_validation::ValidationPolicy { strength: k_validation::configured_strength() };
+    let q = q.to_string();
+    k_validation::confirm_consecutive_yes_with(
+        move || {
+            let input = k_validation::yes_no_input(&q);
+            async move {
+                match executor.execute(9, input).await {
+                    Ok(r) => r.get("response").and_then(|x| x.as_str()).and_then(k_validation::parse_yes_no),
+                    Err(_) => None,
+                }
+            }
+        },
+        &policy,
+    )
+    .await
+}
+
+/// A typed kind the judge did not confirm (the generic link stays), with what it saw, in the existing review store: site `cross_modal:kind`.
+pub(crate) fn record_kind_no(data_dir: &std::path::Path, a_mod: &str, a_id: u64, kind: &str, b_mod: &str, b_id: u64, prompt: &str) {
+    use std::io::Write;
+    let raw = serde_json::json!({ "proposed": format!("{a_mod} graph {a_id} -{kind}-> {b_mod} graph {b_id}"), "evidence": prompt }).to_string();
+    let row = serde_json::json!({ "ts": chrono::Utc::now().to_rfc3339(), "site": "cross_modal:kind", "attempt": 0, "kind": "unconfirmed_proposal", "raw_chars": raw.chars().count(), "raw": raw, "status": "caught_for_review" });
+    let path = data_dir.join("model_calls").join("confetti_catch.jsonl");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{row}");
+    }
+}
+
+/// Whether container `a` already holds the typed relation `kind` to `b`: a link that is typed already is not put to the judge again.
+pub(crate) async fn typed_link_exists(store: &dyn super::StoreAccess, a: u64, b: u64, kind: &str) -> bool {
+    match store.get_container(a).await {
+        Ok(Some(c)) => related_with(&c, b, kind) && kind != "RelatedTo",
+        _ => false,
+    }
+}
+
+/// The typed relation container `c` holds toward `other`, when it holds one (a name of `CROSS_MODAL_KINDS`): what the node links carry (C4 step 3).
+pub(crate) fn typed_kind_between(c: &Value, other: u64) -> Option<&'static str> {
+    let rels = c["local_state"]["context"]["relationships"].as_array()?;
+    rels.iter().filter(|r| r["target_id"].as_u64() == Some(other)).find_map(|r| {
+        let t = r["relation_type"].as_str()?;
+        CROSS_MODAL_KINDS.iter().map(|(k, _)| *k).find(|k| *k == t)
+    })
 }
 
 /// Cross-modal step C: a confirmed link is stored on BOTH containers, whatever the two modalities' own handlers did (some write one side,
@@ -644,8 +746,8 @@ pub(crate) async fn link_project_graphs(store: &dyn super::StoreAccess, executor
         let fingerprint = found.fingerprint.to_string();
         let asked = prior.as_ref().map_or(false, |p| p["fingerprint"].as_str() == Some(fingerprint.as_str()));
         let mut yes = prior.as_ref().and_then(|p| p["yes"].as_bool()).unwrap_or(false);
+        let window = std::env::var("OZONE_CROSS_MODAL_WINDOW_TOKENS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
         if !asked && !yes {
-            let window = std::env::var("OZONE_CROSS_MODAL_WINDOW_TOKENS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
             let asked_in = questions(&found, window);
             let mut prompt = String::new();
             for q in &asked_in {
@@ -691,6 +793,28 @@ pub(crate) async fn link_project_graphs(store: &dyn super::StoreAccess, executor
             match ensure_link(store, *a_id, *b_id, "ZeroShot", None).await {
                 Ok(_) => {
                     linked = true;
+                    // 2026-12-30 (C4 steps 1 and 2): the typed question, asked once the generic link is stored and BEFORE the pair is queued for node links, so that they can carry the kind.
+                    // A NO leaves the generic link as it is and is kept for review (site `cross_modal:kind`).
+                    if let Some((kind, qs)) = typed_plan(&found, a_mod, b_mod, window) {
+                        if !typed_link_exists(store, *a_id, *b_id, kind).await {
+                            let (mut confirmed, mut shown) = (false, String::new());
+                            for q in qs {
+                                confirmed = confirm_question(executor, &q).await;
+                                shown = q;
+                                if confirmed {
+                                    break;
+                                }
+                            }
+                            if confirmed {
+                                match ensure_link(store, *a_id, *b_id, "ZeroShot", Some(kind)).await {
+                                    Ok(_) => tracing::info!(a_id, b_id, kind, "cross-modal link: the typed kind was confirmed and stored"),
+                                    Err(e) => tracing::warn!(a_id, b_id, kind, error = %e, "cross-modal typed link confirmed but not stored; the generic link stands"),
+                                }
+                            } else {
+                                record_kind_no(data_dir, a_mod, *a_id, kind, b_mod, *b_id, &shown);
+                            }
+                        }
+                    }
                     super::cross_modal_nodes::request_pair(data_dir, *a_id, *b_id);
                 }
                 Err(e) => tracing::warn!(a_id, b_id, error = %e, "cross-modal link confirmed but not stored; retried on the next pass"),
@@ -820,6 +944,64 @@ mod tests {
         let after = evidence(&side(1, "audio", &a1, None), &side(2, "video", &b1, None));
         assert!(after.nominators.contains(&"shared_neighbour"));
         assert_ne!(before.fingerprint, after.fingerprint);
+    }
+
+    /// 2026-12-30 (C4): the typed kind follows which graph's own text names what the other states, and its question replaces the pair's own last sentence.
+    #[test]
+    fn the_typed_kind_follows_which_graphs_text_names_what_the_other_states() {
+        let (a, b) = (container("paper", &[], &[]), container("p", &[], &[]));
+        let text = json!({"nodes": [{"content": "Binding of oxygen to P69905 is cooperative."}]});
+        let protein = json!({"nodes": [{"accession": "P69905"}]});
+        // graph A (text) names what graph B (proteomics) states: A describes B
+        let e = evidence(&side(1, "text", &a, Some(&text)), &side(2, "proteomics", &b, Some(&protein)));
+        assert!(e.a_names_what_b_states && !e.b_names_what_a_states);
+        let (kind, qs) = typed_plan(&e, "text", "proteomics", 0).expect("a typed kind");
+        assert_eq!(kind, "Describes");
+        assert!(!qs.is_empty() && qs.iter().all(|q| q.contains("graph A describes graph B") && !q.contains("about the same subject")), "the typed question replaces the generic one");
+        assert!(qs.iter().all(|q| q.contains("WHAT GRAPH A CONTAINS") && q.contains("WHAT GRAPH B CONTAINS")), "the evidence and both graphs' content stay in front of the judge");
+        // the same pair the other way round: graph A is described by graph B
+        let e = evidence(&side(1, "proteomics", &b, Some(&protein)), &side(2, "text", &a, Some(&text)));
+        assert!(!e.a_names_what_b_states && e.b_names_what_a_states);
+        assert_eq!(typed_plan(&e, "proteomics", "text", 0).expect("a typed kind").0, "DescribedBy");
+    }
+
+    /// 2026-12-30 (C4): a shared port is an implementation only with code on exactly one side; a pair no nominator types stays generic.
+    #[test]
+    fn a_shared_port_types_only_with_code_on_one_side_and_nothing_else_is_typed() {
+        let (a, b) = (container("svc", &[], &[]), container("net", &[], &[]));
+        let (ga, gb) = (json!({"port": 8080}), json!({"port": 8080}));
+        let e = evidence(&side(1, "code", &a, Some(&ga)), &side(2, "network", &b, Some(&gb)));
+        assert!(e.nominators.contains(&"shared_port"));
+        assert_eq!(typed_plan(&e, "code", "network", 0).map(|p| p.0), Some("Implements"));
+        assert_eq!(typed_plan(&e, "network", "code", 0).map(|p| p.0), Some("ImplementedIn"));
+        assert_eq!(typed_plan(&e, "cad", "network", 0).map(|p| p.0), None, "no code on either side");
+        assert_eq!(typed_plan(&e, "code", "code", 0).map(|p| p.0), None, "code on both sides");
+        let plain = evidence(&side(1, "image", &a, None), &side(2, "cad", &b, None));
+        assert!(typed_plan(&plain, "image", "cad", 0).is_none());
+    }
+
+    /// 2026-12-30 (C4): the same extent is the same entity, overlapping time is synchronized; both are read from the stated values.
+    #[test]
+    fn the_same_extent_and_overlapping_time_name_their_kinds() {
+        let (a, b) = (container("part", &[], &[]), container("scan", &[], &[]));
+        let (cad, mesh) = (json!({"dimensions": [120.0, 40.0, 80.0]}), json!({"dimensions": [40.2, 80.0, 119.5]}));
+        let e = evidence(&side(1, "cad", &a, Some(&cad)), &side(2, "3d", &b, Some(&mesh)));
+        assert_eq!(typed_plan(&e, "cad", "3d", 0).map(|p| p.0), Some("DepictsSameEntity"));
+        let (ga, gb) = (json!({"nodes": [{"recorded_at": "2026-01-01T10:00:00Z"}, {"recorded_at": "2026-01-01T12:00:00Z"}]}), json!({"nodes": [{"start_time": "2026-01-01T11:00:00Z"}]}));
+        let e = evidence(&side(1, "audio", &a, Some(&ga)), &side(2, "video", &b, Some(&gb)));
+        assert!(e.nominators.contains(&"shared_time"));
+        assert_eq!(typed_plan(&e, "audio", "video", 0).map(|p| p.0), Some("SyncedTo"));
+    }
+
+    /// 2026-12-30 (C4 step 3): the typed relation a container holds toward another is read back by name; a generic edge is not one.
+    #[test]
+    fn a_container_reports_the_typed_kind_it_holds_toward_another() {
+        let c = json!({"local_state": {"context": {"relationships": [
+            {"target_id": 5, "relation_type": "RelatedTo"}, {"target_id": 5, "relation_type": "Describes"}, {"target_id": 6, "relation_type": "RelatedTo"}]}}});
+        assert_eq!(typed_kind_between(&c, 5), Some("Describes"));
+        assert_eq!(typed_kind_between(&c, 6), None, "only a generic edge");
+        assert_eq!(typed_kind_between(&c, 7), None);
+        assert_eq!(typed_kind_between(&json!({}), 5), None);
     }
 }
 

@@ -495,7 +495,7 @@ impl PromptOrchestrator {
 
     /// Step C for a pair the judge confirmed: each side's typed link where its modality has a handler, then the edge on both containers, then the pair is queued for node-to-node linking. True when a link was made.
     /// The pair is marked done for this walk only once the edge is stored.
-    async fn store_confirmed_link(&self, state: &mut OrchestrationState, key: (u64, u64, u8), actions: Vec<(u64, serde_json::Value)>) -> bool {
+    async fn store_confirmed_link(&self, state: &mut OrchestrationState, key: (u64, u64, u8), mods: (String, String), actions: Vec<(u64, serde_json::Value)>) -> bool {
         let mut made = false;
         for (pipeline, input) in actions {
             match self.executor.execute(pipeline, input).await {
@@ -506,6 +506,8 @@ impl PromptOrchestrator {
         match super::cross_modal_nominate::ensure_link(&*self.store, key.0, key.1, "ZeroShot", None).await {
             Ok(added) => {
                 state.cross_modal_linked.insert(key);
+                // 2026-12-30 (C4 steps 1 and 2): the typed question, before the pair is queued for node links so that they can carry the kind (`mods` are the modalities of `key.0` and `key.1`)
+                self.typed_link_step(state, key.0, &mods.0, key.1, &mods.1).await;
                 super::cross_modal_nodes::request_pair(std::path::Path::new(&self.data_dir), key.0, key.1);
                 made || added
             }
@@ -513,6 +515,36 @@ impl PromptOrchestrator {
                 tracing::warn!(a = key.0, b = key.1, error = %e, "cross-modal link confirmed but not stored; retried on the next pass");
                 made
             }
+        }
+    }
+
+    /// 2026-12-30 (C4 steps 1 and 2, docs/FIX_PLAN_AND_CODE_MODIFICATIONS_2026-12-30.md section 4): the typed question for a pair whose generic link is stored. Graph A is the lower id,
+    /// as in `cross_modal_pair_confirmed`. The nominators that fired name the kind (or none), the judge is asked at the configured strength with the pair's own evidence, and a YES writes
+    /// the kind on both containers beside the generic edge; a NO leaves the generic link as it is and is kept for review (site `cross_modal:kind`). A pair whose container already holds
+    /// the typed relation is not asked again.
+    async fn typed_link_step(&self, state: &mut OrchestrationState, a_id: u64, a_mod: &str, b_id: u64, b_mod: &str) {
+        use super::cross_modal_nominate::{ensure_link, gather, record_kind_no, typed_link_exists, typed_plan};
+        let data_dir = std::path::PathBuf::from(&self.data_dir);
+        let Some(found) = gather(&*self.store, &data_dir, a_mod, a_id, b_mod, b_id).await else { return };
+        let Some((kind, qs)) = typed_plan(&found, a_mod, b_mod, state.model_context_limit as usize) else { return };
+        if typed_link_exists(&*self.store, a_id, b_id, kind).await {
+            return;
+        }
+        let (mut confirmed, mut shown) = (false, String::new());
+        for q in qs {
+            confirmed = self.confirm_yes_no_orch(state, q.clone(), crate::shared_contracts::k_validation::configured_strength()).await;
+            shown = q;
+            if confirmed {
+                break;
+            }
+        }
+        if confirmed {
+            match ensure_link(&*self.store, a_id, b_id, "ZeroShot", Some(kind)).await {
+                Ok(_) => tracing::info!(a_id, b_id, kind, "cross-modal link: the typed kind was confirmed and stored"),
+                Err(e) => tracing::warn!(a_id, b_id, kind, error = %e, "cross-modal typed link confirmed but not stored; the generic link stands"),
+            }
+        } else {
+            record_kind_no(&data_dir, a_mod, a_id, kind, b_mod, b_id, &shown);
         }
     }
 
@@ -574,7 +606,8 @@ impl PromptOrchestrator {
                     actions.push((self.modality_name_to_pipeline_id(src), input));
                 }
             }
-            if self.store_confirmed_link(state, key, actions).await {
+            let mods = if a_gid <= b_gid { (a_mod.clone(), b_mod.clone()) } else { (b_mod.clone(), a_mod.clone()) };
+            if self.store_confirmed_link(state, key, mods, actions).await {
                 new_edges += 1;
                 for id in [a_gid, b_gid] {
                     if let Some(gs) = state.graph_states.get_mut(&id) {
