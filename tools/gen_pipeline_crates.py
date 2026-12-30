@@ -45,6 +45,7 @@ DEP_TABLE = {
     "zip": 'zip = { version = "2", default-features = false, features = ["deflate"] }',
     "syn": 'syn = { version = "2", features = ["full", "visit"] }',
     "proc_macro2": 'proc-macro2 = { version = "1", features = ["span-locations"] }',
+    "quote": 'quote = "1"',   # 2026-12-30: code/rustsyn.rs (hand-added to modalities/code/Cargo.toml, like syn and proc-macro2 above; the scan finds no other crate using it)
     "sha2": 'sha2 = "0.10"',   # consciousness_integrity (hand-added before; regeneration would have dropped it)
     "ed25519_dalek": 'ed25519-dalek = { version = "2.1", features = ["rand_core"] }',   # general/auth (same)
     "symphonia": 'symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4", "alac", "adpcm", "aiff", "mkv", "caf"] }',   # shared/acoustics.rs decode (audio, sound, spss)
