@@ -4,6 +4,15 @@
 
 Evidence for every item is in `FINAL_REVIEW_2026-12-30.md` (section 4 table, same ids). Reviews it rests on: `HOOKS_RS_RETIREMENT_REVIEW_2026-12-30.md`, `NOTHING_DROPPED_REVIEW_2026-12-30.md`, `BUILD_ERRORS_ORIGINS_AND_TRANSCRIPT_INSIGHTS_2026-12-30.md`.
 
+## 0. Update of 2026-12-30 (10:20Z): the operator's comments on this plan, and the first start attempt at 10:07Z
+Read from the machine; nothing was run, no file outside `docs/` and the shared context was written.
+* **R1 is done, by the operator's own build.** `target/release/ozone-studio` is 200,533,248 bytes, written 02:26:51 local (06:26:51Z); the 12-15 host it replaced was 196,179,256 bytes (a copy is kept in `target/backups_20261230`). The last commit under `src/` or the manifests is `3e101e8d` (00:46:55 local), so this binary is the tree as committed: the approved first-compile fixes are in; **R2, C1, C4 and C13 are not**. It carries the post-12-15 code (the enrichment worker's, the stage-4b, the ledger and the call-graph log lines are each in the binary once).
+* **The first start failed on the ports, not on the code.** At 10:07:11Z the new binary ended with `Failed to bind: Address already in use (os error 98)`: the old host (pid 275475, up since 01:20Z) still holds 127.0.0.1:50051 and 127.0.0.1:9090 (the P2P listener failed on 9090 the same way). In its ~5 s the new process started one Prompt pipeline (`exec:3878d324`); no process of it remained at 10:10Z, and every sync line it printed reads "unchanged" or "0 new". The old host is still working (two text pipelines have run 8.8 h, prompt calls are running): stopping it pauses those walks, which resume at the restart.
+* **The live pipelines are all old.** Of the 22 pipelines that have an `EnrichGraph` (3D, BCI, biology, CAD, chemistry, code, depth, dna, electromagnetic, geospatial, haptic, hyperspectral, IMU, kinematics, math, network, proteomics, radar, sonar, sound, text, thermal) the **staged** build contains the action in 22 of 22 and the **live** build in 0 of 22 (live `text` is 12-15 12:30, 12,235,424 bytes; staged 13,457,608). The new host asks text for a structural graph and queues a judged pass; the live text pipeline cannot parse that pass. **R3 therefore comes before the first start of the new host, with the old host stopped first.**
+* **The judged-pass worker has no pause after a failed attempt (new, C13, section 3.7).** With the old pipelines every queued text pass would fail at once and be asked again with nothing between.
+* **The unreadable ledger row in the start log is old and harmless.** `model_ledger.jsonl` (45,806,566 bytes, 15,008 lines): line 2866 is 2,360 bytes of which 1,246 are NUL bytes (a torn write); the rows either side date from 2026-10-26 (late morning). The host skips it with a warning at every start. The "dns error: task was cancelled" lines in the log match the new process shutting down after the bind error (its tasks were cancelled; read from the timestamps, not seen), not a network fault.
+* **Decided in this update** (the operator left C6 and C7 to me; C2 and C1 are the operator's words): C2 is to be **built** (section 4b); C6 leave dropped; C7 leave; C1 is the **last host edit before the one build, in its own commit**; C13 is new and awaits the operator's word.
+
 ## 1. What ZCode was working on, and how this plan meets it
 ZCode's shared-context notes stop at 2026-12-13; everything after is in its commits and the master prompt (0.14 and the W lists). Its last session ended 2026-12-26 13:18Z; its last work (12:51Z) was **reading dna's analysis actions before editing them**: `Annotate`, `PredictStructure` and `FindVariants` are end-state refusals; `TranslateFrame` refuses code tables 4 and 11 that the crate's own `genbank::translate` has; `FindMotifs`' hits and `AnalyzeSequence`'s ORFs are rule-derived claims no judge sees; it was about to check whether proteomics has a structure predictor to port by hand. Nothing of that was edited (the tree was clean). The list ZCode left (`MASTER_PROMPT_2026-12-15.md` lines 452-474, 0.14):
 * **W1.3e** (the judge's breadth, crate by crate, **in progress**): done for chemistry (analysis actions), text, code, math; **owed**: chemistry's `molparse.rs`, `smarts.rs`, `crippen.rs`; **dna's analysis actions (where it stopped)**; hyperspectral and sound analysis actions; every template crate's nominations; kinematics; BCI and EEG last (the operator decided `tools/cerebrix-mcp` is the BCI route).
@@ -18,23 +27,24 @@ Ids are those of `FINAL_REVIEW_2026-12-30.md` section 4. "Code" points to sectio
 
 | Id | Modification | Code or command |
 |---|---|---|
-| **R1** | Give the host build room. Close Firefox (it holds at least 1.3 GB) or stop the old host; then run the host build with the cap raised: `OZONE_BUILD_NEED_MB=4800 OZONE_BUILD_MAX_MB=5200 tools/build_guarded.sh . build --release --offline --locked` (the guard's own knobs; swap stays off for the build; the build scope is first in line for the kernel's OOM killer; a disk and memory watchdog stops it at 1,200 MB disk or 400 MB memory). It took 24 min on 12-01. The cap is the operator's to raise. | command |
+| **R1** | **Status: done by the operator's own build (section 0). A second host build is needed only if R2, C1, C4, C13, C9 or F2 are to be in the first run.** Give that build room. Close Firefox (it holds at least 1.3 GB) or stop the old host; then run the host build with the cap raised: `OZONE_BUILD_NEED_MB=4800 OZONE_BUILD_MAX_MB=5200 tools/build_guarded.sh . build --release --offline --locked` (the guard's own knobs; swap stays off for the build; the build scope is first in line for the kernel's OOM killer; a disk and memory watchdog stops it at 1,200 MB disk or 400 MB memory). It took 24 min on 12-01. The cap is the operator's to raise. | command |
 | **R2** | Send both keys in the two stage-4b hook payloads. | 3.1 |
-| **R3** | After R1 succeeds and only then: for each of the 60 names, `install -m 755 target/pipelines_stage/release/NAME target/pipelines/release/NAME.tmp && mv -f target/pipelines/release/NAME.tmp target/pipelines/release/NAME` (atomic renames; the backups of the old host binary and the live pipelines are in `target/backups_20261230`). | command |
+| **R3** | After R1 succeeds and only then, **last of all and before the first start of the new host, with the old host stopped first (section 0: the live pipelines are all old)**: for each of the 60 names, `install -m 755 target/pipelines_stage/release/NAME target/pipelines/release/NAME.tmp && mv -f target/pipelines/release/NAME.tmp target/pipelines/release/NAME` (atomic renames; the backups of the old host binary and the live pipelines are in `target/backups_20261230`). | command |
 | **R4** | Restart the host. The operator's. | none |
-| **R5** | Watch list for the first run: re-expansion (too many or too few appended steps); math nominations n(n-1) with the judge on; `proof_technique` `Unknown`; the host logs "semantic hook did not enrich" (with the pipeline's own error) and `graph_enrichment` logs "judged pass done" or "did not run; it stays queued"; compare a graph's judged fields after the worker's pass. | none |
-| **C1** | The two-pass host half for the 22: constant, forced clause, file-reader flags, geospatial's `GeocodeReferences`, a blueprint step may not run `EnrichGraph`, tests. Still to be read and written one at a time (W1.3c's remaining sub-items, **not coded here**): the host's own `graph_states` entry becoming `SemanticEnriched` when a judged pass is written; what the host does on `/orchestration/node-event` (the crates' guard sits inside the spawned task); Finding 13 (the host reads no `save_error`; the worker records `result: null`; a merge report reaches no walk); Finding 14 for the 20 template crates (return the stored graph after the merge). | 3.2 |
-| **C2** | Optional. Today a "not built" hook answer from seven modalities logs a warning each walk. Either leave it (nothing dropped, the signal stays), or log it at `info` under its own words. **Not at `debug`**: that would hide a signal. Alternative that changes no host code: wire the seven crates' arms to the validated inference (chemistry, dna and math already have it in their graph build). | 3.1 (second block) |
-| **C3** | Fire a check when a cross-modal edge becomes complete: resolve the per-crate placeholder (self-loop edge, `pending_link:<type>:no-target-node` keyword, or `CrossModalRef` node) to the real target node after a node link is confirmed. Design in 4. | design |
+| **R5** | Watch list for the first run: re-expansion (too many or too few appended steps); math nominations n(n-1) with the judge on; `proof_technique` `Unknown`; the host logs "semantic hook did not enrich" (with the pipeline's own error) and `graph_enrichment` logs "judged pass done" or "did not run; it stays queued"; compare a graph's judged fields after the worker's pass; **how fast `graph_enrichment` asks again for a pass that fails at once (C13: today it does not pause)**, and the size of the row files in `<data>/graph_enrichment/` and of the log. These log lines and the stage-4b hook call are already in the new binary: the watch list is about code that exists and has never run. | none |
+| **C1** | The two-pass host half for the 22 (**the last host edit before the one build, in its own commit, so a first-run fault is isolated; the operator's order**): constant, forced clause, file-reader flags, geospatial's `GeocodeReferences`, a blueprint step may not run `EnrichGraph`, tests. Still to be read and written one at a time (W1.3c's remaining sub-items, **not coded here**): the host's own `graph_states` entry becoming `SemanticEnriched` when a judged pass is written; what the host does on `/orchestration/node-event` (the crates' guard sits inside the spawned task); Finding 13 (the host reads no `save_error`; the worker records `result: null`; a merge report reaches no walk); Finding 14 for the 20 template crates (return the stored graph after the merge). | 3.2 |
+| **C2** | **Build the seven hook arms** (image 102, audio 103, video 104, math 105, chemistry 106, dna 107, EEG 108): the operator's ruling of 2026-12-30, "it says not built because we need to build it". The earlier options (leave the warning, or log it at `info`) are **withdrawn**. What "built" is, crate by crate, the order, and the history (ZCode planned it on 2026-12-12 07:54Z; the 12-13 edit did the 18 typed crates and not these; since then they appear only in inventories of refusals, never as a build item): section 4b. Pipeline-only: no host rebuild. | 4b |
+| **C3** | Fire a check when a cross-modal edge becomes complete: resolve the per-crate placeholder (self-loop edge, `pending_link:<type>:no-target-node` keyword, or `CrossModalRef` node) to the real target node after a node link is confirmed. **With C4 this is what replaces `OnEdgeCompletion`** (the vote before the write already replaces its "verify"; this is its missing trigger; table in 4a). Design in 4. | design |
 | **C4** | Keep the link's kind. Substrate in 3.4 (seven `RelationType` variants, classifier names, `ensure_link` with a kind and its inverse); the choice of the kind and the node-level kind in 4. | 3.4, 4 |
 | **C5** | **No code change recommended.** Extending the shared `ZSEI_RELATIONS` with `Supports` (or `Extends`, `Specializes`, `Generalizes`) would let the validator accept a name that 19 of the 20 validating crates' resolvers cannot place: only 3D's resolver has a `"Supports" =>` arm. Each modality that needs one adds it to its own resolver and edge enum, read in its own code. | decision |
-| **C6** | `semantic_role`: decide. Leave dropped (free text, no evidence, no yes/no), or carry as a per-node label that a strength-N vote confirms, written beside the node (a judged field, as `grammar_type` is in text). | decision |
-| **C7** | Relation inference for chosen node pairs: add a pair-list action beside the whole-graph hook (as code's `NominateAndJudge` does), in the crates that want it. | decision |
+| **C6** | `semantic_role`: **decided 2026-12-30 (the operator left it to me): leave dropped, nothing added.** No reader exists: in `src/` only the legacy `hooks.rs` names it, and `keyword_settle.rs:91` lists node `annotations` among the fields it skips. The seven gen-1 crates already carry a node slot `annotations: Vec<SemanticAnnotation { annotation_type, value, source }>` (no confidence field) and no code in them pushes to it. A free-text label with no vote is what the doctrine rejects. What the operator meant by it, the relation name and link type, is carried by **C4**: step 3 writes the link's `kind` beside the node link. **Revisit** only when a traversal or the typed question needs a node role: then write it into that slot after a strength-N vote, `source` naming the judge site. | decided |
+| **C7** | Relation inference for chosen node pairs: **decided 2026-12-30 (left to me): leave, no pair-list action.** It has no caller (`hooks.rs` took pairs; nothing ever passed any). The host already judges pairs where they cross graphs (`cross_modal_nominate.rs::link_project_graphs`, `cross_modal_nodes.rs::link_pair`), and inside one graph the established design is the whole graph in reading-window windows with a vote per proposal (the 17 templates, chemistry, dna, math; the seven in 4b). Code's `NominateAndJudge` stays code's own. **Revisit** only if the first run shows a crate's windows too heavy (R5): then add a no-model pair nominator in the host, as the cross-modal nominators are, not a new action in every crate. | decided |
 | **C8** | `hooks.rs` stays legacy and unwired; add the legacy note at its head (a comment, no code). | 3.6 |
 | **C9** | Optional. `judge` on biology's `Analyze` and `111` in the host's `Analyze` list. | 3.3 |
-| **C10** | The three `?` edits stay (decided). Reviewed: `NOTHING_DROPPED_REVIEW` 2.4. | none |
+| **C10** | The three `?` edits stay (decided). Reviewed: `NOTHING_DROPPED_REVIEW` 2.4. What they are, whether the second pass is "built", and why they have not run: section 4c. | none |
 | **C11** | Test code: `cargo check --release --offline --locked --tests` for each crate and the host. The host's test code already compiles (0 errors, in the scratch copy with the edits of section 3). The 60 crates' test code has not been compiled. Then the tests themselves, which the operator has put after the fixes. | command |
 | **C12** | None. | none |
+| **C13** | **The judged-pass worker has no pause after a failed attempt** (new, found 2026-12-30 reading `graph_enrichment.rs` for C1; **not yet decided by the operator**). `run_one` (113-149) notes the failed attempt and returns; `spawn_worker` (152-162) loops straight back to `next_row`, which returns the same row when it is the only one or all of them fail; the file has no `sleep`, backoff or delay. A pass that fails at once (the live pipelines, which cannot parse `EnrichGraph`; a kept input that is missing) is asked again with nothing between: a pipeline start, a rewrite of the row file with a longer attempts list, a warning line, again. How fast that is has not been measured (read from code). The two cross-modal lanes beside it do pause: `graph_on_link.rs` 536-545, operator 2026-11-11 "NO SKIP": retried until it succeeds, after a growing delay (5 s doubling, held at 60 s), the row kept, one failing file never blocking the others. Proposed: the same delay, written into the row as `not_before`. Host edit: it goes into the same build as R2 and C1. | 3.7 |
 | **H1** | Disk (4.8 GB free): `target/judge_probe` 515 MB, `target/fixplan` (small), staging 2.3 GB, backups 529 MB, logs 289 MB, `host.log` 62 MB: delete or rotate only on the operator's word. | operator |
 | **H2** | Push when told: `git push` of the commits ahead of origin. | operator |
 | **H3** | `CHECKLIST.md` entry written (2026-12-30); the edited-not-compiled register's rows for today's edits (W12) are still to write. | docs |
@@ -59,7 +69,7 @@ Two places build the hook payload (the text graph at about line 357, every other
                                                     "hook_type": "OnInferRelationships",
                                                     "hook": "OnInferRelationships"
 ```
-**C2 (optional; leave the warning if in doubt).** A "not built" answer logged under its own words, at `info` (visible), not `debug`:
+**C2's earlier log option: WITHDRAWN on 2026-12-30** (the operator: the seven are to be built, not logged; section 4b). Kept below only as the record of what was considered; **not to be applied**. It logged a "not built" answer under its own words, at `info` (visible), not `debug`:
 ```rust
 // add above `pub(crate) fn pipeline_id_for_modality`
 /// 2026-12-30: whether a hook answer says, in the pipeline's own words, that no semantic-hook processing is built for its modality (audio, chemistry, dna, eeg, image, math and
@@ -216,6 +226,80 @@ Above `use std::collections::HashMap;` add a comment block (no code):
 // (docs/MASTER_PROMPT_2026-12-15.md, "Retire the free-list hook"); the ledger of what it did and what replaced it: docs/HOOKS_RS_RETIREMENT_REVIEW_2026-12-30.md.
 ```
 
+### 3.7 C13: `src/orchestrator/graph_enrichment.rs`, a pause after a failed attempt (**written, not compile-checked**: the host check needs the memory the machine does not have while the old host runs; it is the first thing to check once it does)
+The same delay as the cross-modal lanes (`graph_on_link.rs` 536-545): 5 s, doubling, held at 60 s. The wait is written into the row (`not_before`), so it survives a restart and one failing row never holds the others. The module doc's "goes behind the others" gains "and waits".
+```rust
+// new, below `now_secs()`
+/// 2026-12-30 (C13): how long a pass that failed waits before it is asked for again: 5 s doubling, held at 60 s, the growing delay the cross-modal lanes use
+/// (`graph_on_link.rs`, operator 2026-11-11 "NO SKIP": retried until it succeeds, never dropped). `failed` is the number of failed attempts so far.
+fn retry_delay_secs(failed: usize) -> u64 {
+    (5u64.saturating_mul(1u64 << failed.saturating_sub(1).min(4))).min(60)
+}
+
+// in `next_row`, after the `let row = match serde_json::from_str::<Value>(&text) { ... };` and before `let asked = ...`
+        // 2026-12-30 (C13): a pass that failed waits until its `not_before`; its file stays, so the wait survives a restart
+        if row["not_before"].as_u64().unwrap_or(0) > now_secs() {
+            continue;
+        }
+
+// new, below `next_row`
+/// 2026-12-30 (C13): when nothing is due, the soonest time a waiting pass is (a file that cannot be read or parsed is ignored here, as `next_row` leaves it).
+fn earliest_wait(data_dir: &Path) -> Option<u64> {
+    std::fs::read_dir(queue_dir(data_dir)).into_iter().flatten().flatten()
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter_map(|r| r["not_before"].as_u64())
+        .min()
+}
+```
+```rust
+// in `run_one`, the `Err(reason)` branch: after the attempt is pushed, before `write_whole`
+            let failed = row["attempts"].as_array().map(|a| a.len()).unwrap_or(1);
+            let wait = retry_delay_secs(failed);
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert("not_before".to_string(), json!(now_secs() + wait));
+            }
+// and the warning that follows gains the field `retry_in_s = wait,` before its message
+
+// `spawn_worker`, the loop body
+            match next_row(&data_dir) {
+                Some((path, row)) => run_one(&*executor, &data_dir, &path, row).await,
+                None => match earliest_wait(&data_dir) {
+                    // nothing is due: sleep until the soonest waiting pass is, or until a new pass is queued
+                    Some(at) => {
+                        let secs = at.saturating_sub(now_secs()).max(1);
+                        tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs(secs)) => {}, _ = wake().notified() => {} }
+                    }
+                    None => wake().notified().await,
+                },
+            }
+```
+Two tests in `mod tests`:
+```rust
+    #[test]
+    fn the_delay_grows_from_five_seconds_and_is_held_at_sixty() {
+        assert_eq!((1..=7).map(retry_delay_secs).collect::<Vec<u64>>(), vec![5, 10, 20, 40, 60, 60, 60]);
+    }
+
+    #[test]
+    fn a_failed_pass_waits_for_its_time_and_is_then_taken_again() {
+        let dir = temp_dir("waits");
+        request(&dir, 100, 5);
+        let path = row_path(&dir, 100, 5);
+        let mut row: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        row["not_before"] = json!(now_secs() + 30);
+        std::fs::write(&path, row.to_string()).unwrap();
+        assert!(next_row(&dir).is_none(), "a pass that must wait is not taken");
+        assert!(earliest_wait(&dir).unwrap() >= now_secs() + 29);
+        row["not_before"] = json!(now_secs().saturating_sub(1));
+        std::fs::write(&path, row.to_string()).unwrap();
+        assert!(next_row(&dir).is_some(), "when its time has come it is taken again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+```
+Nothing is dropped: a failing row is never removed, only asked for later; the two existing ordering tests set `attempts` and no `not_before`, so they are unchanged.
+
 ## 4. Design for the parts that are not coded: keeping the type, and completing an edge
 **Why the typed write (step C) matters, from the code.** The container's relation type is a closed enum (`RelationType`) and its `Relation` struct has no other field to hold a kind (an extra JSON field is stripped on the next round trip, a bug the code records for `graph_hops`); the confirmed link wrote `RelatedTo`. `RelatedTo` is classed **Similarity** by `graph_fanout::classify` (weight 0.7; 0.8 in `span_out::relation_weight`), where a typed cross-modal name is **CrossModal** (0.85) and is listed by the digest as a link to another modality. So a judged link between a CAD part and a sentence was packed into context as "similar", and `-RelatedTo->` told a reading model nothing about what the link was. Step D of the plan (traversal across modalities: "which frames show this object, which sound plays then") needs the kind. And the spec's own names (`ImplementedIn`, `SyncedTo`) would have been classed Flow ("Implement", "Sync" prefixes) until the classifier names above.
 **The chain, as the cross-modal doc designed it:** A, nominators from stated evidence (no model); B, the judge's yes/no on the real content; C, a typed edge on both containers and the placeholder resolved to the target node (its property keeps the stated evidence); D, traversal. Built today: A and B (`cross_modal_nominate.rs`, `cross_modal_nodes.rs`), and C as a generic write. 3.4 is the substrate for C.
@@ -234,11 +318,53 @@ Above `use std::collections::HashMap;` add a comment block (no code):
 4. **Resolve the placeholder (this is the edge completion):** when a node link is stored, look in the source graph's file for a placeholder on that node (a self-loop edge of a cross-modal class, a `pending_link:<type>:no-target-node` keyword, or a `CrossModalRef` node) whose type's target modality is the other graph's modality; write that type name as the row's `kind` and mark the row resolved. The link store is the resolution layer (the master prompt says the node links are "the natural source"); no crate's graph file is edited. The typed container write is a `ZSEI::query` write, so the ripple (`graph_events`) fires on it: that is the trigger `OnEdgeCompletion` was meant to have, now carrying the verification that came before it.
 5. **Register** one judge call site per typed question (`ZERO_SHOT_CALL_REGISTRY.md`), as the cross-modal doc's open items say.
 
+### 4a. The four hooks of the spec: what each was meant to do and what carries it now (answers "is C3 the replacement for `OnEdgeCompletion`")
+`developer/ZSEI_ARCHITECTURE_DEEP_DIVE.md` lines 925 to 939. The host sends one of the four (`OnInferRelationships`, `graphs.rs` 359 and 387); the other three exist in each crate's enum.
+| Hook | Meant to | Carried today by | What is missing |
+|---|---|---|---|
+| `OnGraphCreated` | after a graph is stored, the model adds relations (RelatesTo, Supports, Contradicts, PartOf) | the crates' arm `OnGraphCreated \| OnInferRelationships` (the voted inference; a refused proposal is kept for review); the judged second pass (`EnrichGraph`) runs the same build with the judge on | the seven (4b); the 18 until R2 |
+| `OnInferRelationships` | on demand, edges across sentences and paragraphs | the same arm; text's windows | as above |
+| `OnCrossModalityLink` | when two graphs are linked, DescribedBy, ImplementedIn, VisualizedAs | the host chooses the pairs and the judge confirms them (`cross_modal_nominate.rs`, `cross_modal_nodes.rs`); the link is written on both containers; the crates' arm writes the container link or records a count | the link's **kind** (C4) |
+| `OnEdgeCompletion` | when an edge is complete (both ends exist) the model verifies it and gives a score | *verify*: the vote **before** the write, in the crates that infer (a yes writes; a no or an unreadable answer is kept for review). *Score*: dropped on purpose (no confidence numbers). *Trigger* for an edge inside a graph: its own write (both ends exist then) | the trigger for a **cross-modal** edge whose far end is resolved later: **C3, with C4**. That is the replacement |
+
+### 4b. C2: the seven "not built" hook arms (image 102, audio 103, video 104, math 105, chemistry 106, dna 107, EEG 108)
+**What the history says** (ZCode's database, session `sess_058ef844`, read-only; quotes short and checked):
+* **11-27, why they refuse.** The arms reported success with zero work and the host marked the graph enriched on that answer (the host's own comment, `graphs.rs` 362-363). ZCode's audit of 12-06 (02:02Z to 02:05Z) found the same stub in text and code ("nothing was ever enriched here"), set the rule "A feature that is not built fails and says so", and then built the text and code hooks for real (`0405552`); the other seven kept the refusal. The seven say so to this day: "no semantic-hook processing is built for this modality: nothing was done (2026-11-27: this reported success with zero work)". That was the honest minimum, not the end state.
+* **12-12 07:54Z, ZCode's plan for them, in its words:** "7 gen-1 honest zeros → real: … each has a graph with nodes (content) → build an inference through `semantic_relations::windows_for` + `llm_zero_shot` … + `validate_mapped` → add edges with DerivedFromHook provenance where the graph has an edge structure with provenance; and OnCrossModalityLink → their own `add_relationship` container write. That's a big build: 7 pipelines × (hook real). … Substantial work but required: "if it's awaiting something then build it"." Its to-do list carried "7 gen-1 honest zeros made real" under BUILD 2d until 13:23Z.
+* **12-13, what was done:** BUILD 2d was edited for the typed pipelines (`OZONE_WORK_ORDER_AT_LAUNCH_2026-12-13.md` line 63; the ledger row in `STATIC_VS_CALL_SITES_2026-12-05.md`). The seven were not part of it. Since then they appear only in inventories of refusals (`REMAINING_EDITS_BY_MODALITY_2026-12-14.md`, third column; `MODALITY_ACTION_INVENTORY_2026-12-14.md`); the master prompt's W1 to W12, `MASTER_OPEN_ITEMS` and `CARRIED_OPEN_ITEMS` carry no row for them. **An orphaned item, not a decision.**
+* **Since 12-12 three of them got the function:** chemistry (3144), dna (3500) and math (4702) each have a voted `infer_semantic_relationships_validated`, called inside their graph build when the judge is on (`run_judge`: chemistry 2953, dna 3377, math 4520).
+
+**What "built" looks like**, copied from the established arm (depth `main.rs` 2606-2643) and chemistry's function (3144-3155):
+`OnGraphCreated | OnInferRelationships` (the one the host sends):
+1. load the stored graph by id (the crate's `get_graph`);
+2. run the crate's voted inference over every node (windows sized to the reading model, `semantic_relations::windows_for`): a proposal needs two nodes that were shown, no self-loop, a relation name the crate's edge enum holds, then a strength-N yes/no; a refused or unreadable one goes to the review store (`judge::record_unresolved`, `model_calls/confetti_catch.jsonl`), never dropped;
+3. append each confirmed edge that is not already there (a repeat adds nothing), its `properties` holding `reason` and `basis` (these seven edges have no `provenance` field; text does the same through `properties`);
+4. set `metadata.semantic_enriched`, refresh the counts, write the file back the way `update_graph` does (temporary file, rename);
+5. answer `HookResult { success: true, nodes_processed, edges_added, annotations_added: 0, errors: [] }`. When no node carries content a relation could be judged on, or no model answered, `success: false` with the reason, so the host keeps the state unadvanced, as it does today.
+`OnEdgeCompletion`: drop edges whose ends are gone and say how many (as text does). `OnCrossModalityLink`: record how many cross-modal edges the graph holds (as text does); the link itself is written by `LinkToModality`, which these crates have (the variant carries no target in these seven).
+
+**Per crate** (read from the code):
+| crate | already in it | to write |
+|---|---|---|
+| chemistry 106, dna 107, math 105 | the voted function, `judge`, `semantic_relations`, `get_graph` | the arm only: a call of the function inside steps 1, 3, 4 and 5 |
+| audio 103 | `judge`; node `content`, `label`, `time_range`; edges `Contains`, `Precedes`, `Follows`, `Overlaps`, `SimilarTo`, `RelatesTo`; `metadata.semantic_enriched` | the `semantic_relations` include; the function (window, prompt, validate, vote, record the refused) and its resolver (ZSEI name to the crate's edge enum); the arm |
+| video 104 | the same, edges `Contains`, `Precedes`, `Follows`, `Overlaps`, `SimilarTo` | as audio |
+| EEG 108 | the same, edges `Contains`, `Precedes`, `Follows`, `Overlaps` (no `SimilarTo` or `RelatesTo`: a name it cannot hold is rejected with its original text, visible, not lost) | as audio |
+| image 102 | node `content`, `label`, `bounding_box`; edges `Contains`, `PartOf`, `Above`, `Below`, `Overlaps`, `SimilarTo`, `RelatesTo`; the flag | the `judge` and `semantic_relations` includes (it has neither); the function and resolver; the arm |
+No schema change anywhere: confirmed edges carry their reason in `properties`, refused ones go to the review store (as chemistry's function already does), the node `annotations` slot stays as it is (C6).
+**Order, each crate by hand and on its own** (the 12-18 rule, "all crates 1x1"): chemistry, dna, math (the function exists); then audio, video, EEG, image. For each: claim the file; read the arm, the graph and node types and the function in context; edit; `cargo check` that crate alone under the guard; a test row; commit by explicit path. **Pipelines only**: no host rebuild, each crate promoted on its own. Not in this round: an `EnrichGraph` second pass for image, audio, video and EEG (they are not among the 22).
+**After C1** chemistry, dna and math (as the 17 templates already do) run the inference in two places: the judged pass and, from stage 4b, the hook. A repeat adds nothing twice (records kept, edges not duplicated) but the votes are asked twice; accuracy comes before cost, so this is not changed here. A later simplification (the worker marks the host's `graph_states` entry `SemanticEnriched`, C1's remaining sub-item, and stage 4b leaves a graph whose pass is queued alone) is the operator's call.
+
+### 4c. C10: the three `?` in plain words (answers "isn't it supposed to be built")
+The `EnrichGraph` arm of chemistry (line 1278), dna (1220) and math (1702) read `enrich_graph(graph_id, judge).await,`. In these crates every arm of the action match yields a pair (a label and a result) and unwraps its call with `?`; `enrich_graph` returns a `Result`, so the arm without `?` did not compile (E0308, found by today's first compile). With `?` the arm hands the pass's own error to the caller, and the host's worker (`graph_enrichment.rs::run_one`, 113-149) treats an error and `success: false` alike: the attempt is noted in the row, the row stays queued. The other shape (swallow the error and answer success) would make the worker delete the row as done and the graph would stay unjudged without a trace.
+**Built?** The three arms were written on 12-18/19 with the two-pass change (master prompt 0.13 B) and never compiled; the `?` was a typing slip in that unbuilt code. They compile now (staged binaries: `EnrichGraph` appears 6 times in each of chemistry, dna and math). They have **not run, and cannot yet**: the host asks for a judged pass only for pipelines 100 and 121 (`TWO_PASS_GRAPH_PIPELINES`, `adapters.rs` 45) until C1, and the live pipelines do not contain the action at all (section 0).
+
 ## 5. Order, checks, rollback
-1. Decide R1; do R2 (and C1, C4 if wanted) in the **same host build**; R3; the operator restarts (R4).
-2. Apply by hand in this order, compiling after each group (`cargo check` of the host about a minute; `--tests` about a minute): R2 (3.1) → C1 (3.2) → C9 (3.3) → C4 (3.4) → F2 (3.5) → C8 (3.6). Commit each group by explicit path with the commit text saying what compiled and what did not run.
-3. Every group is a handful of lines in named places; `git revert <commit>` undoes a group. The old host binary and the live pipelines are in `target/backups_20261230`.
-4. After the restart, the watch list R5; then C3/C4 steps 1 to 5 of section 4; then ZCode's W-list (section 1).
+1. **R1 is done** (section 0). Whatever is to be in the first run is applied **by hand, one place at a time, before the one host build**, in this order: R2 (3.1) → C13 (3.7) → C9 (3.3) → C4 (3.4) → F2 (3.5) → C8 (3.6) → **C1 last, in its own commit** (3.2 and its remaining sub-items, read and written one at a time). `cargo check` of the host after each group (about a minute and about 3 GB: it needs the guard's room, which the old host and Firefox hold today). Commit each group by explicit path with the commit text saying what compiled and what did not run.
+2. Then **one** host build; then stop the old host; then **R3** (promote the 60 pipelines, atomic renames, backups already in `target/backups_20261230`); then **R4**, the operator's start. Never the new host on the old pipelines (section 0).
+3. **C2 (4b) is pipelines only and independent of the host build**: before the first run if the operator wants it in, otherwise after it; each crate gets its own check and its own promote.
+4. Rollback: a group is a handful of lines in named places; undoing one is a revert commit **only on the operator's word** (never a checkout, never a reset). The old host binary and the live pipelines are in `target/backups_20261230`.
+5. After the restart, the watch list R5; then C3/C4 steps 1 to 5 of section 4; then ZCode's W-list (section 1).
 
 ## 6. What the operator decides (nothing here is done)
-R1 (the cap, and Firefox or the old host); R2 (yes/no); C1 (yes/no, it is the 2026-12-18 decision, its remaining sub-items one at a time); C2 (leave, or `info`); C4 (the kind table and the typed question); C5 (leave); C6, C7 (carry or leave); C9 (optional); F1, F2 (and the dependency on `tools/farm-mcp/` everywhere), F3; H1, H2.
+R1: done by the operator's own build; a second build only if R2, C13, C1 (and C4, C9, F2) are to be in the first run, and then its room (the cap, and Firefox or the old host). R2 (yes/no). **C13 (yes/no; new).** C1 (yes/no; it is the 2026-12-18 decision; last; its remaining sub-items one at a time). **C2: decided, build the seven; the operator says when (before the first run or after it).** C4 (the kind table and the typed question). C5 (leave). **C6 and C7: decided (leave); the operator may overrule.** C9 (optional). F1, F2 (and the dependency on `tools/farm-mcp/` everywhere), F3; H1, H2.
