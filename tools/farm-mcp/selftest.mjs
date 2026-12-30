@@ -1,4 +1,6 @@
-// browser-farm-mcp CONTRACT test against a MOCK farm.
+// farm-mcp (was browser-farm-mcp) CONTRACT test against a MOCK farm. Run it from anywhere: node tools/farm-mcp/selftest.mjs
+// 2026-12-30: the loopback guard (tools/shared/guard.mjs) is ON by default now, so the servers this test starts get a RANDOM TEST token of their own (OZONE_INTERNAL_TOKEN, which the guard reads first)
+// and every call sends it as x-oz-internal. The host's real token is never read or sent here, and the guard is never switched off; one check below proves a call WITHOUT the token is refused.
 // The mock mimics the REAL Browser-Farm API shapes read from server/src/server.py
 // (X-API-Key auth, /health, /profiles, /profiles/{id}/{start|pause|stop|navigate?url=|screenshot|metrics},
 // /state/{key}, /screenshots/{file}). It is NOT a live Browser-Farm: the farm needs PostgreSQL +
@@ -8,6 +10,11 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TEST_TOKEN = "selftest_" + crypto.randomBytes(16).toString("hex");
 
 const KEY = "bf_testkey_" + Math.random().toString(36).slice(2);
 const state = {}; const log = [];
@@ -36,16 +43,18 @@ const farm = http.createServer((req, res) => {
 });
 await new Promise((r) => farm.listen(8799, "127.0.0.1", r));
 const keyFile = path.join(os.tmpdir(), "bf-test-key-" + process.pid); fs.writeFileSync(keyFile, KEY + "\n", { mode: 0o600 });
-const start = (port, env) => spawn("node", ["server.mjs"], { env: { ...process.env, OZONE_FARM_PORT: String(port), ...env }, stdio: "ignore" });
+const start = (port, env) => spawn("node", [path.join(HERE, "server.mjs")], { cwd: HERE, env: { ...process.env, OZONE_FARM_PORT: String(port), OZONE_INTERNAL_TOKEN: TEST_TOKEN, ...env }, stdio: "ignore" });
 const mcp = start(3293, { OZONE_FARM_URL: "http://127.0.0.1:8799", OZONE_FARM_API_KEY_FILE: keyFile, OZONE_FARM_ALLOW_HOSTS: "example.test", OZONE_FARM_SHOT_DIR: path.join(os.tmpdir(), "bf-shots") });
 const ro = start(3294, { OZONE_FARM_URL: "http://127.0.0.1:8799", OZONE_FARM_API_KEY_FILE: keyFile, OZONE_FARM_READONLY: "1", OZONE_FARM_ALLOW_HOSTS: "example.test" });
 const locked = start(3295, {});
 const nokey = start(3256, { OZONE_FARM_URL: "http://127.0.0.1:8799" });
 await new Promise((r) => setTimeout(r, 1200));
-const call = async (port, tool, input = {}) => (await fetch(`http://127.0.0.1:${port}/call`, { method: "POST", body: JSON.stringify({ tool, agent: "selftest", input }) })).json();
+const call = async (port, tool, input = {}, token = TEST_TOKEN) => (await fetch(`http://127.0.0.1:${port}/call`, { method: "POST", headers: token ? { "x-oz-internal": token } : {}, body: JSON.stringify({ tool, agent: "selftest", input }) })).json();
 let pass = 0, fail = 0; const ok = (n, c, x = "") => { c ? pass++ : fail++; console.log(`${c ? "PASS" : "FAIL"}  ${n}${x ? "  — " + x : ""}`); };
 try {
-  let r = await call(3295, "farm_profiles"); ok("locked-by-default (no farm configured)", !r.success && /LOCKED/.test(r.error), r.error);
+  let r = await call(3293, "farm_status", {}, ""); ok("a call WITHOUT the host's token is refused (loopback guard)", !r.success && /x-oz-internal/.test(r.error ?? ""), r.error);
+  r = await call(3293, "farm_status", {}, "wrong-" + TEST_TOKEN); ok("a call with a WRONG token is refused", !r.success && /x-oz-internal/.test(r.error ?? ""), r.error);
+  r = await call(3295, "farm_profiles"); ok("locked-by-default (no farm configured)", !r.success && /LOCKED/.test(r.error), r.error);
   r = await call(3256, "farm_profiles"); ok("refuses farm with no API key", !r.success && /no API key/.test(r.error), r.error);
   r = await call(3293, "farm_status"); ok("status reaches farm, never reveals the key", r.success && r.output.farms.default.reachable && !JSON.stringify(r).includes(KEY), JSON.stringify(r.output.farms.default.health));
   r = await call(3293, "farm_profiles"); const ps = r.output?.untrusted_farm_data?.profiles;

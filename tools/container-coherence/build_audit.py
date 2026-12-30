@@ -18,7 +18,7 @@ for f in glob.glob(f"{CC}/merge-drafts/*.json"):
 M = {m["id"]: m for m in ex["methodologies"]}
 norm = lambda s: re.sub(r"\s+", " ", s).strip().lower()
 tools = {r["name"] for r in reg}
-providers_known = {"security-mcp", "browser-farm-mcp", "document-mcp", "p2p-bridge-mcp", "p2p-bridge"}
+providers_known = {"security-mcp", "browser-farm-mcp", "farm-mcp", "farm-cc", "document-mcp", "p2p-bridge-mcp", "p2p-bridge"}   # farm-mcp = browser-farm-mcp renamed 2026-12-30; both names are accepted in a methodology rule
 
 # citers per target, from the live scan
 citers = collections.defaultdict(list)

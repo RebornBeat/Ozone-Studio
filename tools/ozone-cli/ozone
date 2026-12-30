@@ -1,0 +1,6 @@
+#!/bin/sh
+# Launcher for the Ozone-Studio CLI (ozone.mjs). Works from any directory and through a symlink:
+#   tools/ozone-cli/ozone devices keys
+#   tools/ozone-cli/ozone devices approve <key-prefix>
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+exec node "$here/ozone.mjs" "$@"

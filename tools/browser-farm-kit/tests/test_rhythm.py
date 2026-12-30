@@ -277,5 +277,21 @@ class FileTests(unittest.TestCase):
             self.assertEqual(rh.prune(p, keep_s=1000, now=1_000_100.0, max_bytes=10), 25)
 
 
+class NewCommandClassTests(unittest.TestCase):
+    def test_publishing_is_a_write_and_the_readings_are_reads(self):
+        for c in ("publish_flow", "publish_draft", "run_flow"):
+            self.assertEqual(rh.classify_command(c), "write", c)
+        for c in ("roblox_observe", "community_snapshot", "youtube_observe"):
+            self.assertEqual(rh.classify_command(c), "read", c)
+
+    def test_a_write_waits_through_the_quiet_hours(self):
+        import datetime
+        cfg, group = rh.cfg_from({}, {}, "UTC")
+        night = datetime.datetime(2026, 12, 29, 3, 0, tzinfo=datetime.timezone.utc).timestamp()
+        d = rh.decide("p1", "publish_flow", night, [], cfg, group=group)
+        self.assertNotEqual(d["action"], "allow")
+        self.assertEqual(rh.decide("p1", "roblox_observe", night, [], cfg, group=group)["action"] in ("allow", "defer"), True)
+
+
 if __name__ == "__main__":
     unittest.main()

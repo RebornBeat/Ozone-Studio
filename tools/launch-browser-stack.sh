@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# NOTE 2026-12-30 (claude-code): the host's MCP supervisor (src/mcp_supervisor.rs) now starts any registered tool server on its first call, so this launcher is
+# only needed to pre-start servers or to give them environment the supervisor does not pass. farm-mcp (formerly browser-farm-mcp; the path below is its forwarding entry, which is what the host's supervisor starts) can take its farm from
+# <data_dir>/tool_settings/farm-mcp.json instead (see tools/farm-mcp/README.md). It also starts android-mcp: read before running. Behaviour unchanged.
 # Browser stack launcher (2026-10-29, zcode, operator greenlight).
 # Starts browser-mcp + browser-farm-mcp DETACHED (setsid) so they survive
 # agent sessions; logs live with the host's data dir. Idempotent: kills any

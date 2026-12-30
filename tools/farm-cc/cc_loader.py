@@ -1,7 +1,7 @@
-"""cc_loader: the THIN stub that is stored in the farm's Command Center profile. It contains no logic: every loop it re-reads cc_projects.py from the kit folder and runs one step of it, so a change to the
+"""cc_loader: the THIN stub that is stored in the farm's Command Center profile. It contains no logic: every loop it re-reads cc_projects.py from the Command Center folder (tools/farm-cc; a loader made before 2026-12-30 points at the kit folder, whose cc_projects.py forwards here) and runs one step of it, so a change to the
 Command Center is a file edit, never a profile re-creation (a profile's script cannot be updated in place, and the Command Center is a singleton). Created by farm_bootstrap_cc.py with KIT_DIR set. UNRUN (2026-12-25).
 """
-KIT_DIR = "/home/rebornbeat/Projects/Ozone-Studio/tools/browser-farm-kit"
+KIT_DIR = "/home/rebornbeat/Projects/Ozone-Studio/tools/farm-cc"
 
 
 async def main(context):

@@ -22,8 +22,9 @@ import random
 import statistics
 from pathlib import Path
 
-READ = {"observe", "observe_search", "observe_trending", "snapshot_profiles", "export_analytics", "reddit_observe", "youtube_observe", "trends_collect", "tiktok_observe", "browse_session"}
-WRITE = {"publish_draft", "reply_draft", "follow_shortlist", "run_flow"}
+READ = {"observe", "observe_search", "observe_trending", "snapshot_profiles", "export_analytics", "reddit_observe", "youtube_observe", "trends_collect", "tiktok_observe", "browse_session",
+        "roblox_observe", "community_snapshot"}
+WRITE = {"publish_draft", "reply_draft", "follow_shortlist", "run_flow", "publish_flow"}   # publish_flow: an approved draft through a flow a person taught the farm (any platform)
 EXEMPT = {"status", "reload_scripts", "identify_page", "selftest", "site_health", "resume", "abort"}
 SETUP = {"setup_account", "session_open", "record_session"}   # a person drives these: never delayed by the governor
 

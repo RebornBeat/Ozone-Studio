@@ -311,7 +311,7 @@ function claimConflict(real, agent) {
 // ── tools ─────────────────────────────────────────────────────────────────────────────────────────────
 const TOOLS = [
   { name: "ozone_health", description: "READ. Host health (GET /health).", inputSchema: obj() },
-  { name: "ozone_task_list", description: "READ. Tasks, incl. kind / parent_task_id / rerun_of (POST /task/list).", inputSchema: obj({ status: { type: "string" }, limit: { type: "number" }, offset_rows: { type: "number", description: "row offset into the task list (offset/length chunk the returned text)" } }) },
+  { name: "ozone_task_list", description: "READ. Tasks, incl. kind / parent_task_id / rerun_of (POST /task/list).", inputSchema: obj({ status: { type: "string" }, limit: { type: "number" }, offset_rows: { type: "number", description: "row offset into the task list (offset/length chunk the returned text)" }, brief: { type: "boolean", description: "optional: one short row per task (id, status, kind, created_by, times, description and error cut to 240 characters) instead of the full record; a paused task can carry 12 KB of repeated errors" } }) },
   { name: "ozone_task_get", description: "READ. One task (POST /task/get).", inputSchema: obj({ task_id: { type: "number" } }, ["task_id"]) },
   { name: "ozone_work_order", description: "READ. The work-order tree of a task: checklist = step = task completion (GET /order/work/<task_id>).", inputSchema: obj({ task_id: { type: "number" } }, ["task_id"]) },
   { name: "ozone_run_status", description: "READ. Status of a walk started with ozone_orchestrate (GET /orchestrate/status). state is reported as the host gives it (running, completed, awaiting, failed ...).", inputSchema: obj({ run_token: { type: "string" } }, ["run_token"]) },
@@ -321,7 +321,8 @@ const TOOLS = [
   { name: "ozone_callgraph_meta", description: "READ. Finished (and running) model calls of the BACKGROUND LOOPS (amt_loop, assistant, i_loop, meta_loop, keyword_settle…) after a cursor, each tagged with its loop; loops belong to no task trace (GET /callgraph/meta). Pass the returned `next` as after_ms to follow.", inputSchema: obj({ after_ms: { type: "number" } }) },
   { name: "ozone_callgraph_events", description: "READ. One run's stage events and finished model calls after a cursor, oldest first, plus `next` (GET /callgraph/events). Give task_id or trace_id; pass the returned `next` (minus 1, then de-duplicate) as after_ms to follow a live run.", inputSchema: obj({ task_id: { type: "number" }, trace_id: { type: "string" }, after_ms: { type: "number" } }) },
   { name: "ozone_callgraph_files", description: "READ. Graphs the host created by itself for linked files (graph_on_link ledger: status, content hash, graph id, per-modality entry meaning) (GET /callgraph/files).", inputSchema: obj({ project_id: { type: "number" } }) },
-  { name: "ozone_gaps", description: "READ. Capability gaps and their provenance (GET /capability/gaps).", inputSchema: obj() },
+  { name: "ozone_gaps", description: "READ. Capability gaps and their provenance (GET /capability/gaps). Optional: summary=true returns only the counts by status and kind and the most repeated names (the full list is ~117 KB); status / kind filter the rows; limit caps them.", inputSchema: obj({ summary: { type: "boolean" }, status: { type: "string" }, kind: { type: "string" }, limit: { type: "number" } }) },
+  { name: "ozone_assistant_feed", description: "READ. The Personal Assistant's derived feed: what the consciousness would say to the operator now (overdue, stalled, paused-too-long, check-ups), each entry with its source refs (GET /assistant/feed). scope: global (default), ws:<workspace id> or proj:<project id>.", inputSchema: obj({ scope: { type: "string", description: "global | ws:<id> | proj:<id>" }, summary: { type: "boolean", description: "optional: counts by class and severity, the oldest and the most severe few, instead of every finding (the full feed can be ~140 KB)" }, class: { type: "string", description: "optional: only findings of this class (overdue, stalled, paused-too-long, slippage-cascade ...)" }, limit: { type: "number", description: "optional: most severe N findings" } }) },
   { name: "ozone_refinement", description: "READ. Methodology refinement report (GET /methodology/refinement).", inputSchema: obj() },
   { name: "ozone_marketplace_view", description: "READ. Marketplace overview: peers, offers with local classification, policy (GET /marketplace/overview). Accepting/deciding offers is operator-only and not available here.", inputSchema: obj() },
   { name: "ozone_history_status", description: "READ. Everything the host keeps a version history of (workspace files and ZSEI containers; checklists/evidence/step docs under the host's watch roots): scope, id, versions, last change, size, recorded path (POST /history/status). This is how an agent learns WHAT CHANGED.", inputSchema: obj({ scope: { type: "string", enum: ["file", "container"] } }) },
@@ -344,7 +345,7 @@ const TOOLS = [
   { name: "ozone_whoami", description: "READ. This server's agent identity: bound name, key mode (per-agent | shared), host, read-only switch. Never returns a key or token.", inputSchema: obj() },
   { name: "ozone_walk_feed", description: "READ. The live state of a walk you take part in, from a cursor: stage events, status transitions, work-order item changes, plus the participants. Give run_token (or task_id). Returns {walk, rows, next, state}; pass next back as `after`. Also mirrored for every participant into the shared context dir (walks/, git-ignored). This is how a participant stays aware of the walk it is making.", inputSchema: obj({ run_token: { type: "string" }, task_id: { type: "number" }, after: { type: "number", description: "cursor from the previous call (row index in the shared walk file); omit for everything" } }) },
   { name: "ozone_walk_mine", description: "READ. The walks this agent participates in (as caller or named participant), newest first, from the host's record.", inputSchema: obj() },
-  { name: "ozone_agent_requests", description: "READ. Walk steps handed to THIS agent that await its report (agent-provider steps addressed to it, or to agent:* in a walk it participates in). Each has an id, the step's request text, and the walk's task/trace.", inputSchema: obj() },
+  { name: "ozone_agent_requests", description: "READ. Walk steps handed to THIS agent that await its report (agent-provider steps addressed to it, or to agent:* in a walk it participates in). Each has an id, the step's request text, and the walk's task/trace. The host passes over an agent that has not asked for 300 s: poll at least that often. Optional wait_secs (max 45) keeps asking the host every 2 s until a request arrives or the time is up, so one call both waits and keeps this agent present.", inputSchema: obj({ wait_secs: { type: "number", description: "optional: wait up to this many seconds (max 45) for a request to arrive" } }) },
   { name: "ozone_agent_report", description: "MUTATING. Report the result of an agent-provider request (id from ozone_agent_requests). The report COMPLETES the awaiting step; completed is final (a second report is refused). result is any JSON; include success:false and error to report a failure honestly. Records a note (hashes only).", inputSchema: obj({ id: { type: "string" }, result: { type: ["object", "string", "array", "number", "boolean"] } }, ["id", "result"]) },
   { name: "ozone_agent_offer", description: "MUTATING. Register this agent as a PROVIDER the walks can use: a provider step naming `agent:<this agent>` is handed to it and awaits its report. capabilities describe what it can do (they are matched against step text like any provider's tools). Records a note.", inputSchema: obj({ capabilities: { type: "array", items: { type: "string" } }, name: { type: "string", description: "tool row name; default agent_<agent>" }, declared: { type: "object", description: "what this agent knows about itself, declared not verified: model_id, thinking_effort, billing_class (e.g. subscription), context_window_tokens (only if known), notes, source" } }, ["capabilities"]) },
   {
@@ -366,7 +367,12 @@ async function callTool(name, a) {
   const post = async (p, b) => out(unwrap(await api(agent, "POST", p, b), p));
   switch (name) {
     case "ozone_health": return get("/health");
-    case "ozone_task_list": return post("/task/list", { status: a.status ?? null, limit: uint(a.limit, "limit") ?? null, offset: uint(a.offset_rows, "offset_rows") ?? 0, session_token: await sessionToken() });
+    case "ozone_task_list": {
+      const r = unwrap(await api(agent, "POST", "/task/list", { status: a.status ?? null, limit: uint(a.limit, "limit") ?? null, offset: uint(a.offset_rows, "offset_rows") ?? 0, session_token: await sessionToken() }), "/task/list");
+      if (!a.brief || !Array.isArray(r?.tasks)) return out(r);
+      const cut = (s, n) => (typeof s === "string" && s.length > n ? s.slice(0, n) + `… (+${s.length - n} chars)` : s);
+      return out({ ...r, tasks: r.tasks.map((t) => ({ task_id: t.task_id, status: t.status, kind: t.kind, created_by: t.created_by, progress: t.progress, created_at: t.created_at, completed_at: t.completed_at, description: cut(t.description, 240), error: cut(t.error, 240) })) });
+    }
     case "ozone_task_get": return post("/task/get", { task_id: uint(a.task_id, "task_id", true), session_token: await sessionToken() });
     case "ozone_work_order": return get(`/order/work/${uint(a.task_id, "task_id", true)}`);
     case "ozone_run_status": {
@@ -389,7 +395,36 @@ async function callTool(name, a) {
       return get("/callgraph/events" + qs(q));
     }
     case "ozone_callgraph_files": return get("/callgraph/files" + qs({ project_id: uint(a.project_id, "project_id") }));
-    case "ozone_gaps": return get("/capability/gaps");
+    case "ozone_gaps": {
+      const r = unwrap(await api(agent, "GET", "/capability/gaps"), "/capability/gaps");
+      if (!a.summary && a.status === undefined && a.kind === undefined && a.limit === undefined) return out(r);
+      let rows = Array.isArray(r?.gaps) ? r.gaps : [];
+      if (a.status !== undefined) rows = rows.filter((g) => g.status === String(a.status));
+      if (a.kind !== undefined) rows = rows.filter((g) => g.kind === String(a.kind));
+      if (a.summary) {
+        const count = (k) => Object.entries(rows.reduce((m, g) => { const v = String(g[k]); m[v] = (m[v] ?? 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]);
+        const names = Object.entries(rows.reduce((m, g) => { const v = String(g.name ?? ""); m[v] = (m[v] ?? 0) + 1; return m; }, {})).filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]).slice(0, 15);
+        return out({ rows: rows.length, of_total: Array.isArray(r?.gaps) ? r.gaps.length : null, by_status: Object.fromEntries(count("status")), by_kind: Object.fromEntries(count("kind")), names_seen_more_than_once: names });
+      }
+      const lim = uint(a.limit, "limit");
+      return out({ ...r, gaps: lim === undefined ? rows : rows.slice(0, lim), rows: rows.length });
+    }
+    case "ozone_assistant_feed": {
+      const scope = a.scope === undefined ? undefined : String(a.scope);
+      if (scope !== undefined && !/^(global|ws:\d{1,12}|proj:\d{1,12})$/.test(scope)) throw new Error("scope must be global, ws:<id> or proj:<id>");
+      const r = unwrap(await api(agent, "GET", "/assistant/feed" + qs({ scope })), "/assistant/feed");
+      if (!a.summary && a.limit === undefined && a.class === undefined) return out(r);
+      let rows = Array.isArray(r?.findings) ? r.findings.slice() : [];
+      if (a.class !== undefined) rows = rows.filter((f) => f.class === String(a.class));
+      rows.sort((x, y) => (y.severity ?? 0) - (x.severity ?? 0) || (x.due_at ?? 0) - (y.due_at ?? 0));
+      const brief = (f) => ({ class: f.class, severity: f.severity, task_id: f.task_id, title: f.title, detail: typeof f.detail === "string" && f.detail.length > 200 ? f.detail.slice(0, 200) + "…" : f.detail });
+      if (a.summary) {
+        const tally = (k) => Object.fromEntries(Object.entries(rows.reduce((m, f) => { const v = String(f[k]); m[v] = (m[v] ?? 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]));
+        return out({ counts: r?.counts ?? null, shown_class: a.class ?? "all", total: rows.length, by_class: tally("class"), by_severity: tally("severity"), by_project: tally("project_id"), most_severe: rows.slice(0, uint(a.limit, "limit") ?? 8).map(brief) });
+      }
+      const lim = uint(a.limit, "limit");
+      return out({ ...r, findings: lim === undefined ? rows : rows.slice(0, lim), total: rows.length });
+    }
     case "ozone_refinement": return get("/methodology/refinement");
     case "ozone_marketplace_view": return get("/marketplace/overview");
     case "ozone_history_status": {
@@ -478,7 +513,15 @@ async function callTool(name, a) {
       const w = unwrapSoft(await api(agent, "GET", `/walk/feed${qs({ run_token: tok, after: 1e15 })}`));
       return out({ run_token: tok, walk: w?.walk ?? null, state: adv.state, final: adv.final, task_id: adv.task_id, rows: rows.slice(after), next: rows.length });
     }
-    case "ozone_agent_requests": return get(`/agent/requests${qs({ agent })}`);
+    case "ozone_agent_requests": {
+      const wait = Math.min(uint(a.wait_secs, "wait_secs") ?? 0, 45);
+      const deadline = Date.now() + wait * 1000;
+      for (;;) {
+        const r = unwrap(await api(agent, "GET", `/agent/requests${qs({ agent })}`), "/agent/requests");
+        if ((Array.isArray(r?.requests) && r.requests.length) || Date.now() >= deadline) return out(r);
+        await new Promise((res) => setTimeout(res, 2000));
+      }
+    }
     case "ozone_agent_report": {
       if (typeof a.id !== "string" || !/^ar-[0-9a-f]{16}$/.test(a.id)) throw new Error("id must be an agent request id (ar-…)");
       const r = unwrap(await api(agent, "POST", "/agent/report", { id: a.id, agent, result: a.result, session_token: await sessionToken() }), "/agent/report");
