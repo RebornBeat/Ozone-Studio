@@ -12,7 +12,7 @@
 //! missing) keeps its file with the reason appended, goes behind the others and waits before it is asked for again (`not_before`: 5 s, doubling, held at 60 s, the
 //! delay the cross-modal lanes use; 2026-12-30, C13). There is no timeout on a vote (the pipeline's own vote core waits for a real
 //! answer), so an unanswered question never becomes a NO here. A row that cannot be written stays owed in this process until it can be. Every finished pass is a
-//! line in `<data_dir>/graph_enrichment_done.jsonl`.
+//! line in `<data_dir>/graph_enrichment_done.jsonl`, with the pipeline's own `save_error` when it reports one (2026-12-30, W1.3c Finding 13).
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -146,7 +146,13 @@ async fn run_one(executor: &dyn super::PipelineExecutor, data_dir: &Path, path: 
     match ran {
         Ok(out) => {
             let notes = out.get("reader_notes").or_else(|| out.get("query_result")).cloned().unwrap_or(Value::Null);
-            let done = json!({ "ts": now_secs(), "pipeline": pipeline, "graph": graph, "attempts_before": row["attempts"], "result": notes });
+            // 2026-12-30 (W1.3c, Finding 13): the host read no `save_error`. What the pipeline says about its own writes is kept with the record: a `save_error` (a save along the
+            // way failed; a failed merge would have been `success: false`) is a warning and a field, never a reason to run the pass again.
+            let save_error = out.get("save_error").filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
+            if !save_error.is_null() {
+                tracing::warn!(pipeline, graph, save_error = %save_error, "graph enrichment: the judged pass ran, but the pipeline reports a save problem");
+            }
+            let done = json!({ "ts": now_secs(), "pipeline": pipeline, "graph": graph, "attempts_before": row["attempts"], "result": notes, "save_error": save_error });
             let appended = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("graph_enrichment_done.jsonl"))
                 .and_then(|mut f| writeln!(f, "{done}"));
             if let Err(e) = appended {

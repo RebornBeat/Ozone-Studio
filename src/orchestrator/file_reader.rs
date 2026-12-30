@@ -115,31 +115,36 @@ pub fn is_missing_capability(err: &str) -> bool {
     err.contains("not implemented")
 }
 
+/// 2026-12-30 (master prompt W1.3c, the host half): whether a creation judges inside itself. A two-pass pipeline (`adapters::TWO_PASS_GRAPH_PIPELINES`) states
+/// `judge: false`: its `CreateGraph` returns the structural graph at once and its judged pass is queued by the adapter; every other pipeline judges inside its creation.
+fn creation_judges_inline(pipeline_id: u64) -> bool {
+    !crate::orchestrator::adapters::TWO_PASS_GRAPH_PIPELINES.contains(&pipeline_id)
+}
+
 pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id: u64) -> Value {
     match shape_of(pipeline_id) {
         // 2026-12-03: an output that carries `analysis` (an analysis action's result, typed by the action) is graphed from it; `result` is the older shape
         Shape::Math if analysis_output.get("analysis").map_or(false, |a| !a.is_null()) => json!({"action": {"type": "CreateGraph",
-            "analysis": analysis_output["analysis"], "project_id": project_id, "link_to_existing": true, "judge": true}}),
+            "analysis": analysis_output["analysis"], "project_id": project_id, "link_to_existing": true, "judge": creation_judges_inline(pipeline_id)}}),
         Shape::Math => {
             let parse_result = analysis_output.get("result").cloned();
             // 2026-11-27: MathAnalysisResult no longer declares `confidence` (removed crate-wide), so none is sent
             json!({"action": {"type": "CreateGraph",
                 "analysis": {"analysis_type": "Expression", "parse_result": parse_result, "proof_analysis": null},
-                "project_id": project_id, "link_to_existing": true, "judge": true}})
+                "project_id": project_id, "link_to_existing": true, "judge": creation_judges_inline(pipeline_id)}})
         }
         Shape::TextLike => json!({"action": {"type": "CreateGraph",
             "analysis_result": analysis_output.get("analysis").cloned().unwrap_or_default(),
             // 2026-12-18 (master prompt 0.13 A): the text pipeline's OWN chunks go with their analysis, exactly as it returned them. `CreateGraph` builds its Sentence, Paragraph,
             // grammar, coreference, Chunk and TrueTextSpan nodes from them; the host used to forward only `analysis`, so none of those reached a stored graph.
             "chunks": text_chunks_of(analysis_output),
-            // `judge` (2026-12-18, master prompt 0.13 B): text (100) builds its graph in two passes. This payload states `judge: false`, so `CreateGraph` returns the structural
-            // graph with no vote and the judged pass is queued by the adapter for the enrichment worker (`EnrichGraph`). The code pipeline (101, the same shape) runs its
-            // architecture judgement sites only when the flag is set, so it keeps `true`.
-            "project_id": project_id, "link_to_existing": true, "judge": pipeline_id != 100}}),
+            // `judge` (2026-12-18, master prompt 0.13 B; 2026-12-30, W1.3c): text (100) and code (101) build their graphs in two passes. This payload states `judge: false` for
+            // them, so `CreateGraph` returns the structural graph with no vote and the judged pass is queued by the adapter for the enrichment worker (`EnrichGraph`).
+            "project_id": project_id, "link_to_existing": true, "judge": creation_judges_inline(pipeline_id)}}),
         Shape::Wrapped => json!({"action": {"type": "CreateGraph",
-            "analysis": analysis_output.get("analysis").filter(|a| !a.is_null()).or_else(|| analysis_output.get("result")).cloned().unwrap_or_default(), "project_id": project_id, "judge": true}}),
+            "analysis": analysis_output.get("analysis").filter(|a| !a.is_null()).or_else(|| analysis_output.get("result")).cloned().unwrap_or_default(), "project_id": project_id, "judge": creation_judges_inline(pipeline_id)}}),
         Shape::Bare => json!({"type": "CreateGraph",
-            "analysis": analysis_output.get("analysis").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}),
+            "analysis": analysis_output.get("analysis").cloned().unwrap_or_default(), "project_id": project_id, "judge": creation_judges_inline(pipeline_id)}),
     }
 }
 
@@ -166,8 +171,9 @@ pub fn with_source_file(pipeline_id: u64, mut input: Value, path: &str) -> Value
 }
 
 /// The persisted graph id the pipeline returned — never a minted stand-in; an absent id is a failure the caller records.
-// NOTE (2026-12-01): the graph-creation payloads of the host route carry `"judge": true` — the judgement sites of the graph builders (IMU near-tie
-// dominant axes …) run on the host route, which has model access; a crate whose CreateGraph has no `judge` field ignores it (no deny_unknown_fields).
+// NOTE (2026-12-01; 2026-12-30): the graph-creation payloads of the host route carry `"judge"` as `creation_judges_inline` says: `true` for a single-pass pipeline (its
+// judgement sites — IMU near-tie dominant axes … — run inside the creation, on the host route, which has model access), `false` for a two-pass one (its judged pass is queued by
+// the adapter and runs in `EnrichGraph`); a crate whose CreateGraph has no `judge` field ignores it (no deny_unknown_fields).
 pub fn graph_id_of(pipeline_id: u64, created: &Value) -> Option<u64> {
     match shape_of(pipeline_id) {
         Shape::Math | Shape::Wrapped => created.get("result").and_then(|r| r.get("graph_id")).and_then(|g| g.as_u64()),
@@ -412,11 +418,29 @@ mod tests {
         assert_eq!(text_chunks_of(&json!({"updated_chunks": "not a list"})), json!([]));
         // code (101) shares the shape: its output carries no chunks, so its payload carries an empty list; the other shapes are untouched
         assert_eq!(create_graph_input(101, &json!({"analysis": {"files": 1}}), 5)["action"]["chunks"], json!([]));
-        // 2026-12-18 (master prompt 0.13 B): text's creation states `judge: false` (the structural graph; its judged pass is queued once that graph exists); code's still states `true`
+        // 2026-12-18 (master prompt 0.13 B): text's creation states `judge: false` (the structural graph; its judged pass is queued once that graph exists). 2026-12-30 (W1.3c): so does
+        // every pipeline of `TWO_PASS_GRAPH_PIPELINES` (code, math, chemistry and 3D as examples, one per shape); a single-pass pipeline (image, control) still judges inside its creation
         assert_eq!(input["action"]["judge"], json!(false));
-        assert_eq!(create_graph_input(101, &json!({"analysis": {"files": 1}}), 5)["action"]["judge"], json!(true));
+        assert_eq!(create_graph_input(101, &json!({"analysis": {"files": 1}}), 5)["action"]["judge"], json!(false));
+        assert_eq!(create_graph_input(105, &json!({"analysis": {"analysis_type": "Expression"}}), 5)["action"]["judge"], json!(false));
+        assert_eq!(create_graph_input(106, &json!({"analysis": {}}), 5)["action"]["judge"], json!(false));
+        assert_eq!(create_graph_input(109, &json!({"analysis": {}}), 5)["judge"], json!(false));
+        assert_eq!(create_graph_input(102, &json!({"result": {"width": 3}}), 5)["action"]["judge"], json!(true));
+        assert_eq!(create_graph_input(122, &json!({"analysis": {}}), 5)["judge"], json!(true));
         assert!(create_graph_input(102, &json!({"result": {"width": 3}}), 5)["action"].get("chunks").is_none());
         assert!(chunk.is_object());
+    }
+
+    /// 2026-12-30 (W1.3c): the creation payload of every pipeline states `judge: false` when its pipeline is two-pass (its judged pass is queued) and `true` when it is not,
+    /// whatever the payload's shape (wrapped, bare or the math form).
+    #[test]
+    fn every_creation_payload_states_judge_by_whether_its_pipeline_is_two_pass() {
+        for pid in 100u64..=127 {
+            let input = create_graph_input(pid, &json!({"analysis": {"analysis_type": "Expression"}, "result": {}}), 5);
+            let judge = input.get("action").and_then(|a| a.get("judge")).or_else(|| input.get("judge")).cloned();
+            let two_pass = crate::orchestrator::adapters::TWO_PASS_GRAPH_PIPELINES.contains(&pid);
+            assert_eq!(judge, Some(json!(!two_pass)), "pipeline {pid}");
+        }
     }
 
     #[test]

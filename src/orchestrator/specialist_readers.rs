@@ -114,9 +114,10 @@ pub(crate) async fn graph_returned_analysis(executor: &dyn PipelineExecutor, pip
 /// Whether a blueprint step may run a modality pipeline itself (2026-12-03). Blueprint steps are written by a model, and the walk otherwise forces every step to the
 /// generic model pipeline; this is the ONE exception, OFF unless the operator sets `OZONE_MODALITY_STEPS=1`: pipelines 100..=140, structured `args.action`, and never an
 /// action that edits, links or hooks an existing graph (`CreateGraph` is the host's own follow-up). Paths in the arguments still pass the link guard and every gate.
+/// 2026-12-30 (W1.3c): `EnrichGraph`, the judged pass of a graph, is the enrichment worker's (`graph_enrichment.rs`): it rewrites a stored graph, so a step may not run it either.
 pub(crate) fn modality_step_allowed(switched_on: bool, pipeline_id: u64, args: &Value) -> bool {
     let action = args.get("action").and_then(|a| a.get("type")).and_then(|t| t.as_str());
-    switched_on && (100..=140).contains(&pipeline_id) && action.map_or(false, |a| !["CreateGraph", "UpdateGraph", "LinkToModality", "TriggerSemanticHook"].contains(&a))
+    switched_on && (100..=140).contains(&pipeline_id) && action.map_or(false, |a| !["CreateGraph", "EnrichGraph", "UpdateGraph", "LinkToModality", "TriggerSemanticHook"].contains(&a))
 }
 
 pub(crate) fn modality_steps_on() -> bool {
@@ -157,6 +158,8 @@ mod tests {
         assert!(!modality_step_allowed(false, 111, &args), "off unless switched on");
         assert!(!modality_step_allowed(true, 9, &args));
         assert!(!modality_step_allowed(true, 111, &json!({ "action": { "type": "UpdateGraph" } })));
+        // 2026-12-30 (W1.3c): the judged pass is the worker's, so a model-written step may not run it
+        assert!(!modality_step_allowed(true, 111, &json!({ "action": { "type": "EnrichGraph", "graph_id": 1 } })));
         assert!(!modality_step_allowed(true, 111, &json!({ "query": "x" })));
     }
 
