@@ -150,7 +150,9 @@ pub fn facts_for_port(port: u16) -> Option<McpProcessFacts> {
         // a per-tool operator opt-in (default false) like every other tool.
         3279 => Some(facts("code-graph-mcp", "server.mjs", "OZONE_CODE_GRAPH_PORT")),
         3280 => Some(facts("browser-mcp", "server.mjs", "OZONE_BROWSER_PORT")),
-        3281 => Some(facts("browser-farm-mcp", "server.mjs", "OZONE_FARM_PORT")),
+        // 2026-12-30: renamed tools/browser-farm-mcp -> tools/farm-mcp (it commands any farm environment through the Command Center, not only Browser-Farm). `tools/farm-mcp/` must
+        // exist wherever this binary runs; tools/browser-farm-mcp/server.mjs stays as a one-line forward for a host that still names the old directory.
+        3281 => Some(facts("farm-mcp", "server.mjs", "OZONE_FARM_PORT")),
         // document-mcp (2026-11-02): PDF/Office text extraction tool the text modality calls onto.
         3282 => Some(facts("document-mcp", "server.mjs", "OZONE_DOCUMENT_PORT")),
         // ears-mcp (2026-11-17): sound identification as a TOOL stacked on the audio modality (per-device settings, consent-gated listening, optional background mode).

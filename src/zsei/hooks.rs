@@ -1,3 +1,9 @@
+// LEGACY (2026-12-30), a comment only: this file is NOT compiled. `src/zsei/mod.rs` never declares `mod hooks`, and the host has no `crate::core` or `crate::modalities` (the seven
+// graph types it imports are defined nowhere) nor an `OzoneError::Hook`. Nothing calls it. Its four hooks live on in the modality pipelines (`TriggerSemanticHook`, 27 crates) with
+// shared validation (`assets/pipelines/shared/semantic_relations.rs`), the judged second pass (`shared/graph_enrich.rs`, `src/orchestrator/graph_enrichment.rs`) and the cross-modal
+// steps (`src/orchestrator/cross_modal_nominate.rs`, `cross_modal_nodes.rs`). Kept as legacy until the new path has run and been gated (docs/MASTER_PROMPT_2026-12-15.md, "Retire the
+// free-list hook"); what it did, what replaced each part and what was decided (the node `semantic_role` stays dropped; no pair-list action): docs/HOOKS_RS_RETIREMENT_REVIEW_2026-12-30.md
+// and docs/FIX_PLAN_AND_CODE_MODIFICATIONS_2026-12-30.md (C6, C7, C8).
 //! ZSEI Semantic Hooks
 //!
 //! This module implements the semantic enrichment layer that runs on top of

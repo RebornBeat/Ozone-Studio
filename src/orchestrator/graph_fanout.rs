@@ -105,6 +105,9 @@ pub fn classify(rel: &str) -> EdgeClass {
         "FusedFromRadar", "FusedFromSonar", "ThermalSurface", "ThermalSurface3D", "HapticContact", "Custom",
         // 2026-12-16 (step D): the typed relations tools/graph-mcp/crosslink.mjs writes between containers that this list did not name, so span-out / fan-out did not follow them as cross-modal
         "GeocodedFrom", "FormsImageOf", "SoundDescribes", "MaterialFrom126", "ExportsToMJCF", "AffectsBiologicalProcess",
+        // 2026-12-30 (cross-modal step C): the typed names a confirmed link may now carry (`RelationType`, ZSEI spec "Relationship types"); without them `ImplementedIn` and
+        // `SyncedTo` fall to the Flow prefixes "Implement" and "Sync" and a cross-modal link is listed as a call chain (`Describes`, `DescribedBy` are above)
+        "ImplementedIn", "VisualizedAs", "Visualizes", "SyncedTo", "SyncedBy",
     ];
     if CROSS_EXACT.contains(&r) || r.starts_with("LinkedTo") || r.starts_with("LinksTo") || r.starts_with("FusedWith")
         || r.starts_with("Feeds") || r.starts_with("Depicts") || r.starts_with("Commands") || r.ends_with("In3DScene")
@@ -505,6 +508,10 @@ mod tests {
         assert_eq!(classify("Animates"), Flow);
         assert_eq!(classify("Above"), Spatial);
         assert_eq!(classify("ImplementedInCode"), CrossModal);
+        // 2026-12-30 (cross-modal step C): the typed names a confirmed link may carry are cross-modal, not call chains
+        for kind in ["Describes", "DescribedBy", "ImplementedIn", "VisualizedAs", "Visualizes", "SyncedTo", "SyncedBy"] {
+            assert_eq!(classify(kind), CrossModal, "{kind}");
+        }
         // kinematics / control / network
         assert_eq!(classify("ChainContainsLink"), Structure);
         assert_eq!(classify("FollowedByJoint"), Order);

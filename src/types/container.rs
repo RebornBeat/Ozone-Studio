@@ -441,6 +441,16 @@ pub enum RelationType {
     Locates = 94,
     DepictsSameEntity = 95,
     RegisteredTo = 96,
+    // 2026-12-30 (cross-modal step C, docs/CROSS_MODAL_EDGE_LINKS_AND_AUTO_RUN_2026-12-15.md section 3): the typed cross-modal sets of the ZSEI spec
+    // (developer/ZSEI_ARCHITECTURE_DEEP_DIVE.md, "Relationship types"). A confirmed cross-modal link is written with the kind its evidence states instead of the
+    // generic `RelatedTo`. `Implements`, `References` and `ReferencedBy` exist above. Additive: no match on this enum is exhaustive outside this file.
+    Describes = 100,
+    DescribedBy = 101,
+    ImplementedIn = 102,
+    VisualizedAs = 103,
+    Visualizes = 104,
+    SyncedTo = 105,
+    SyncedBy = 106,
 
     Custom = 65535,
 }

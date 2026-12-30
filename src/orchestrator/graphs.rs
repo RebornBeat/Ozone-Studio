@@ -503,7 +503,7 @@ impl PromptOrchestrator {
                 Err(e) => tracing::warn!(pipeline, error = %e, "cross-modal link: the pipeline call failed"),
             }
         }
-        match super::cross_modal_nominate::ensure_link(&*self.store, key.0, key.1, "ZeroShot").await {
+        match super::cross_modal_nominate::ensure_link(&*self.store, key.0, key.1, "ZeroShot", None).await {
             Ok(added) => {
                 state.cross_modal_linked.insert(key);
                 super::cross_modal_nodes::request_pair(std::path::Path::new(&self.data_dir), key.0, key.1);

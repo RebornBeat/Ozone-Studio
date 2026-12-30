@@ -501,17 +501,40 @@ pub(crate) fn record_no(data_dir: &std::path::Path, a_mod: &str, a_id: u64, b_mo
 
 /// Cross-modal step C: a confirmed link is stored on BOTH containers, whatever the two modalities' own handlers did (some write one side,
 /// some modalities have no handler), so span-out and search reach either graph from the other. Idempotent. True when an edge was added.
-pub(crate) async fn ensure_link(store: &dyn super::StoreAccess, a: u64, b: u64, discovered_via: &str) -> Result<bool, String> {
+/// 2026-12-30 (step C, typed): `kind` is the typed relation the evidence states, written on `a` with its inverse on `b`; `None` (or a name outside `CROSS_MODAL_KINDS`) writes the
+/// generic `RelatedTo` on both sides, as before. A typed link is written beside an existing generic edge; a generic link is not repeated over any edge.
+pub(crate) async fn ensure_link(store: &dyn super::StoreAccess, a: u64, b: u64, discovered_via: &str, kind: Option<&str>) -> Result<bool, String> {
+    let (forward, reverse) = link_relations(kind);
     let mut added = false;
-    for (from, to) in [(a, b), (b, a)] {
+    for (from, to, relation) in [(a, b, forward), (b, a, reverse)] {
         let container = store.get_container(from).await?.ok_or_else(|| format!("container {from} not found"))?;
-        if related_ids(&container).contains(&to) {
+        if related_with(&container, to, relation) {
             continue;
         }
-        store.add_relationship(from, serde_json::json!({ "target_id": to, "relation_type": "RelatedTo", "discovered_via": discovered_via })).await?;
+        store.add_relationship(from, serde_json::json!({ "target_id": to, "relation_type": relation, "discovered_via": discovered_via })).await?;
         added = true;
     }
     Ok(added)
+}
+
+/// The typed cross-modal kinds a confirmed link may carry, each with its inverse (each is a `RelationType` variant). `DepictsSameEntity` is its own inverse;
+/// `Renders` and `Locates` are directional with no inverse named, so they are not offered here.
+const CROSS_MODAL_KINDS: [(&str, &str); 11] = [
+    ("Describes", "DescribedBy"), ("DescribedBy", "Describes"), ("Implements", "ImplementedIn"), ("ImplementedIn", "Implements"),
+    ("VisualizedAs", "Visualizes"), ("Visualizes", "VisualizedAs"), ("SyncedTo", "SyncedBy"), ("SyncedBy", "SyncedTo"),
+    ("References", "ReferencedBy"), ("ReferencedBy", "References"), ("DepictsSameEntity", "DepictsSameEntity"),
+];
+
+/// The relation a confirmed link is written as on each side `(on a, on b)`: the typed kind and its inverse when the evidence states one, else `RelatedTo` on both.
+pub(crate) fn link_relations(kind: Option<&str>) -> (&'static str, &'static str) {
+    kind.and_then(|k| CROSS_MODAL_KINDS.iter().copied().find(|(f, _)| *f == k)).unwrap_or(("RelatedTo", "RelatedTo"))
+}
+
+/// Whether `container` already holds what a link of this relation would add: any edge to `to` for the generic relation (as before), an edge of that very relation for a typed one.
+fn related_with(container: &Value, to: u64, relation: &str) -> bool {
+    container["local_state"]["context"]["relationships"].as_array().map_or(false, |rs| {
+        rs.iter().any(|r| r["target_id"].as_u64() == Some(to) && (relation == "RelatedTo" || r["relation_type"].as_str() == Some(relation)))
+    })
 }
 
 /// Evidence for one pair, read from the store and from the two graphs' stored content. None when either container cannot be read.
@@ -665,7 +688,7 @@ pub(crate) async fn link_project_graphs(store: &dyn super::StoreAccess, executor
                     Err(e) => tracing::warn!(src_id, tgt_id, error = %e, "cross-modal link: the pipeline call failed"),
                 }
             }
-            match ensure_link(store, *a_id, *b_id, "ZeroShot").await {
+            match ensure_link(store, *a_id, *b_id, "ZeroShot", None).await {
                 Ok(_) => {
                     linked = true;
                     super::cross_modal_nodes::request_pair(data_dir, *a_id, *b_id);
@@ -797,5 +820,49 @@ mod tests {
         let after = evidence(&side(1, "audio", &a1, None), &side(2, "video", &b1, None));
         assert!(after.nominators.contains(&"shared_neighbour"));
         assert_ne!(before.fingerprint, after.fingerprint);
+    }
+}
+
+/// 2026-12-30 (step C, typed): a confirmed link keeps the kind its evidence states, with its inverse on the other container.
+#[cfg(test)]
+mod typed_link_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_kind_is_written_with_its_inverse_and_anything_else_stays_generic() {
+        assert_eq!(link_relations(Some("Describes")), ("Describes", "DescribedBy"));
+        assert_eq!(link_relations(Some("DescribedBy")), ("DescribedBy", "Describes"));
+        assert_eq!(link_relations(Some("Implements")), ("Implements", "ImplementedIn"));
+        assert_eq!(link_relations(Some("SyncedTo")), ("SyncedTo", "SyncedBy"));
+        assert_eq!(link_relations(Some("DepictsSameEntity")), ("DepictsSameEntity", "DepictsSameEntity"));
+        assert_eq!(link_relations(None), ("RelatedTo", "RelatedTo"));
+        assert_eq!(link_relations(Some("NotAKind")), ("RelatedTo", "RelatedTo"));
+        // the inverse of the inverse is the kind itself, for every kind in the table
+        for (kind, inverse) in CROSS_MODAL_KINDS {
+            assert_eq!(link_relations(Some(inverse)).1, kind, "{kind}");
+        }
+    }
+
+    #[test]
+    fn every_name_in_the_table_is_a_relation_type_the_container_can_hold() {
+        for (kind, inverse) in CROSS_MODAL_KINDS {
+            for name in [kind, inverse] {
+                assert!(serde_json::from_value::<crate::types::container::RelationType>(json!(name)).is_ok(), "{name} is not a RelationType");
+            }
+        }
+    }
+
+    #[test]
+    fn a_typed_link_is_written_beside_a_generic_edge_and_a_generic_link_is_not_repeated() {
+        let generic = json!({"local_state": {"context": {"relationships": [{"target_id": 9, "relation_type": "RelatedTo"}]}}});
+        // a generic link is satisfied by any edge to the target (as before); a typed one only by an edge of that very relation
+        assert!(related_with(&generic, 9, "RelatedTo"));
+        assert!(!related_with(&generic, 9, "Describes"));
+        assert!(!related_with(&generic, 8, "RelatedTo"));
+        let typed = json!({"local_state": {"context": {"relationships": [{"target_id": 9, "relation_type": "Describes"}]}}});
+        assert!(related_with(&typed, 9, "Describes"));
+        assert!(related_with(&typed, 9, "RelatedTo"), "any edge to the target already satisfies a generic link");
+        assert!(!related_with(&json!({}), 9, "RelatedTo"));
     }
 }

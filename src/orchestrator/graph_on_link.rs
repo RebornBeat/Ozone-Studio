@@ -333,7 +333,7 @@ pub(crate) async fn register_source_graphs_once(store: &dyn StoreAccess) -> usiz
                 continue;
             }
         };
-        if let Err(e) = super::cross_modal_nominate::ensure_link(store, id, graph_id, "CodeAnalysis").await {
+        if let Err(e) = super::cross_modal_nominate::ensure_link(store, id, graph_id, "CodeAnalysis", None).await {
             tracing::warn!(container = id, graph_id, error = %e, "source graph registered but not linked to its file's graph");
         }
         memo.insert(name, json!(id));
