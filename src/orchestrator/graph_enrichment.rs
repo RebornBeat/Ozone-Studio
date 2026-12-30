@@ -6,9 +6,11 @@
 //! asks the same pipeline for `EnrichGraph` with the judge on.
 //!
 //! The queue is a directory, `<data_dir>/graph_enrichment/`, one small file per graph (`<pipeline>_<graph>.json`, written whole through a temporary file):
-//! `{ "pipeline", "graph", "queued", "attempts": [ { "ts", "reason" } ] }`. A file is read when its turn comes, so a restart, a pause or a model outage loses
+//! `{ "pipeline", "graph", "queued", "attempts": [ { "ts", "reason" } ], "not_before" }` (`not_before`, seconds since the epoch, is written only after a failed
+//! attempt). A file is read when its turn comes, so a restart, a pause or a model outage loses
 //! nothing: it leaves only when the pipeline reports the pass ran. A pass that cannot run (the pipeline answers with an error, the call is held, the binary is
-//! missing) keeps its file with the reason appended and goes behind the others. There is no timeout on a vote (the pipeline's own vote core waits for a real
+//! missing) keeps its file with the reason appended, goes behind the others and waits before it is asked for again (`not_before`: 5 s, doubling, held at 60 s, the
+//! delay the cross-modal lanes use; 2026-12-30, C13). There is no timeout on a vote (the pipeline's own vote core waits for a real
 //! answer), so an unanswered question never becomes a NO here. A row that cannot be written stays owed in this process until it can be. Every finished pass is a
 //! line in `<data_dir>/graph_enrichment_done.jsonl`.
 
@@ -35,6 +37,12 @@ fn row_path(data_dir: &Path, pipeline: u64, graph: u64) -> PathBuf {
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// 2026-12-30 (C13): how long a pass that failed waits before it is asked for again: 5 s doubling, held at 60 s, the growing delay the cross-modal lanes use
+/// (`graph_on_link.rs`, operator 2026-11-11 "NO SKIP": retried until it succeeds, never dropped). `failed` is the number of failed attempts so far.
+fn retry_delay_secs(failed: usize) -> u64 {
+    (5u64.saturating_mul(1u64 << failed.saturating_sub(1).min(4))).min(60)
 }
 
 fn write_whole(path: &Path, value: &Value) -> std::io::Result<()> {
@@ -100,12 +108,26 @@ fn next_row(data_dir: &Path) -> Option<(PathBuf, Value)> {
                 continue;
             }
         };
+        // 2026-12-30 (C13): a pass that failed waits until its `not_before`; its file stays, so the wait survives a restart
+        if row["not_before"].as_u64().unwrap_or(0) > now_secs() {
+            continue;
+        }
         let asked = row["attempts"].as_array().map(|a| a.len()).unwrap_or(0);
         let name = path.file_name().and_then(|n| n.to_str()).map(String::from).unwrap_or_default();
         rows.push((asked, name, path, row));
     }
     rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     rows.into_iter().next().map(|(_, _, path, row)| (path, row))
+}
+
+/// 2026-12-30 (C13): when nothing is due, the soonest time a waiting pass is (a file that cannot be read or parsed is ignored here, as `next_row` leaves it).
+fn earliest_wait(data_dir: &Path) -> Option<u64> {
+    std::fs::read_dir(queue_dir(data_dir)).into_iter().flatten().flatten()
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter_map(|r| r["not_before"].as_u64())
+        .min()
 }
 
 /// Ask the pipeline for the judged pass of one graph. The row leaves the queue only when the pipeline reports that the pass ran; anything else is a noted
@@ -139,10 +161,16 @@ async fn run_one(executor: &dyn super::PipelineExecutor, data_dir: &Path, path: 
             if let Some(attempts) = row.get_mut("attempts").and_then(Value::as_array_mut) {
                 attempts.push(json!({ "ts": now_secs(), "reason": reason }));
             }
+            // 2026-12-30 (C13): it is not asked for again at once: 5 s after the first failure, doubling, held at 60 s (the row keeps the time, so a restart keeps the wait)
+            let failed = row["attempts"].as_array().map(|a| a.len()).unwrap_or(1);
+            let wait = retry_delay_secs(failed);
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert("not_before".to_string(), json!(now_secs() + wait));
+            }
             if let Err(e) = write_whole(path, &row) {
                 tracing::warn!(pipeline, graph, error = %e, "graph enrichment: the attempt could not be noted; the row stays as it was");
             }
-            tracing::warn!(pipeline, graph, %reason, attempts = row["attempts"].as_array().map(|a| a.len()).unwrap_or(0),
+            tracing::warn!(pipeline, graph, %reason, attempts = row["attempts"].as_array().map(|a| a.len()).unwrap_or(0), retry_in_s = wait,
                 "graph enrichment: the judged pass did not run; it stays queued");
         }
     }
@@ -155,7 +183,14 @@ pub(crate) fn spawn_worker(executor: Arc<dyn super::PipelineExecutor>, data_dir:
             write_owed(&data_dir);
             match next_row(&data_dir) {
                 Some((path, row)) => run_one(&*executor, &data_dir, &path, row).await,
-                None => wake().notified().await,
+                None => match earliest_wait(&data_dir) {
+                    // 2026-12-30 (C13): nothing is due; sleep until the soonest waiting pass is, or until a new pass is queued
+                    Some(at) => {
+                        let secs = at.saturating_sub(now_secs()).max(1);
+                        tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs(secs)) => {}, _ = wake().notified() => {} }
+                    }
+                    None => wake().notified().await,
+                },
             }
         }
     });
@@ -219,6 +254,29 @@ mod tests {
         let (path, row) = next_row(&dir).unwrap();
         assert!(path.ends_with("100_7.json"));
         assert_eq!(row["graph"], 7);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-12-30 (C13): the delay is the cross-modal lanes' (`graph_on_link.rs`): 5 s, doubling, held at 60 s.
+    #[test]
+    fn the_delay_grows_from_five_seconds_and_is_held_at_sixty() {
+        assert_eq!((1..=7).map(retry_delay_secs).collect::<Vec<u64>>(), vec![5, 10, 20, 40, 60, 60, 60]);
+    }
+
+    /// 2026-12-30 (C13): a pass that failed is not taken before its time, the worker knows when to wake, and when the time has come it is taken again (never dropped).
+    #[test]
+    fn a_failed_pass_waits_for_its_time_and_is_then_taken_again() {
+        let dir = temp_dir("waits");
+        request(&dir, 100, 5);
+        let path = row_path(&dir, 100, 5);
+        let mut row: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        row["not_before"] = json!(now_secs() + 30);
+        std::fs::write(&path, row.to_string()).unwrap();
+        assert!(next_row(&dir).is_none(), "a pass that must wait is not taken");
+        assert!(earliest_wait(&dir).unwrap() >= now_secs() + 29);
+        row["not_before"] = json!(now_secs().saturating_sub(1));
+        std::fs::write(&path, row.to_string()).unwrap();
+        assert!(next_row(&dir).is_some(), "when its time has come it is taken again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

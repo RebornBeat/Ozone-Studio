@@ -356,7 +356,11 @@ impl PromptOrchestrator {
                 "action": {
                     "type": "TriggerSemanticHook",
                     "graph_id": text_graph_id,
-                    "hook_type": "OnInferRelationships"
+                    // 2026-12-30 (R2): both keys, one value. The action's field is `hook_type` in 9 pipelines (text, code, image, audio, video, math, chemistry, dna, EEG) and `hook` in
+                    // the other 18; a pipeline reads its action with a plain serde parse (no alias), so a payload with one key failed in the crates that read the other ("missing
+                    // field"). A serde struct ignores the key it does not name (no pipeline denies unknown fields).
+                    "hook_type": "OnInferRelationships",
+                    "hook": "OnInferRelationships"
                 }
             });
             // 2026-11-27: the hook's result was IGNORED and the graph marked SemanticEnriched regardless (most hooks did nothing). Now only a
@@ -384,7 +388,9 @@ impl PromptOrchestrator {
                 "action": {
                     "type": "TriggerSemanticHook",
                     "graph_id": graph_id,
-                    "hook_type": "OnInferRelationships"
+                    // 2026-12-30 (R2): both keys, as in the text hook above.
+                    "hook_type": "OnInferRelationships",
+                    "hook": "OnInferRelationships"
                 }
             });
             // 2026-11-27: the hook's result was IGNORED and the graph marked SemanticEnriched regardless (most hooks did nothing). Now only a
