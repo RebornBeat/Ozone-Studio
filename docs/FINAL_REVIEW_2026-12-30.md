@@ -55,7 +55,7 @@ The relation vocabulary, the cross-modal edge types (67 declared across 24 modal
 * **Generator drift** (`tools/gen_pipeline_crates.py`): `quote` was missing (fixed, `c729507d`); the chrono line sits in a different place in biology, control and depth than the generator would write (harmless); `task_manager/Cargo.toml` now equals its output.
 * **Constants answering for work:** `AGIActivity` no longer answers a fixed `{"is_active": false}` in the crates I read (depth answers `null` with a basis); the 12-12 survey is older than that fix.
 
-## 4. What needs fixing, with the plan (nothing below is applied)
+## 4. What needs fixing, with the plan (nothing below is applied; the code for each item, written to be applied by hand, is in `FIX_PLAN_AND_CODE_MODIFICATIONS_2026-12-30.md`; what every change committed today did and whether anything was dropped is in `NOTHING_DROPPED_REVIEW_2026-12-30.md`)
 Order: R1 and R2 first (one host rebuild carries both), then R3, then the restart, then the first-run watch list, then the rest.
 
 | ID | What | Evidence | Plan | Decision | Host rebuild |
