@@ -5530,6 +5530,31 @@ impl PromptOrchestrator {
         }
     }
 
+    // Restored 2026-12-30. Commit 1a79d47f (12-17, "AMT re-expansion fires") dropped this helper while it replaced the tail of `on_step_complete` just above: the edited region ran on
+    // through this function. Nothing in that commit meant to remove sub-steps: `stages.rs` still runs a blueprint step's `sub_steps` through this before the main step (the call in the
+    // step loop), and still validates them (`stages.rs` coerces a sub-step's pipeline to 9; `jurisdiction.rs` reviews each one). Body unchanged from `1a79d47f^`.
+    fn build_sub_step_input(
+        &self,
+        state: &OrchestrationState,
+        sub_step: &BlueprintSubStep,
+        context: &str,
+    ) -> Result<serde_json::Value, String> {
+        let mut input = serde_json::json!({
+            "action": sub_step.action,
+            "context": context,
+            "prompt": state.cleaned_prompt
+        });
+
+        // Apply input mappings
+        for (key, value) in &sub_step.input_mapping {
+            if let Some(obj) = input.as_object_mut() {
+                obj.insert(key.clone(), serde_json::json!(value));
+            }
+        }
+
+        Ok(input)
+    }
+
     fn extract_output_text(&self, output: &serde_json::Value) -> String {
         output
             .get("response")

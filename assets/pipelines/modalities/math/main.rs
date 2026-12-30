@@ -1633,7 +1633,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
 
         // 2026-12-26 (master prompt 0.14, W1.3e): the content read as one expression and, when it holds more than one line, as a proof (see the action)
         MathAction::AnalyzeContent { content, format, judge, goal } => {
-            let parse_result = parse_expression_judged(&content, format, true, false, judge).await?;
+            let parse_result = parse_expression_judged(&content, format.clone(), true, false, judge).await?; // cloned: `analyze_proof` below reads `format` again (MathFormat is Clone, not Copy)
             let holds_more_than_one_line = content.lines().map(str::trim).filter(|l| !l.is_empty()).count() > 1;
             let proof_analysis = if holds_more_than_one_line {
                 Some(analyze_proof(&content, format, true, true, judge, goal.as_deref()).await?)
@@ -1699,7 +1699,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             ("CreateGraph", MathResult::Graph(graph))
         }
         // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
-        MathAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await,
+        MathAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await?,
 
         MathAction::UpdateGraph { graph_id, updates } => {
             let graph = update_graph(graph_id, updates).await?;
@@ -3045,7 +3045,8 @@ async fn judge_variable_types(text: &str, variables: &[Variable], judge: bool) -
         out.push(record);
     }
     // a vote whose task did not finish leaves its nomination without a record (the review store has the row)
-    (out, stated.len() - out.len())
+    let without_record = stated.len() - out.len(); // counted before `out` is moved into the tuple
+    (out, without_record)
 }
 
 /// 2026-12-26 (master prompt 0.14, W1.3e): `parse_expression`, then what the judge says about what the rule derived — each fragment the rule did not read
@@ -3182,9 +3183,9 @@ async fn analyze_proof(
         .collect();
 
     let mut steps = Vec::new();
-    let mut axioms_used = Vec::new();
-    let mut theorems_used = Vec::new();
-    let mut definitions_used = Vec::new();
+    let mut axioms_used: Vec<Axiom> = Vec::new(); // typed (2026-12-30): the first `.iter().any(|a| &a.name == …)` below needs the element type before the first push
+    let mut theorems_used: Vec<TheoremReference> = Vec::new();
+    let mut definitions_used: Vec<Definition> = Vec::new();
     let mut gaps = Vec::new();
     // (2026-12-26) what this analysis could not obtain, said with the result; and the proposal calls it made
     let mut not_obtained: serde_json::Value = serde_json::json!({});
@@ -3219,7 +3220,7 @@ async fn analyze_proof(
         let speaks_of_contradiction = lower_line.contains("contradict");
         let first = i == 0;
         let last = i + 1 == lines.len();
-        let (justification_type, evidence) = if let Some((clause, _)) = &assumption {
+        let (justification_type, evidence) = if let Some(Assumption { statement: clause, .. }) = &assumption {
             (JustificationType::Hypothesis, format!("the step's own text states an assumption: \"{clause}\""))
         } else if closes_a_supposition && speaks_of_contradiction {
             (JustificationType::Contradiction, "the step's own text states a contradiction (it closes the supposition in force)".to_string())
@@ -3232,7 +3233,7 @@ async fn analyze_proof(
             // it names no step and states no assumption: the reading is that it follows by a logical rule, and with the judge it is asked as such
             (JustificationType::LogicalRule, "it is not the first step, cites no step by number and states no assumption; no rule here reads a named axiom, theorem or definition".to_string())
         };
-        let (step_type, step_basis) = if let Some((_, kind)) = &assumption {
+        let (step_type, step_basis) = if let Some(Assumption { assumption_type: kind, .. }) = &assumption {
             (match kind { AssumptionType::Case => StepType::CaseIntro, AssumptionType::Induction => StepType::InductionHypothesis, AssumptionType::Contradiction | AssumptionType::Direct | AssumptionType::Arbitrary => StepType::Assumption },
                 format!("its own text states an assumption, read as {kind:?} from its wording"))
         } else if closes_a_supposition && speaks_of_contradiction {
@@ -3395,7 +3396,7 @@ async fn analyze_proof(
                             }
                             claims.push(Claim { site: "math:implicit_step_reference", claim: "implicit_step_reference", step: *step_number, subject: cited_step.to_string(),
                                 nominated_by: "a model read the step as referring to that earlier step, though its text cites no number".to_string(),
-                                question: format!("Step {} of a proof states: {}\nAn earlier step, step {cited_step}, states: {}\nDoes step {step_number} refer to (use the result of) step {cited_step}, though its text names no step number?", steps[at].statement, steps[*cited_step - 1].statement) });
+                                question: format!("Step {step_number} of a proof states: {}\nAn earlier step, step {cited_step}, states: {}\nDoes step {step_number} refer to (use the result of) step {cited_step}, though its text names no step number?", steps[at].statement, steps[*cited_step - 1].statement) });
                         }
                         for (name, kind) in cited {
                             claims.push(Claim { site: "math:cited_result", claim: "cited_result", step: *step_number, subject: format!("{kind}:{name}"),
@@ -3510,7 +3511,7 @@ async fn analyze_proof(
     let goal_used = goal.map(|g| g.trim()).filter(|g| !g.is_empty()).map(str::to_string).or_else(|| stated.map(|(_, line)| line.to_string())).unwrap_or_default();
     let mut completeness: Option<CompletenessResult> = None;
     if check_completeness {
-        completeness = Some(check_completeness(&steps, &goal_used, judge).await?);
+        completeness = Some(crate::check_completeness(&steps, &goal_used, judge).await?); // by path: the parameter of the same name (a bool) shadows the function
     }
 
     // (2026-12-26) the gaps this analysis can see: each verification error at its step, and (when the completeness check ran) each assumption left undischarged
@@ -4025,7 +4026,7 @@ async fn create_graph(
     graph_name: Option<String>,
     link_to_existing: bool,
     run_judge: bool,
-    /// 2026-12-18: `Some((the id the host knows, the id the stored file is named by))` on the judged pass of a stored graph; `None` for a creation.
+    // 2026-12-18: `Some((the id the host knows, the id the stored file is named by))` on the judged pass of a stored graph; `None` for a creation. (A plain comment: a `///` on a parameter does not parse.)
     into_graph_id: Option<(u64, u64)>,
 ) -> Result<MathGraph, String> {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
@@ -4499,7 +4500,7 @@ async fn create_graph(
                 continue;
             }
             let marked = |record: &Value| { let mut p = HashMap::new(); p.insert("judged".to_string(), Value::from(true)); p.insert("judgement".to_string(), record.clone()); p };
-            match n.edge_type {
+            match n.edge_type.clone() { // cloned: `n` is behind a reference, and `n.edge_type` is compared again below
                 Some(edge_type) => {
                     edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: n.from, to_node: n.to, edge_type, weight: 1.0, properties: marked(&record) });
                     // a generalisation is also written as its inverse

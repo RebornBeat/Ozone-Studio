@@ -2101,7 +2101,7 @@ async fn create_graph_into(
     {
         let by = |nodes: &Vec<SonarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
         // one node per path: an existing one is reused, a new one hangs under the root (2026-12-19: a new one is made under a shadow id and kept in `judged_species`)
-        let node = |nodes: &mut Vec<SonarGraphNode>, edges: &mut Vec<SonarGraphEdge>, _node_id: &mut u64, edge_id: &mut u64, node_type: SonarNodeType, path: String, content: String| -> u64 {
+        let mut node = |nodes: &mut Vec<SonarGraphNode>, edges: &mut Vec<SonarGraphEdge>, _node_id: &mut u64, edge_id: &mut u64, node_type: SonarNodeType, path: String, content: String| -> u64 {
             let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/{}", project_id, graph_id, path);
             if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
             if let Some(n) = judged_species.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }

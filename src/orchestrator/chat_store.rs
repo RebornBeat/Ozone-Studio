@@ -335,7 +335,7 @@ impl PromptOrchestrator {
                 let analysis_result = analysis.get("analysis").cloned().unwrap_or_default();
                 // 2026-12-18 (master prompt 0.13 A): the response text's own chunks (sentences, grammar, coreference) go into the graph with the analysis. A chat turn gets
                 // the same sentence-level graph as a prompt or a file, through the same pass-through of what the pipeline returned.
-                let chunks = crate::orchestrator::file_reader::text_chunks_of(&analysis);
+                let chunks = super::graphs::file_reader::text_chunks_of(&analysis);
                 let gid = retry_until_ok("chat persist: response graph", || async {
                     let g = executor
                         .execute(

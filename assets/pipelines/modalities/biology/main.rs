@@ -3779,7 +3779,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                 let fail = |e: &str| BiologyModalityOutput { success: false, error: Some(e.to_string()), ..Default::default() };
                 let Some(project_id) = *project_id else { return Ok(fail("a pathway file is read into a project's graph: give project_id")) };
                 return Ok(match format {
-                    PathwayFileFormat::KGML => kgml_graph(&executor, file_path, project_id).await,
+                    PathwayFileFormat::KGML => kgml_graph(&executor, file_path, project_id, false).await, // `Analyze` carries no judge flag: the documented default (the edges say they were not judged)
                     PathwayFileFormat::SBML => sbml_graph(&executor, file_path, project_id).await,
                     PathwayFileFormat::BioPAX => biopax_graph(&executor, file_path, project_id).await,
                     PathwayFileFormat::GMT => gmt_graph(&executor, file_path, project_id).await,

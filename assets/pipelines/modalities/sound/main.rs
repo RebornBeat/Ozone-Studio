@@ -2709,9 +2709,10 @@ Return ONLY valid JSON:
                 Err(_) => None,
             };
             let evidence = format!("a vocalization of {:.1} ms, peak {:.0} Hz, spectral centroid {:.0} Hz, bandwidth {:.0} Hz", duration_ms, peak_freq, features.spectral_centroid_hz, features.spectral_bandwidth_hz);
+            let ex = &executor; // borrowed, not moved: the vote closure may run more than once, and `executor` is used again below
             let named = judge::vote_labels("sound:identify_species", proposed.map(|p| vec![p]).unwrap_or_default(),
                 |p: &(String, String, String)| Some((evidence.clone(), format!("species {} ({})", p.0, p.1))),
-                |q: String| async move { executor.llm_zero_shot(&q, 20).await }).await;
+                |q: String| async move { ex.llm_zero_shot(&q, 20).await }).await;
             let Some((common_name, scientific_name, tax_group)) = named.into_iter().next() else {
                 return Ok(SoundReconstructionOutput { success: true, species_identification: None, error: Some("species: no name was proposed or none was confirmed by the yes/no vote: not identified (absent, not a species called Unknown)".to_string()), ..Default::default() });
             };

@@ -1217,7 +1217,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("CreateGraph", DNAResult::Graph(graph))
         }
         // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
-        DNAAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await,
+        DNAAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await?,
 
         DNAAction::UpdateGraph { graph_id, updates } => {
             let graph = update_graph(graph_id, updates).await?;
@@ -3315,7 +3315,7 @@ async fn create_graph(
         let shares: Vec<(f64, usize)> = kmers.iter().filter(|(b, _)| b != a).map(|(b, kb)| { let shared = ka.intersection(kb).count(); (shared as f64 / (ka.len() + kb.len() - shared).max(1) as f64, *b) }).collect();
         let Some((best, _)) = shares.iter().max_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
         for (score, b) in shares.iter().filter(|(s, _)| *s > 0.0 && *s >= best / 2.0) {
-            if !asked.insert((*a).min(*b), (*a).max(*b)) { continue; }
+            if !asked.insert(((*a).min(*b), (*a).max(*b))) { continue; }
             let (x, y) = (&analysis.genes[*a], &analysis.genes[*b]);
             let (Some(an), Some(bn)) = (nid(&nodes, DNANodeType::Gene, x.start, x.end), nid(&nodes, DNANodeType::Gene, y.start, y.end)) else { continue };
             nominations.push(Nom { from: an, to: bn, site: "dna:similar", nominated_by: "a shared 8-mer fraction (Jaccard) of at least half of the gene's best partner's".to_string(), question: format!(
@@ -3646,7 +3646,7 @@ async fn get_graph(graph_id: u64) -> Result<DNAGraph, String> {
 
     Ok(DNAGraph {
         graph_id,
-        name,
+        name: name.clone(), // cloned: `sequence_info` below still reads `name`
         modality: MODALITY.to_string(),
         project_id,
         // read back what the sidecar stored; a graph persisted before the sequence info was stored keeps what can be READ (its name, the furthest

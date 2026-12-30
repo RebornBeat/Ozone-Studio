@@ -2248,7 +2248,7 @@ async fn create_graph_into(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             let mut properties = HashMap::new();
             properties.insert("basis".to_string(), serde_json::json!(format!("two bounding boxes: {what}")));
             if !run_judge { properties.insert("judged".to_string(), serde_json::Value::Null); properties.insert("judgement".to_string(), serde_json::json!(graph_enrich::PENDING_LABEL)); }
-            edges.push(GeoGraphEdge { edge_id: *edge_id, from_node: x, to_node: y, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edges.push(GeoGraphEdge { edge_id: *edge_id, from_node: x, to_node: y, edge_type: t.clone(), weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
             edge_nominations.push(judge::Nomination { id: *edge_id, site: "geo:bbox_relation", nominated_by: format!("two bounding boxes: {what} (a rule on the boxes; the pair has no exact outlines)"),
                 question: format!("Place 1: {}. Place 2: {}. Their bounding boxes say: {}. Does the relation {:?} hold from place 1 to place 2?", said(x), said(y), what, t) });
             *edge_id += 1;
@@ -3385,7 +3385,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                     .filter_map(|n| n.point.as_ref().map(|p| (n.node_id, haversine_distance_m(p, wp), n.content.clone())))
                     .collect();
                 candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                let Some(&(_, nearest, _)) = candidates.first() else {
+                let Some(&(nearest_id, nearest, _)) = candidates.first() else {
                     snaps.push(None);
                     snap_rows.push(serde_json::json!({ "waypoint": wi, "lat": wp.lat, "lon": wp.lon, "candidates": [], "note": "no node of the routable network has a point" }));
                     continue;
@@ -3403,7 +3403,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                     }
                     rows.push(row);
                 }
-                let chosen = if judge { confirmed.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, _)| *n).or(Some(nearest)) } else { Some(nearest) };
+                let chosen = if judge { confirmed.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, _)| *n).or(Some(nearest_id)) } else { Some(nearest_id) };
                 if judge && confirmed.is_empty() { notes.push(format!("waypoint {}: no candidate node was confirmed as its snap; the nearest one is used, {:.0} m away", wi + 1, nearest)); }
                 if !judge { notes.push(format!("waypoint {}: snapped to the nearest node of the routable network, {:.0} m away (not judged: the call did not ask for the judge)", wi + 1, nearest)); }
                 if let Some(c) = chosen { if let Some(r) = rows.iter_mut().find(|r| r["node_id"].as_u64() == Some(c)) { r["chosen"] = serde_json::json!(true); } }

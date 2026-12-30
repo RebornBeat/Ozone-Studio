@@ -71,7 +71,8 @@ pub const NOMINATION_CALLS_IN_FLIGHT: usize = 4;
 /// verdict (never an invented one) and writes a row to the review store.
 pub async fn judge_nominations<F, Fut>(nominations: &[Nomination], ask: F) -> Vec<(u64, serde_json::Value, bool)>
 where
-    F: Fn(&str, String) -> Fut + Clone + Send + 'static,
+    // `Sync` (2026-12-30, operator-approved): each vote is a spawned task and `confirm` holds a reference to the call across its awaits, so the call must be shareable between threads
+    F: Fn(&str, String) -> Fut + Clone + Send + Sync + 'static,
     Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
 {
     let mut judged: Vec<Option<(u64, serde_json::Value, bool)>> = nominations.iter().map(|_| None).collect();

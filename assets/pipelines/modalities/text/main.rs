@@ -3884,6 +3884,15 @@ fn fallback_chain_from_env() -> Vec<FallbackCandidate> {
         .collect()
 }
 
+/// (W1-T T3) how `span_node` treats a span that already has a node: never reuse it (a new node every time), reuse it and link the container to it, or reuse it with no new edge.
+/// (Declared here, at module level: an `enum` cannot be declared inside an `impl`, where it stood until 2026-12-30.)
+#[derive(Clone, Copy, PartialEq)]
+enum SpanReuse {
+    Never,
+    Link,
+    Plain,
+}
+
 impl TextModalityPipeline {
     pub fn new(executor: Arc<dyn PipelineExecutor>) -> Self {
         Self {
@@ -4387,13 +4396,15 @@ impl TextModalityPipeline {
         let strength = k_validation::configured_strength();
         let judged = |site: &str, question: &str| {
             let prompt = format!("{shown}\n\nQUESTION: {question} Answer YES or NO.");
+            // an owned copy: the future this closure returns must not borrow the closure's own argument (a closure cannot name that lifetime)
+            let site = site.to_string();
             async move {
                 // (W1-T item 11 = 0.13 B) no model has answered yet: the question stays without a verdict (counted, and in the review queue) instead of waiting for one
                 if !Self::model_answered() {
-                    Self::vote_not_obtained(site, &prompt, true);
+                    Self::vote_not_obtained(&site, &prompt, true);
                     return None;
                 }
-                if self.confirm_times_yes(site, prompt.clone(), strength).await { Some(true) } else if self.confirm_times_no(site, prompt, strength).await { Some(false) } else { None }
+                if self.confirm_times_yes(&site, prompt.clone(), strength).await { Some(true) } else if self.confirm_times_no(&site, prompt, strength).await { Some(false) } else { None }
             }
         };
         let has_abstract = judged("text_document_abstract_vote", "Does this document have an abstract or summary section of its own?").await;
@@ -11598,14 +11609,6 @@ Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation":
                 | (GrammarNodeType::AppositivePhrase, GrammarNodeType::Apposition)
                 | (GrammarNodeType::ParentheticalPhrase | GrammarNodeType::ParentheticalClause, GrammarNodeType::Parenthetical)
         )
-    }
-
-    /// (W1-T T3) how `span_node` treats a span that already has a node: never reuse it (a new node every time), reuse it and link the container to it, or reuse it with no new edge
-    #[derive(Clone, Copy, PartialEq)]
-    enum SpanReuse {
-        Never,
-        Link,
-        Plain,
     }
 
     /// (W1-T T3) the offsets a grammar node states, when it states any: `0, 0` is the default of a node the extraction gave no position

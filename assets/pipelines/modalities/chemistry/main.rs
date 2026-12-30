@@ -1275,7 +1275,7 @@ async fn execute_action(input: Value) -> Result<Value, String> {
             ("CreateGraph", ChemistryResult::Graph(graph))
         }
         // 2026-12-18 (master prompt 0.13 B): the judged pass of a stored graph (see `enrich_graph`)
-        ChemistryAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await,
+        ChemistryAction::EnrichGraph { graph_id, judge } => enrich_graph(graph_id, judge).await?,
 
         ChemistryAction::UpdateGraph { graph_id, updates } => {
             let graph = update_graph(graph_id, updates).await?;
