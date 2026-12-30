@@ -54,6 +54,8 @@ mod judge; // E10: yes/no strength-N judgement sites   // 2026-11-26: shared Sim
 mod semantic_relations; // 2026-12-19: the whole graph's semantic relations, proposed, validated, voted (what every executor-template crate has as HOOK 2; this crate never had)
 #[path = "../../shared/llm_review.rs"]
 mod llm_review; // 2026-11-27: a model reply that cannot be read is captured for review (the JSON extractor of the relation proposals)
+#[path = "../../shared/stored_edges.rs"]
+mod stored_edges; // 2026-12-30 (C2): the semantic hook appends its confirmed edges to the stored graph file as JSON (read again at the write; every other key kept)
 
 // ============================================================================
 // PIPELINE METADATA
@@ -3329,12 +3331,11 @@ async fn link_to_modality(
     })
 }
 
-/// Real counts from the actual persisted graph — this previously returned
-/// hardcoded `nodes_processed: 10, edges_added: 5, annotations_added: 15`
-/// unconditionally. Full semantic enrichment (real cross-node annotation
-/// generation) is a separate, larger task — this fixes the immediate
-/// honesty problem without pretending enrichment exists: annotations_added
-/// stays a real, honest 0.
+/// 2026-12-30 (C2, ZCode's plan of 2026-12-12 "7 gen-1 honest zeros made real"): the semantic hook, built. It had answered "not built" since 2026-11-27 (it had reported success
+/// with zero work before that). `OnGraphCreated` and `OnInferRelationships` run the voted inference this crate's graph build already has (`infer_semantic_relationships_validated`:
+/// every node, in windows sized to the reading model, each proposal checked against the node ids and voted, a refused one kept for review) over the STORED graph and append the
+/// confirmed edges to the file; a repeat adds nothing twice. `OnEdgeCompletion` drops the edges whose ends are no nodes. `OnCrossModalityLink` carries no target graph in this crate's
+/// hook, so there is nothing for it to write (`LinkToModality`, which names both graphs, writes the link): it says so and succeeds at nothing. Never a success with no work.
 async fn trigger_semantic_hook(
     graph_id: u64,
     hook_type: ZSEIHookType,
@@ -3343,15 +3344,49 @@ async fn trigger_semantic_hook(
     let start_time = std::time::Instant::now();
 
     let graph = get_graph(graph_id).await?;
+    let nodes_processed = graph.nodes.len();
+    let dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = std::path::Path::new(&dir).join(format!("graphs/chemistry_{}.json", graph_id));
+    let mut edges_added = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    match hook_type {
+        ZSEIHookType::OnGraphCreated | ZSEIHookType::OnInferRelationships => {
+            // the long step (every node, in windows, each proposal voted): nothing is written while it runs
+            let confirmed = infer_semantic_relationships_validated(&graph.nodes).await;
+            let new_edges: Vec<stored_edges::NewEdge> = confirmed
+                .into_iter()
+                .map(|(from, to, edge_type, evidence)| {
+                    let mut properties = serde_json::Map::new();
+                    properties.insert("basis".to_string(), Value::from("proposed by the model over the whole graph and voted (chemistry:proposed_relation), by the hook OnInferRelationships"));
+                    properties.insert("judged".to_string(), Value::from(true));
+                    properties.insert("evidence".to_string(), Value::from(evidence));
+                    stored_edges::NewEdge { from, to, edge_type: serde_json::to_value(&edge_type).unwrap_or(Value::Null), properties }
+                })
+                .collect();
+            // the file is read again at the write: a judged pass or an update that wrote it while the votes ran is kept
+            match stored_edges::append_edges(&path, new_edges, true) {
+                Ok(n) => edges_added = n,
+                Err(e) => errors.push(e),
+            }
+        }
+        ZSEIHookType::OnEdgeCompletion => {
+            if let Err(e) = stored_edges::drop_dangling_edges(&path) {
+                errors.push(e);
+            }
+        }
+        ZSEIHookType::OnCrossModalityLink => {
+            errors.push("OnCrossModalityLink names no target graph in this crate's hook: the link is written by LinkToModality, which names both graphs (nothing was done here)".to_string());
+        }
+    }
 
     Ok(HookResult {
         hook_type,
-        success: false,
-        nodes_processed: graph.nodes.len(),
-        edges_added: graph.edges.len(),
+        success: errors.is_empty(),
+        nodes_processed,
+        edges_added,
         annotations_added: 0,
         processing_time_ms: start_time.elapsed().as_millis() as u64,
-        errors: vec!["no semantic-hook processing is built for this modality: nothing was done (2026-11-27: this reported success with zero work)".to_string()],
+        errors,
     })
 }
 

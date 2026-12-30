@@ -2258,7 +2258,9 @@ async fn create_graph_into(
             Err(e) => Err(format!("the rebuilt graph cannot be serialized: {e}")),
         };
         return match judged {
-            Ok(_) => SonarModalityOutput { success: true, graph_id: Some(existing), graph: Some(final_graph), save_error, ..Default::default() },
+            // 2026-12-30 (W1.3c, Findings 13 and 14): the graph returned is the STORED one after the merge (not the rebuilt one wearing its id), and the merge report goes out in
+            // `query_result`, where the host's enrichment worker records it. A stored graph that cannot be read back falls back to the rebuilt one, as before.
+            Ok(report) => SonarModalityOutput { success: true, graph_id: Some(existing), graph: Some(executor.load_graph(existing).unwrap_or(final_graph)), query_result: Some(report), save_error, ..Default::default() },
             Err(e) => SonarModalityOutput { success: false, graph_id: Some(existing), error: Some(format!("the judged pass of graph {existing} was NOT written: {e}")), ..Default::default() },
         };
     } else if let Err(e) = persist_sonar_graph(&mut final_graph).await {

@@ -35,6 +35,12 @@ mod model_call; // 2026-12-16: pipeline-9 call for the judgement site
 mod k_validation; // 2026-12-16: the one vote primitive
 #[path = "../../shared/judge.rs"]
 mod judge; // 2026-12-16: yes/no strength-N judgement sites
+#[path = "../../shared/semantic_relations.rs"]
+mod semantic_relations; // 2026-12-30 (C2): the whole graph's semantic relations, proposed, validated, voted (as chemistry, dna and math have)
+#[path = "../../shared/llm_review.rs"]
+mod llm_review; // 2026-12-30 (C2): a model reply that cannot be read is captured for review (the JSON extractor of the relation proposals)
+#[path = "../../shared/stored_edges.rs"]
+mod stored_edges; // 2026-12-30 (C2): the semantic hook appends its confirmed edges to the stored graph file as JSON (read again at the write; every other key kept)
 
 // ============================================================================
 // PIPELINE METADATA
@@ -2349,26 +2355,134 @@ async fn link_to_modality(
     })
 }
 
+/// 2026-12-30 (C2): the edge type of this graph that a name from the model maps to. Only the SEMANTIC types are offered: the temporal ones (Precedes, Follows, Overlaps,
+/// Contains, TransitionsTo) are measured from the shots' times at creation. A name the graph does not hold is None (kept for review).
+fn map_video_edge_str(s: &str) -> Option<VideoEdgeType> {
+    Some(match s.trim() {
+        "SimilarTo" => VideoEdgeType::SimilarTo,
+        "ContinuesFrom" => VideoEdgeType::ContinuesFrom,
+        _ => return None,
+    })
+}
+
+async fn infer_semantic_relationships_window(nodes: &[VideoGraphNode]) -> Vec<(u64, u64, VideoEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let node_list: Vec<Value> = nodes.iter().map(|n| serde_json::json!({
+        "node_id": n.node_id, "type": format!("{:?}", n.node_type), "label": n.label, "content": n.content,
+        "start_s": n.time_range.as_ref().map(|t| t.start), "end_s": n.time_range.as_ref().map(|t| t.end),
+    })).collect();
+    let prompt = format!(r#"Identify the semantic relationships between these nodes of a video graph (one video's scenes, shots, keyframes, tracked objects and transcript, with their times in seconds).
+
+Nodes: {}
+
+Edge types this graph holds for this: SimilarTo, ContinuesFrom
+
+Give each item "edge_type" (one of those names), "relation" (one of: {}), "reason" (a short reason) and "evidence" (what in the two nodes' own content states it). Propose a relationship only where the nodes' own content supports it: the order and overlap in time are already measured and are of no interest; two shots of the same scene or subject, or a shot that continues the action of an earlier one across a cut, are.
+
+Return ONLY a valid JSON array:
+[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "RelationName", "evidence": "short reason"}}]"#,
+        serde_json::to_string_pretty(&node_list).unwrap_or_default(),
+        semantic_relations::ZSEI_RELATIONS.join(", "));
+    let raw = match model_call::ask("video", "proposed_relation", prompt, semantic_relations::reply_budget_tokens()).await {
+        Ok(raw) => raw,
+        Err(e) => { eprintln!("video semantic relations: the proposal call failed, so this window proposed nothing: {e}"); return vec![]; }
+    };
+    let items: Vec<Value> = serde_json::from_str(&llm_review::extract_reviewed(&raw, '[', ']', "[]", env!("CARGO_PKG_NAME"))).unwrap_or_default();
+    let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
+    let proposal = serde_json::json!({ "relations": items.iter().map(|v| serde_json::json!({
+        "from": v["from_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "to": v["to_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+        "relation": v["relation"].as_str().unwrap_or(""),
+        "evidence": v["evidence"].as_str().unwrap_or(""),
+    })).collect::<Vec<_>>() });
+    let validated = semantic_relations::validate_structural(&proposal, &ids);
+    let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter().map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone()))).collect();
+    // every proposal is either an edge to vote on or a row for review: none is dropped without a record
+    let mut edges: Vec<(u64, u64, VideoEdgeType, String)> = Vec::new();
+    for v in &items {
+        let shown = v.to_string();
+        let (Some(from), Some(to)) = (v["from_node_id"].as_u64(), v["to_node_id"].as_u64()) else {
+            judge::record_unresolved("video:proposed_relation", &shown, "a node id that is not a number, so no node of this window");
+            continue;
+        };
+        let label = v["relation"].as_str().unwrap_or("").trim().to_string();
+        if !accepted.contains(&(from.to_string(), to.to_string(), label)) {
+            judge::record_unresolved("video:proposed_relation", &shown, "not accepted by the structural check: a node id not shown in this window, a pair of one node with itself, or a relation name with no ZSEI mapping");
+            continue;
+        }
+        match map_video_edge_str(v["edge_type"].as_str().unwrap_or("")) {
+            Some(edge_type) => edges.push((from, to, edge_type, v["reason"].as_str().unwrap_or("").to_string())),
+            None => judge::record_unresolved("video:proposed_relation", &shown, "an edge_type this graph does not hold for this"),
+        }
+    }
+    edges
+}
+
+/// 2026-12-30 (C2): the whole graph, in windows that each fit the reading model; each proposal is then voted, and a refused one is kept for review.
+async fn infer_semantic_relationships_validated(nodes: &[VideoGraphNode]) -> Vec<(u64, u64, VideoEdgeType, String)> {
+    if nodes.len() < 2 { return vec![]; }
+    let mut all: Vec<(u64, u64, VideoEdgeType, String)> = Vec::new();
+    for (a, b) in semantic_relations::windows_for(&nodes.iter().map(|n| n.content.len()).collect::<Vec<usize>>()) {
+        for e in infer_semantic_relationships_window(&nodes[a..b]).await {
+            if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1 && x.2 == e.2) { all.push(e); }
+        }
+    }
+    let describe = |id: &u64| nodes.iter().find(|n| n.node_id == *id).map(|n| format!("{:?}: {} ({})", n.node_type, n.label, n.content));
+    let (kept, refused) = judge::vote_relations("video:proposed_relation", all, describe, |p: String| async move { model_call::ask("video", "proposed_relation", p, 20).await }).await;
+    for (what, why) in refused { judge::record_unresolved("video:proposed_relation", &what, &why); }
+    kept
+}
+
+/// 2026-12-30 (C2, ZCode's plan of 2026-12-12 "7 gen-1 honest zeros made real"): the semantic hook, built (see audio's). Never a success with no work.
 async fn trigger_semantic_hook(
-    _graph_id: u64,
+    graph_id: u64,
     hook_type: ZSEIHookType,
     _options: HookOptions,
 ) -> Result<HookResult, String> {
     let start_time = std::time::Instant::now();
 
-    // Honest zero — no real hook-processing logic exists yet for this
-    // modality (2026-10-12 audit finding: previously returned hardcoded
-    // non-zero fake metrics — 12/6/18 — regardless of input). Full semantic
-    // enrichment is a separate, larger task; this fixes the immediate
-    // honesty problem without pretending enrichment exists.
+    let graph = get_graph(graph_id).await?;
+    let nodes_processed = graph.nodes.len();
+    let dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = std::path::Path::new(&dir).join(format!("graphs/video_{}.json", graph_id));
+    let mut edges_added = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    match hook_type {
+        ZSEIHookType::OnGraphCreated | ZSEIHookType::OnInferRelationships => {
+            let confirmed = infer_semantic_relationships_validated(&graph.nodes).await;
+            let new_edges: Vec<stored_edges::NewEdge> = confirmed
+                .into_iter()
+                .map(|(from, to, edge_type, evidence)| {
+                    let mut properties = serde_json::Map::new();
+                    properties.insert("basis".to_string(), Value::from("proposed by the model over the whole graph and voted (video:proposed_relation), by the hook OnInferRelationships"));
+                    properties.insert("judged".to_string(), Value::from(true));
+                    properties.insert("evidence".to_string(), Value::from(evidence));
+                    stored_edges::NewEdge { from, to, edge_type: serde_json::to_value(&edge_type).unwrap_or(Value::Null), properties }
+                })
+                .collect();
+            match stored_edges::append_edges(&path, new_edges, true) {
+                Ok(n) => edges_added = n,
+                Err(e) => errors.push(e),
+            }
+        }
+        ZSEIHookType::OnEdgeCompletion => {
+            if let Err(e) = stored_edges::drop_dangling_edges(&path) {
+                errors.push(e);
+            }
+        }
+        ZSEIHookType::OnCrossModalityLink => {
+            errors.push("OnCrossModalityLink names no target graph in this crate's hook: the link is written by LinkToModality, which names both graphs (nothing was done here)".to_string());
+        }
+    }
+
     Ok(HookResult {
         hook_type,
-        success: false,
-        nodes_processed: 0,
-        edges_added: 0,
+        success: errors.is_empty(),
+        nodes_processed,
+        edges_added,
         annotations_added: 0,
         processing_time_ms: start_time.elapsed().as_millis() as u64,
-        errors: vec!["no semantic-hook processing is built for this modality: nothing was done (2026-11-27: this reported success with zero work)".to_string()],
+        errors,
     })
 }
 
