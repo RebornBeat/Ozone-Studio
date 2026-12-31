@@ -1632,6 +1632,7 @@ async fn execute_pipeline_inner(
             &req.input,
             "external pipeline dispatch — no project standing context (not a chat request)",
             "pipeline-execute-review",
+            None,
         )
         .await;
         if review.awaiting {
@@ -8439,7 +8440,17 @@ async fn jurisdiction_review_for_call(
     input: &serde_json::Value,
     context_note: &str,
     entry: &str,
+    // 2026-12-31 (jurisdiction review, operator's question "is this part of the walk / AMT / task?"): the call's OWN context, so a call made from a walk is
+    // reviewed against ITS project's scopes and its awaiting item is linked to ITS task. A call with no context behaves exactly as before.
+    call_context: Option<&serde_json::Value>,
 ) -> crate::orchestrator::jurisdiction::JurisdictionGateResult {
+    let ctx_id = |key: &str| -> Option<u64> {
+        let c = call_context?;
+        let v = c.get(key).or_else(|| c.get("origin").and_then(|o| o.get(key)))?;
+        v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+    };
+    let call_project_id = ctx_id("project_id");
+    let call_task_id = ctx_id("task_id");
     let base_executor_adapter = Arc::new(crate::orchestrator::RegistryExecutorAdapter {
         registry: runtime.pipeline_registry.clone(),
     });
@@ -8471,7 +8482,7 @@ async fn jurisdiction_review_for_call(
     } else {
         None
     };
-    let rules = orchestrator.load_jurisdiction_rules(region.as_deref()).await;
+    let rules = orchestrator.load_jurisdiction_rules_for_request(region.as_deref(), call_project_id).await.0;
     let review_input = redact_binary_for_review(input);
     let haystack = format!("{} {} {}", tool, agent, serde_json::to_string(&review_input).unwrap_or_default()).to_lowercase();
     let mut jr = crate::orchestrator::jurisdiction::JurisdictionGateResult {
@@ -8508,7 +8519,7 @@ async fn jurisdiction_review_for_call(
             entry,
             false,
             &data_dir,
-            None,
+            call_task_id,
         )
         .await;
     }
@@ -8651,6 +8662,7 @@ async fn mcp_call(
             &call_input,
             "MCP tool call — no project standing context (not a chat request)",
             "mcp-call",
+            call_ctx_json.as_ref(),
         )
         .await
     };
