@@ -294,6 +294,41 @@ pub async fn mirror(zsei: &ZSEI, data_dir: &str, req: &MirrorRequest) -> Result<
                             verification: None,
                         });
                     }
+                    // 2026-12-31 (health review 15a, operator: "calls on the graph ... native relationships ... the full context traversable"): the call's
+                    // PROJECT and the jurisdiction rule sets its review applied are EDGES, not only keywords. The caller supplies real container ids it
+                    // checked exist (`detail.project_container_id`, `detail.cited_scope_container_ids`); an absent key adds nothing, a zero id is ignored.
+                    if let Some(p) = req.detail.as_ref().and_then(|d| d.get("project_container_id")).and_then(|v| v.as_u64()).filter(|id| *id > 0) {
+                        rels.push(Relation {
+                            target_id: p as _,
+                            relation_type: RelationType::PartOf,
+                            discovered_via: DiscoveryMethod::Manual,
+                            graph_hops: None,
+                            verification: None,
+                        });
+                    }
+                    let mut seen_scope: Vec<u64> = Vec::new();
+                    for id in req
+                        .detail
+                        .as_ref()
+                        .and_then(|d| d.get("cited_scope_container_ids"))
+                        .and_then(|v| v.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_u64())
+                        .filter(|id| *id > 0)
+                    {
+                        if seen_scope.contains(&id) {
+                            continue;
+                        }
+                        seen_scope.push(id);
+                        rels.push(Relation {
+                            target_id: id as _,
+                            relation_type: RelationType::JurisdictionScope,
+                            discovered_via: DiscoveryMethod::Manual,
+                            graph_hops: None,
+                            verification: None,
+                        });
+                    }
                     rels
                 },
                 learned_associations: vec![],
@@ -396,6 +431,34 @@ mod tests {
         assert_eq!(stored, SHARED_CONTEXT_ROOT_ID);
         let data_dir = dir.to_string_lossy().into();
         (zsei, data_dir, dir)
+    }
+
+    // 2026-12-31 (health review 15a): a call's project and the rule sets its review applied are EDGES (PartOf, JurisdictionScope); zero and repeated ids add nothing.
+    #[tokio::test]
+    async fn a_tool_call_event_links_its_project_and_the_rule_sets_its_review_applied() {
+        let (zsei, data_dir, _dir) = test_zsei().await;
+        let id = mirror(
+            &zsei,
+            &data_dir,
+            &MirrorRequest {
+                kind: "tool_call".into(),
+                agent: "zcode".into(),
+                title: "edges".into(),
+                body: String::new(),
+                files: vec![],
+                detail: Some(serde_json::json!({ "project_container_id": 77, "cited_scope_container_ids": [88, 88, 0, 99] })),
+                scope: Some("workspace".into()),
+                workspace_id: Some(1),
+                project_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let c = zsei.get_container(id).await.unwrap().unwrap();
+        let rels = &c.local_state.context.relationships;
+        assert!(rels.iter().any(|r| r.target_id == 77 && r.relation_type == RelationType::PartOf), "the project edge");
+        let scopes: Vec<u64> = rels.iter().filter(|r| r.relation_type == RelationType::JurisdictionScope).map(|r| r.target_id as u64).collect();
+        assert_eq!(scopes, vec![88, 99], "each cited rule set once; a zero id is no edge");
     }
 
     // T-CO1: scoping keywords — ws:<id> for workspace, scope:global for global.

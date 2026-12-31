@@ -1025,7 +1025,7 @@ pub(crate) fn jurisdiction_tags_from_topics(topics: &[String]) -> Vec<String> {
     out
 }
 
-fn scope_label(r: &JurisdictionRule) -> String {
+pub(crate) fn scope_label(r: &JurisdictionRule) -> String {
     match &r.scope {
         JurisdictionScope::Global => "global".to_string(),
         JurisdictionScope::National(n) => format!("national:{}", n.to_lowercase()),

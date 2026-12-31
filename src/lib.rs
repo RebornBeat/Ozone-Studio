@@ -1517,6 +1517,8 @@ impl OzoneRuntime {
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                         let _woken = crate::orchestrator::meta_loop::drain_awaiting_once(&aw_data_dir);
+                        // 2026-12-31: a jurisdiction hold is a real finding the meta loops and the assistant hear (once), with an order item when a person must clear it
+                        let _surfaced = crate::orchestrator::meta_loop::surface_held_items_once(&aw_data_dir, &aw_task_manager).await;
                         for item in crate::orchestrator::awaiting::take_resume_requests(&aw_data_dir) {
                             let tid = item.task_id.as_deref().and_then(|t| t.parse::<u64>().ok());
                             if let Some(tid) = tid {

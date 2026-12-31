@@ -1523,6 +1523,124 @@ pub fn drain_awaiting_once(data_dir: &str) -> usize {
     due.len()
 }
 
+/// The awaiting kinds the jurisdiction path opens: a review that could not be judged, an operator-held confirmation, a held outbound transfer, an
+/// agreement that is not accepted.
+fn is_jurisdiction_attention_kind(kind: &str) -> bool {
+    matches!(kind, "jurisdiction_review" | "jurisdiction_confirm" | "outbound_transfer" | "jurisdiction_agreement")
+}
+/// Of those, the kinds a person (not a re-judging walk) has to clear: they get an order item (a todo) as well as the ripple.
+fn is_operator_held_kind(kind: &str) -> bool {
+    matches!(kind, "jurisdiction_confirm" | "outbound_transfer" | "jurisdiction_agreement")
+}
+/// What the order item says. It names the KIND, the id and the date only: never the request, the reasoning or any subject, which can quote personal data.
+fn held_item_prompt(kind: &str, await_id: &str, created_ms: u64) -> String {
+    let day = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(created_ms as i64)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "an unknown date".to_string());
+    format!("Jurisdiction hold ({kind}, id {await_id}) has been awaiting since {day}. Open the Jurisdiction panel (holds) to resolve it; nothing proceeds on the held call until then.")
+}
+
+/// 2026-12-31 (health review 15b / 15d, operator: "what the meta hears is part of the health monitor ... all via all registries"): the jurisdiction path used
+/// to emit NOTHING when a review could not be judged or a call was held, so no meta loop, no consciousness record and no assistant digest ever heard of it
+/// (one `jurisdiction_confirm` sat for 54 days). For every OPEN awaiting item of a jurisdiction kind that has not been surfaced yet this puts a real
+/// `Finding` ripple on the graph (`JurisdictionHold`: wakes the meta loops and the assistant through their own gates, echo protection and minimum gap
+/// included) and, for the kinds a person has to clear, one `kind=todo` order item with a `remind_at` (the assistant already speaks about those). Each
+/// item is surfaced ONCE (ledger `legal_attention_ledger.json`); when an item is no longer awaiting, its todo is completed. No model call. Returns how many
+/// items were newly surfaced.
+pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<tokio::sync::RwLock<crate::task::TaskManager>>) -> usize {
+    use std::path::Path;
+    let ledger_path = Path::new(data_dir).join("legal_attention_ledger.json");
+    let mut ledger: serde_json::Map<String, serde_json::Value> = crate::durable_write::read_to_string(&ledger_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let all = super::awaiting::load_all(data_dir);
+    let open: Vec<&super::awaiting::AwaitingItem> = {
+        // the latest row per await_id wins (load_all returns every row)
+        let mut latest: std::collections::HashMap<&str, &super::awaiting::AwaitingItem> = std::collections::HashMap::new();
+        for i in &all {
+            latest.insert(i.await_id.as_str(), i);
+        }
+        latest.into_values().filter(|i| i.status == super::awaiting::STATUS_AWAITING && is_jurisdiction_attention_kind(&i.kind)).collect()
+    };
+    let mut surfaced = 0usize;
+    for item in &open {
+        if ledger.contains_key(&item.await_id) {
+            continue;
+        }
+        super::ripple_class::emit_finding("JurisdictionHold");
+        let mut todo_id: Option<u64> = None;
+        if is_operator_held_kind(&item.kind) {
+            let mut inputs = std::collections::HashMap::new();
+            inputs.insert("prompt".to_string(), serde_json::json!(held_item_prompt(&item.kind, &item.await_id, item.created_at_ms)));
+            inputs.insert("kind".to_string(), serde_json::json!("todo"));
+            inputs.insert("source".to_string(), serde_json::json!("legal-attention"));
+            inputs.insert("remind_at".to_string(), serde_json::json!(item.created_at_ms / 1000));
+            inputs.insert("external_ref".to_string(), serde_json::json!({ "provider": "jurisdiction", "await_id": item.await_id }));
+            let res = {
+                let tm = tasks.write().await;
+                tm.enqueue_task(None, inputs, 0, 0, None, None, crate::task::TaskPriority::Normal).await
+            };
+            match res {
+                Ok(id) => todo_id = Some(id),
+                Err(e) => {
+                    // not recorded: retried on the next pass (the ripple is emitted again too, which the meta's own gap coalesces)
+                    tracing::warn!(await_id = %item.await_id, error = %e, "legal attention: the order item for a held jurisdiction item was not created (retried next pass)");
+                    continue;
+                }
+            }
+        }
+        ledger.insert(item.await_id.clone(), serde_json::json!({ "surfaced_at_ms": chrono::Utc::now().timestamp_millis(), "kind": item.kind, "todo_task_id": todo_id }));
+        surfaced += 1;
+        tracing::warn!(await_id = %item.await_id, kind = %item.kind, "jurisdiction hold surfaced to the meta loops (finding ripple){}", if todo_id.is_some() { " and the order" } else { "" });
+    }
+    // an item that is no longer awaiting closes its order item (once)
+    let still_open: std::collections::HashSet<&str> = open.iter().map(|i| i.await_id.as_str()).collect();
+    let mut closed_any = false;
+    let ids: Vec<String> = ledger.keys().cloned().collect();
+    for id in ids {
+        if still_open.contains(id.as_str()) {
+            continue;
+        }
+        let entry = ledger.get(&id).cloned().unwrap_or_default();
+        if entry.get("closed").and_then(|c| c.as_bool()) == Some(true) {
+            continue;
+        }
+        if let Some(tid) = entry.get("todo_task_id").and_then(|t| t.as_u64()) {
+            let tm = tasks.read().await;
+            let _ = tm.complete_task(tid, Some(serde_json::json!({ "resolved": "the jurisdiction hold is no longer awaiting", "await_id": id })), 0).await;
+        }
+        let mut e = entry;
+        e["closed"] = serde_json::Value::Bool(true);
+        ledger.insert(id, e);
+        closed_any = true;
+    }
+    if surfaced > 0 || closed_any {
+        crate::durable_write::replace(&ledger_path, serde_json::to_vec_pretty(&serde_json::Value::Object(ledger)).unwrap_or_default());
+    }
+    surfaced
+}
+
+#[cfg(test)]
+mod legal_attention_tests {
+    use super::*;
+    #[test]
+    fn only_jurisdiction_kinds_are_surfaced_and_only_operator_held_ones_get_an_order_item() {
+        for k in ["jurisdiction_review", "jurisdiction_confirm", "outbound_transfer", "jurisdiction_agreement"] {
+            assert!(is_jurisdiction_attention_kind(k), "{k}");
+        }
+        assert!(!is_jurisdiction_attention_kind("consciousness_gate") && !is_jurisdiction_attention_kind("usage_limit"));
+        assert!(!is_operator_held_kind("jurisdiction_review"), "a review the meta re-judges needs no todo");
+        assert!(is_operator_held_kind("jurisdiction_confirm") && is_operator_held_kind("outbound_transfer"));
+    }
+    #[test]
+    fn the_order_item_text_names_kind_id_and_date_only() {
+        let p = held_item_prompt("jurisdiction_confirm", "abc123", 1_794_000_000_000);
+        assert!(p.contains("jurisdiction_confirm") && p.contains("abc123") && p.contains("2026-"), "{p}");
+    }
+}
+
 #[cfg(test)]
 mod refinement_retire_tests {
     use super::retirement_target;

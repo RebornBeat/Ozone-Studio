@@ -8748,11 +8748,68 @@ async fn mcp_call(
     // event, not just an honest-but-empty admission.
     let ripple_emitted = {
         let data_dir = runtime.config.general.data_dir.clone();
-        let zsei = runtime.zsei.read().await;
+        // (the store's read guard is taken AFTER the graph lookups below: the adapter takes its own read lock, and a second read while a writer waits would deadlock)
         // 2026-11-30: WHERE the call came from (task / step / site / walk trace — the same `called_from` provenance the output graph gets
         // below), so the event can be re-expanded into the AMT / task it belongs to instead of reaching it only as a flat child of the
         // SharedContext root. Absent fields stay absent.
         let from = crate::mcp_graph::CalledFrom::from_context(&call_tool, "mcp-call", call_ctx_json.as_ref());
+        // 2026-12-31 (health review 15a): the call's place and the law its review applied are on the graph. (1) the PROJECT, when it is a real container;
+        // (2) the jurisdiction RULE SETS of the scopes the review matched or confirmed (real containers, found by their scope label); (3) a summary of the
+        // review (outcome, scopes, conditions: never the reasoning, which can quote personal data); (4) `unscoped` when the call names no task, project or
+        // workspace: an orphan call is a signal, kept visible (keyword `call:unscoped`), never silently accepted.
+        let (project_container_id, cited_scope_container_ids, review_summary, unscoped) = {
+            use crate::orchestrator::StoreAccess;
+            let adapter = crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() };
+            let project_container_id = match call_proj {
+                Some(p) if matches!(adapter.get_container(p).await, Ok(Some(_))) => Some(p),
+                _ => None,
+            };
+            let mut labels: Vec<String> = jurisdiction_result
+                .matched
+                .iter()
+                .map(|(r, _)| crate::orchestrator::jurisdiction::scope_label(r))
+                .chain(jurisdiction_result.confirmations.iter().map(|(r, _)| crate::orchestrator::jurisdiction::scope_label(r)))
+                .collect();
+            labels.sort();
+            labels.dedup();
+            let mut ids: Vec<u64> = Vec::new();
+            for l in &labels {
+                // `national:do` / `local:us-ca` -> the scope code the rule-set container is keyed by; `global` stays
+                let code = l.rsplit(':').next().unwrap_or(l).to_string();
+                if let Ok(found) = adapter.search_by_keywords(&[code], Some("JurisdictionRuleSet")).await {
+                    for id in found {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            let outcome = if jurisdiction_result.blocked {
+                "blocked"
+            } else if jurisdiction_result.awaiting || !jurisdiction_result.pending_reviews.is_empty() {
+                "held_review"
+            } else if !jurisdiction_result.warnings.is_empty() {
+                "warned"
+            } else {
+                "allowed"
+            };
+            let summary = serde_json::json!({
+                "outcome": outcome,
+                "ensured_model_hop": is_model_transport_hop,
+                "rules_loaded": jurisdiction_result.rules_loaded,
+                "rules_source": jurisdiction_result.rules_source,
+                "scopes": labels,
+                "matched_conditions": jurisdiction_result.matched.iter().map(|(r, _)| r.condition.clone()).collect::<Vec<_>>(),
+                "warning_count": jurisdiction_result.warnings.len(),
+            });
+            let unscoped = from.task_id.is_none() && call_proj.is_none() && call_ws.is_none();
+            (project_container_id, ids, summary, unscoped)
+        };
+        let mut called_from_keywords = from.keywords();
+        if unscoped {
+            called_from_keywords.push("call:unscoped".to_string());
+        }
+        let zsei = runtime.zsei.read().await;
         let req = crate::context_mirror::MirrorRequest {
             kind: "tool_call".to_string(),
             agent: call_agent.clone(),
@@ -8765,8 +8822,12 @@ async fn mcp_call(
                 "error": result.error,
                 "called_from": {"provider": from.provider, "site": from.site, "task_id": from.task_id, "step_index": from.step_index,
                     "rule_refs": from.rule_refs, "trace_id": from.trace_id},
-                "called_from_keywords": from.keywords(),
+                "called_from_keywords": called_from_keywords,
                 "caller_context": call_ctx_json,
+                "project_container_id": project_container_id,
+                "cited_scope_container_ids": cited_scope_container_ids,
+                "jurisdiction_review": review_summary,
+                "unscoped": unscoped,
             })),
             // Caller's declared scope (global when none was passed).
             scope: Some(call_scope.to_string()),
