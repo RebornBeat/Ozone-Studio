@@ -98,8 +98,13 @@ capabilities register as tools.
 
 ## 6. The guardrails (operator: "I am putting guardrails on mine")
 
-- Per-target legality container: scope + jurisdiction basis + approval
-  reference, required before the first probe.
+- Per-target legality container: scope + approval reference, required before
+  the first probe. A JURISDICTION BASIS is an OPTIONAL hook (operator ruling
+  2026-12-30/31): when given it is recorded as a `jurisdiction:<basis>` tag the
+  gate can read; when absent the target is still created, and the jurisdiction
+  gate reviews every probe like any call. (Earlier text here, and
+  `re_target_create`, required it; that was a defect against the tag doctrine
+  and was changed 2026-12-31.)
 - RE probes never run on targets outside the declared scope — the gate
   checks the call against the target container.
 - Copyright/DMCA/anti-circumvention surfaces flagged at the gate

@@ -394,9 +394,12 @@ async fn review_amt_candidates_once(
         // It is marked handled with the reason (recorded in the store, kept in history, never erased), and no task is made.
         if candidate.get("route").and_then(|r| r.as_str()) == Some("CodeStaleness") {
             if let Some(path) = code_staleness_path(candidate.get("source").and_then(|d| d.as_str()).unwrap_or("")) {
-                if std::path::Path::new(&path).is_absolute() && !std::path::Path::new(&path).exists() {
+                // ONLY under the system temp directory (the E2E fixtures live in /tmp). A real project file that was deleted is a genuine change the AMT may need to hear
+                // about, so it is NOT dropped here (an earlier version dropped any missing absolute path: too broad, narrowed 2026-12-31).
+                let p = std::path::Path::new(&path);
+                if p.is_absolute() && p.starts_with(std::env::temp_dir()) && !p.exists() {
                     candidate["handled"] = serde_json::Value::Bool(true);
-                    candidate["resolved_by"] = serde_json::Value::String("the code file no longer exists: nothing to re-expand".to_string());
+                    candidate["resolved_by"] = serde_json::Value::String("the temporary code file no longer exists: nothing to re-expand".to_string());
                     candidate["handled_at"] = serde_json::json!(pass_now);
                     any_change = true;
                     tracing::info!(container_id, path = %path, "AMT re-expansion: the file of a CodeStaleness candidate no longer exists; candidate marked handled (reason recorded)");

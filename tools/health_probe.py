@@ -85,7 +85,11 @@ try:
                            # since 2026-12-31 a row says `allowed_shapes_only` when only the four regex shapes ran (the backstop vote did not): the honest label
                            "outbound_rows_shapes_only": sum(1 for r in outb if r.get("outcome") == "allowed_shapes_only"),
                            "full_gate_rows": sum(1 for r in rows if r.get("entry_point") == "orchestrate_full_gate"),
-                           "mcp_call_rows": sum(1 for r in rows if r.get("entry_point") in ("mcp-call", "mcp-global"))}
+                           # two DIFFERENT things, no longer summed (the old single field `mcp_call_rows` counted both, so it read as "calls reviewed" when most were not):
+                           # `mcp-call` = a row of the content review of an HTTP /mcp/call; `mcp-global` = the in-process call gate (Block replay + outbound), no content review
+                           "mcp_call_review_rows": sum(1 for r in rows if r.get("entry_point") == "mcp-call"),
+                           "mcp_global_gate_rows": sum(1 for r in rows if r.get("entry_point") == "mcp-global"),
+                           "ensured_model_hop_rows": sum(1 for r in rows if r.get("entry_point") == "mcp_call_model_hop")}
 except FileNotFoundError: jur["decision_log"] = {"file": "missing"}
 except Exception as e: jur["decision_log"] = {"unreadable": repr(e)[:120]}
 try:

@@ -1568,7 +1568,9 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
     let mut surfaced = 0usize;
     let mut ledger_dirty = false;
     for item in &open {
-        if ledger.contains_key(&item.await_id) {
+        // a ledger row marks an item as surfaced; one marked `todo_pending` had its finding sent but its order item could not be created yet (retried below)
+        let todo_pending = ledger.get(&item.await_id).and_then(|e| e.get("todo_pending")).and_then(|v| v.as_bool()) == Some(true);
+        if ledger.contains_key(&item.await_id) && !todo_pending {
             continue;
         }
         // NO DOUBLING (operator 2026-12-31: "meta and consciousness monitor the tasks, it is the window ... not doubling"). A hold bound to a TASK is heard through
@@ -1590,7 +1592,11 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
             ledger_dirty = true;
             continue;
         }
-        super::ripple_class::emit_finding("JurisdictionHold");
+        // the finding is sent ONCE: not again on a retry of a failed order item (an earlier version sent it before knowing the todo existed, so a persistent
+        // enqueue failure would have re-sent it every 15 s)
+        if !todo_pending {
+            super::ripple_class::emit_finding("JurisdictionHold");
+        }
         let mut todo_id: Option<u64> = None;
         if is_operator_held_kind(&item.kind) && !task_bound {
             let mut inputs = std::collections::HashMap::new();
@@ -1606,8 +1612,10 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
             match res {
                 Ok(id) => todo_id = Some(id),
                 Err(e) => {
-                    // not recorded: retried on the next pass (the ripple is emitted again too, which the meta's own gap coalesces)
+                    // the finding is already sent: record that only the order item is outstanding, and retry just that on the next pass
                     tracing::warn!(await_id = %item.await_id, error = %e, "legal attention: the order item for a held jurisdiction item was not created (retried next pass)");
+                    ledger.insert(item.await_id.clone(), serde_json::json!({ "surfaced_at_ms": chrono::Utc::now().timestamp_millis(), "kind": item.kind, "todo_pending": true, "todo_task_id": null }));
+                    ledger_dirty = true;
                     continue;
                 }
             }
