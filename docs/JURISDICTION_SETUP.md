@@ -1,5 +1,36 @@
 # Jurisdiction-Aware Guardrails — Setup
 
+## How it works (finalized 2026-12-31) — READ THIS FIRST; where any other document differs, this section is right
+
+**One space.** `/Jurisdiction` is a graph space of its own, like a workspace. It holds the LAWS (one `JurisdictionRuleSet` container per scope: `global` = U.N. level, a country, a region, `eu`), the DECISIONS made under them (one `JurisdictionDecision` container each), and edges to the official TEXTS the laws were checked against. Projects, workspaces and targets are not copied into it: they carry `jurisdiction:<code>` tags that widen which laws apply to their work, and what was judged points into the space with `JurisdictionScope` edges.
+
+**Three roles. They are not the same thing.**
+
+| Role | Does | Never does |
+|---|---|---|
+| **The judge** (call site #35, `jurisdiction_review`; pipeline 39) | Decides Allow / Warn / Block for one action, with its whole context and the applicable laws. A restriction needs every one of the N votes AND a cited law; the first Allow ends that part. What it cannot judge WAITS: never blocked, never let through | Runs because a word matched. Words only choose which laws are listed first |
+| **The meta** (`meta_loop.rs`) | Keeps the space current: finds which laws are due, turns ONE at a time into a normal task, has the captured text judged (call site #96, `law_source_check`), records the result, links the text to its law, opens a proposal when a law no longer matches. Woken by RIPPLES (a finished task, a finding, a law change), not by a timer | Changes a law. A changed law is a proposal; the operator applies it |
+| **The consciousness** (I-Loop, `consciousness/review.rs`) | REVIEWS: reads the decisions, the holds and the law changes, and writes what it notices | Decides, blocks, or edits a law |
+
+**A decision, from start to record.**
+1. A walk gets its task at intake; the prompt is reviewed (Stage 0). After the plan is drafted and simulated the full plan is judged (Stage 8b, then the consciousness gate). A no goes back to the planner with its reasons and the cited laws; the walk ends only on a no that re-planning did not resolve.
+2. A call outside a walk is judged on what it sends. A call inside a walk is ensured by the plan's review when it sends exactly what that review saw, otherwise judged.
+3. Every judged decision is written once to `jurisdiction_judgments.jsonl` and becomes a `JurisdictionDecision` node: verdict, full reasoning, the laws cited (edges to their rule sets), review id, task, who decided (the judge or the operator). **It is kept indefinitely.** Never the judged content itself: only its hash.
+4. The "one day" rule is only about RE-ASKING: identical content already judged is not judged again the same day, and is judged again as soon as the rules change. It has nothing to do with how long the record is kept.
+
+**How the laws stay up to date.**
+1. Every meta pass rebuilds `legal_review_queue.json`: each source with its reasons (never checked, older than `OZONE_LEGAL_REVIEW_DAYS` = 90, one of the law's own dates passed).
+2. From the queue, the sources that apply to THIS instance (global, its region and what that extends, the policy's nexus) are checked first come, one open task at a time, fewest attempts first. The task is a normal prompt walk, gated like any other, visible in the task window.
+3. When the walk ends (a Task ripple wakes the meta) the capture is read. It counts only if that walk made a successful tool call: an answer from the model's memory is recorded as an attempt, not a check.
+4. The judge answers two yes/no questions: is this the text of the cited source; does it still support the rule as we hold it. Yes to both = `unchanged`, recorded with the text's graph, which is then linked to the rule set. No to the first = an attempt; it is tried again another day. No to the second = `proposal_opened`: a proposal file, a held item and a to-do for the operator, a `LegalChange` ripple.
+5. When a rule file changes, the gate reloads it at once and `LegalChange` ripples; saved verdicts stop matching because they are tied to the exact set of rules.
+
+Switches: `OZONE_LEGAL_REVIEW=off` stops 1 to 4. The checks run through the task executor, so `OZONE_AUTO_EXECUTE_TASKS=off` leaves them queued.
+
+**Not built (stated so nobody assumes it):** the captured text is linked to its law but is not yet fed to the judge as the law's wording; the full-text index of the laws and span-out over it; `jurisdiction/sources.rs` (several official sources per law) has no content; per-user scopes (there is no user entity on the graph); requirements over methodologies and marketplace listings; gates G4 to G6. The outbound pattern checks (thousands of rows a day) stay in `jurisdiction_decisions.jsonl` and are not made into nodes. Nothing here is legal advice.
+
+---
+
 > **UPDATE 2026-10-28:** national content NOW ships (131 national/local files, 648 rules, UN layer expanded) — the sentences below saying "zero content for any national or local jurisdiction" are history. See "Coverage snapshot" and "How to expand or refresh jurisdiction content" at the end of this file.
 >
 > **STATUS CORRECTION 2026-10-23 (read before acting on this document):**
@@ -20,10 +51,9 @@
 The jurisdiction gate (`src/orchestrator/jurisdiction.rs`) is a real, always-on
 enforcement mechanism that runs on every orchestration request, independent
 of `consciousness_enabled`. It ships with the Global (U.N.-scope) starting
-content described below, and zero content for any national or local
-jurisdiction — that must be sourced and loaded by a human familiar with the
-actual applicable law, and reviewed by qualified legal counsel before being
-relied on for real compliance.
+content described below and 131 national/local files (see "Coverage snapshot").
+All of it must be reviewed by qualified legal counsel before being relied on
+for real compliance.
 
 **This mechanism does not, by itself, make any instance "compliant" with
 anything.** It is a place to load real, cited rules and have them
@@ -41,10 +71,9 @@ the file's own `disclaimer` field before relying on any of it.
 
 This file is copied into every fresh instance's data directory at boot
 (`BootstrapManager::copy_jurisdiction_content`, same mechanism as
-methodologies/blueprints) — but the **container** referencing it must be
-created once per instance, since container creation needs a running ZSEI
-instance that doesn't exist yet during the file-copy step of boot. Do this
-once, after the instance's first successful boot:
+methodologies/blueprints), and the host registers the **container** for every
+rule file at boot by itself (`src/lib.rs`). The manual call below is only for a
+file added while the host runs:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:50051/zsei/query \
@@ -52,7 +81,7 @@ curl -sS -X POST http://127.0.0.1:50051/zsei/query \
   -d '{
     "query": {
       "CreateContainer": {
-        "parent_id": 0,
+        "parent_id": 7,
         "container": {
           "global_state": {"container_id": 0, "child_count": 0, "version": 1, "parent_id": 0, "child_ids": []},
           "local_state": {

@@ -1381,3 +1381,11 @@ What the analysis says when it is not asked (`not_obtained`, `not_judged`): the 
 **For the operator:** the math build nominates `math:derives` and `math:implies` for every ordered pair of steps. The host never fed it a proof before `c5d17d1f`; now every line of a multi-line math document is a step, so n lines mean n(n−1) such nominations at `CreateGraph` with the judge on.
 
 Owed in math: a proof's title is not read; `VerifyStep`'s `allowed_rules` is unread; `BuildScopeTree`, `ExprStudy`, `Evaluate` and `Simplify` are sent by nothing in the host.
+
+## 2026-12-31 — law source check (the meta keeps the laws current)
+| # | site | calls | question / output |
+|---|---|---|---|
+| 96 | `law_source_check` (`src/orchestrator/jurisdiction/law_check.rs::judge_capture`, run by the methodology meta loop on a finished law-check task) | two yes/no questions, strength-N each, all N votes must say YES | (1) is this the text of the cited source itself, not a summary from memory or a report that it could not be read; (2) does it still support the rule as held (topics + citation). Static part first, no call: the walk must have made a successful tool call, and it must have returned text. NO to (1) = an attempt; NO to (2) = a proposal for the operator. Never changes a law |
+
+Decided NOT to add (review-before-judge, guide section 1): a judge that clears a personal-data pattern hit. The live false hit was a defect in the pattern (the decimals of a number read as a card number) and is fixed there.
+Site #35 (`jurisdiction_review`) is unchanged; each of its judged verdicts is now also a `JurisdictionDecision` node.

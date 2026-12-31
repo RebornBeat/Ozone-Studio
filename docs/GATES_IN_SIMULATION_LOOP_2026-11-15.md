@@ -1,4 +1,5 @@
-# Consciousness + jurisdiction gates inside the simulation loop (operator 2026-11-15) — design, comparison, plan. NOT BUILT.
+# Consciousness + jurisdiction gates inside the simulation loop (operator 2026-11-15) — design, comparison, plan.
+STATUS 2026-12-31: G1, G2 and G3 are in the code (`execute_stages`, `judge_plan`, `gate_feedback`), not yet live. G4, G5 and G6 are not built: they save time and context work, they change no verdict; steps added mid-walk are re-checked today, and a restriction there pauses the task.
 Operator: simulation, consciousness and jurisdiction are all zero-shot call sites that can run together in the simulation loop — "the best place for both"; they are expansions and must follow the expansion/call-site guides; every edit captured.
 
 ## 1. How the walk is wired today (verified in src/orchestrator/stages.rs ~300–390)

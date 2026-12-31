@@ -20,6 +20,7 @@
 | S3 | **Blueprint (the goal)** | `state.blueprint_steps` + container | stage 6 | steps with pipeline_id, action, context_requirements, model_override |
 | S4 | **File graphs + relationships** | `state.file_graphs` + ModalityGraph containers | stage 2 STEP 0 | real SimilarTo edges text↔code (live-verified, 2 runs) |
 | S5 | **Jurisdiction gate result** | `state.jurisdiction_gate_result` | stage 0 | matched rules (condition/action/source), warnings, confirmation reviews |
+| S5b | **Jurisdiction decisions** (2026-12-31) | `JurisdictionDecision` containers under `/Jurisdiction`, body in `jurisdiction/decisions/`, source log `jurisdiction_judgments.jsonl` | every judged jurisdiction review | read by the I-Loop (`legal_signals`) and the consciousness review pass; kept indefinitely; the judged content is a hash only |
 | S6 | **Methodology rule text** | containers via `load_methodology_rules_full` | stage 3 match, grown mid-request by §4 of BUILDER_REGISTRY | the rules plans are drafted under |
 | S7 | **Simulation predictions** | stage 7 output (registry #11) → thinking log / step context | stage 7 | feasibility, risks, per-step predictions |
 | S8 | **Consciousness gate result** | `state.gate_result` | stage 8 | decision/reasoning (confidence RETIRED 2026-11-11: yes/no only) |

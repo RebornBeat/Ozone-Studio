@@ -176,6 +176,8 @@ The canonical, host-side relation-type schema. **Important**: the 3 modality pip
 
 ### Jurisdiction
 
+> **2026-12-31 (replaces the text below):** `/Jurisdiction` holds `JurisdictionRuleSet` (251) and `JurisdictionDecision` (254) containers. Edges: rule set → its broader baseline (`RelatedTo`, national → `eu` → `global`); rule set ↔ the captured text of a law (`References` / `ReferencedBy`); decision → the rule sets of the laws it cited (`JurisdictionScope`); a chat turn and an MCP call event → the same (`JurisdictionScope`), the call event also → its project (`PartOf`). A decision with no cited law (an Allow) has no law edge: it says so by its verdict keyword.
+
 Still flat siblings under `JURISDICTION_ROOT_ID` — no meta-workspace hierarchy (UN→regional→national) edges beyond parent→root. `RelatedTo` edges connect *content* containers to jurisdiction scopes, not jurisdiction scopes to each other — that structural gap is unchanged. GAP-C1's keyword enrichment (`lib.rs`) is a real, separate, orthogonal fix (content-keyword richness on scope containers, no edge construction) — confirmed by re-read, not conflated with the structural gap.
 
 **Proposed next (low-risk)**: a dedicated `RelationType::JurisdictionScope` edge from a content container directly to the specific rule/scope container that governs it, at the same call sites `RelatedTo` uses today. This is a rename/retype at existing, already-real call sites, not new discovery logic — and it closes "jurisdiction mixing is structurally indistinguishable from any other keyword-overlap edge."

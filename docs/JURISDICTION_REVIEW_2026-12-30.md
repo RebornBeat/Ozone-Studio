@@ -151,7 +151,7 @@ Prerequisites that do not exist today: a per-scope source list the code reads, a
 
 ## 4c. Applied on 2026-12-31 (by hand; host check 0 errors, host tests 64 run, all passing; NOT run live)
 
-* 18: `run_checkpoint.rs` knows `AWAITING_OPERATOR:` (a policy hold is no longer turned into a resumable pause).
+* 18: `run_checkpoint.rs` knows `AWAITING_OPERATOR:` (a policy hold is no longer turned into a resumable pause). **UNDONE the same day: the finding's fix was wrong.** The pause is what lets a held walk run once the operator has decided; without it the request was returned as a failure and lost. See docs/META_HEARS_AND_JURISDICTION_REVIEW_2026-12-31.md section 7, which also closes the open halves of findings 4, 6 (tags), 14 and 15.
 * 7: `walk_effects` keeps an instance requirement scoped to walks (test `an_instance_requirement_scoped_to_walks_holds_the_walk`). Still called at Stage 0 only; Stage 8b is not changed.
 * Reverse-engineering tool: `jurisdiction_basis` is optional (`tools/re-mcp/server.mjs`); a tag is written only when given. The tool process must be restarted to pick it up.
 * 6 (first half): `load_rules_from_store_scoped` loads global, the region and prefix, every extra scope, the `extends` closure of each (the requirements module's closure, now used for LAWS too), plus the policy nexus when a region layer is in force; Stage 0 and 8b load per request, adding the optional `jurisdiction:<code>` tags
