@@ -1256,6 +1256,18 @@ pub fn spawn_sensor_tick(
                     "source": "sensor-tick",
                     "summary": posture_summary,
                     "took_ms": tick_started.elapsed().as_millis() as u64,
+                    // 2026-12-31 (live review): this event carried NO `call:*` provenance (the mirror takes only `call:` keywords from here), so the instance's own security
+                    // posture signal could not be found by tool or site. The same provenance keywords every other call gets (`mcp_graph::CalledFrom::keywords`).
+                    "called_from_keywords": crate::mcp_graph::CalledFrom {
+                        provider: None,
+                        tool: tool.to_string(),
+                        site: "sensor-tick".to_string(),
+                        task_id: None,
+                        step_index: None,
+                        rule_refs: Vec::new(),
+                        trace_id: None,
+                    }
+                    .keywords(),
                 })),
                 scope: Some("global".to_string()),
                 workspace_id: None,

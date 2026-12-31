@@ -536,13 +536,33 @@ fn spawn_lane(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, 
                     // NO SKIP (operator 2026-11-11): a job that did not finish is NOT left for "the next trigger". It is re-queued after a growing delay
                     // (5 s doubling, held at 60 s) and retried until it succeeds; the failure stays visible in the ledger row (`failed_*`) meanwhile.
                     // Re-queued from a side task so one failing file never blocks the files behind it.
+                    // A HOLD IS A DECISION, NOT A FAILURE (live review 2026-12-31): an error that carries the jurisdiction hold marker means the gate is waiting for
+                    // a person or a judgment (e.g. content bound for an unverified region with a card-shaped number). Retrying such a job every 60 s forever made
+                    // 284 identical attempts in 17 hours (a decision row and re-done analysis each time, through two restarts). A held job is parked: it is
+                    // retried when an awaiting item changes (`awaiting::await_wake`, at least 60 s after the last attempt) or, at the latest, at the awaiting
+                    // backoff ceiling. It is still retried, never dropped (NO SKIP), and its attempt count does not grow.
+                    let held = e.contains(super::jurisdiction::policy::AWAITING_PREFIX);
                     let n = attempts.entry(job.container_id).or_insert(0u32);
-                    *n = n.saturating_add(1);
-                    let delay = Duration::from_secs((5u64.saturating_mul(1u64 << (*n - 1).min(4))).min(60));
-                    tracing::warn!(container_id = job.container_id, path = %job.path, reason = job.reason, attempt = *n, retry_in_s = delay.as_secs(), error = %e, "graph-on-link: job did not finish — it is retried until it does");
+                    if !held {
+                        *n = n.saturating_add(1);
+                    }
+                    let delay = if held {
+                        Duration::from_secs(super::awaiting::BACKOFF_CEILING_SECS)
+                    } else {
+                        Duration::from_secs((5u64.saturating_mul(1u64 << (*n - 1).min(4))).min(60))
+                    };
+                    tracing::warn!(container_id = job.container_id, path = %job.path, reason = job.reason, attempt = *n, held, retry_in_s = delay.as_secs(), error = %e, "graph-on-link: job did not finish — it is retried until it does");
                     let tx = retry_tx.clone();
                     tokio::spawn(async move {
-                        tokio::time::sleep(delay).await;
+                        if held {
+                            // woken by any awaiting-item change (a resolution, a new hold), but never sooner than 60 s after this attempt
+                            tokio::select! {
+                                _ = tokio::time::sleep(delay) => {}
+                                _ = super::awaiting::await_wake().notified() => { tokio::time::sleep(Duration::from_secs(60)).await; }
+                            }
+                        } else {
+                            tokio::time::sleep(delay).await;
+                        }
                         let _ = tx.send(job);
                     });
                 } else {

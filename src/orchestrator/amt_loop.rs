@@ -322,6 +322,14 @@ pub async fn run_amt_reexpansion_loop(
     }
 }
 
+/// The file path a `CodeStaleness` candidate names: its detail reads `code file changed — call graph / code analysis may be stale: <path> (container <id>)`
+/// (`actors.rs`). None when the text does not have that shape (the candidate is then handled as before).
+fn code_staleness_path(detail: &str) -> Option<String> {
+    let after = detail.split("may be stale: ").nth(1)?;
+    let path = after.rsplit_once(" (container ").map(|(p, _)| p).unwrap_or(after).trim();
+    if path.is_empty() { None } else { Some(path.to_string()) }
+}
+
 fn candidates_log_path() -> String {
     let data_dir =
         std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
@@ -380,6 +388,21 @@ async fn review_amt_candidates_once(
             isolated_skipped += 1;
             left_for_next_pass += 1;
             continue; // this container already failed enough this pass
+        }
+        // LIVE REVIEW 2026-12-31: a `CodeStaleness` candidate says "this code file changed, its analysis may be stale". When the file is GONE by the time the candidate is
+        // consumed (an E2E fixture deleted after the run; a removed file) there is nothing to re-expand, yet the pass spent 2 to 10 minutes of model work per such candidate.
+        // It is marked handled with the reason (recorded in the store, kept in history, never erased), and no task is made.
+        if candidate.get("route").and_then(|r| r.as_str()) == Some("CodeStaleness") {
+            if let Some(path) = code_staleness_path(candidate.get("source").and_then(|d| d.as_str()).unwrap_or("")) {
+                if std::path::Path::new(&path).is_absolute() && !std::path::Path::new(&path).exists() {
+                    candidate["handled"] = serde_json::Value::Bool(true);
+                    candidate["resolved_by"] = serde_json::Value::String("the code file no longer exists: nothing to re-expand".to_string());
+                    candidate["handled_at"] = serde_json::json!(pass_now);
+                    any_change = true;
+                    tracing::info!(container_id, path = %path, "AMT re-expansion: the file of a CodeStaleness candidate no longer exists; candidate marked handled (reason recorded)");
+                    continue;
+                }
+            }
         }
         crate::wait_for_memory_floor("AMT re-expansion candidate").await;
         attempted_this_pass += 1;
@@ -1145,6 +1168,18 @@ mod tests {
     use super::*;
     use crate::graph_events::GraphEvent;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    // LIVE REVIEW 2026-12-31: the path a CodeStaleness candidate names (so a candidate for a deleted file is not re-expanded)
+    #[test]
+    fn a_code_staleness_detail_names_its_file() {
+        assert_eq!(
+            code_staleness_path("code file changed — call graph / code analysis may be stale: /tmp/e2e_mod/a.js (container 43943)"),
+            Some("/tmp/e2e_mod/a.js".to_string())
+        );
+        assert_eq!(code_staleness_path("code file changed — call graph / code analysis may be stale: /a b/c.rs (container 7)"), Some("/a b/c.rs".to_string()), "a space in the path is kept");
+        assert_eq!(code_staleness_path("some other finding"), None);
+        assert_eq!(code_staleness_path("may be stale:  (container 1)"), None, "an empty path is no path");
+    }
 
     fn temp_path(name: &str) -> String {
         let dir = std::env::temp_dir().join(format!(

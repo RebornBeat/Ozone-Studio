@@ -4484,6 +4484,17 @@ impl CodeModalityPipeline {
 // ENTRY POINT
 // ============================================================================
 
+/// 2026-12-31 (live review): the host stages an input larger than 100,000 bytes in a file and passes `--input @<path>` (`src/pipeline/executor.rs`: Linux caps one
+/// argument at 128 KiB). The other modality binaries read that file (`ozone_input_arg`); this one did not, so it tried to parse the string `@/tmp/ozone-input-...` as JSON and
+/// panicked ("expected value at line 1 column 1") on EVERY source file over 100 KB (src/orchestrator/mod.rs, hyperspectral/main.rs, kinematics/main.rs): their analysis failed
+/// and the link lane retried them. An `@path` that is a file is read; anything else is the input itself.
+fn staged_input_arg(raw: &str) -> Result<String, String> {
+    match raw.strip_prefix('@') {
+        Some(path) if std::path::Path::new(path).is_file() => std::fs::read_to_string(path).map_err(|e| format!("Failed to read staged input {path}: {e}")),
+        _ => Ok(raw.to_string()),
+    }
+}
+
 /// The host invokes every pipeline binary with `--input <json> --execution-id
 /// ... [--task-id ...]` (see PipelineExecutor::invoke_pipeline) — never over
 /// stdin. This crate previously read stdin directly and panicked with "EOF
@@ -4501,7 +4512,7 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() {
-            input_json = Some(args[i + 1].clone());
+            input_json = Some(staged_input_arg(&args[i + 1])?);
             i += 2;
         } else {
             i += 1;
@@ -5800,6 +5811,20 @@ fn rule_nomination(code: &str, methodology_id: u64) -> &'static str {
     }
 }
 
+
+#[cfg(test)]
+mod staged_input_tests {
+    use super::staged_input_arg;
+    #[test]
+    fn an_at_path_that_is_a_file_is_read_and_anything_else_is_the_input_itself() {
+        let p = std::env::temp_dir().join(format!("oz-code-staged-{}.json", std::process::id()));
+        std::fs::write(&p, r#"{"data":{"a":1}}"#).unwrap();
+        assert_eq!(staged_input_arg(&format!("@{}", p.display())).unwrap(), r#"{"data":{"a":1}}"#, "a staged input file is read");
+        assert_eq!(staged_input_arg(r#"{"data":{}}"#).unwrap(), r#"{"data":{}}"#, "an inline input is kept");
+        assert_eq!(staged_input_arg("@/no/such/file.json").unwrap(), "@/no/such/file.json", "an @ that is no file is left as it was (the parse then says so)");
+        let _ = std::fs::remove_file(&p);
+    }
+}
 
 #[cfg(test)]
 mod language_stated_tests {
