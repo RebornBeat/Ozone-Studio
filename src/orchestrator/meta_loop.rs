@@ -1542,11 +1542,12 @@ fn held_item_prompt(kind: &str, await_id: &str, created_ms: u64) -> String {
 
 /// 2026-12-31 (health review 15b / 15d, operator: "what the meta hears is part of the health monitor ... all via all registries"): the jurisdiction path used
 /// to emit NOTHING when a review could not be judged or a call was held, so no meta loop, no consciousness record and no assistant digest ever heard of it
-/// (one `jurisdiction_confirm` sat for 54 days). For every OPEN awaiting item of a jurisdiction kind that has not been surfaced yet this puts a real
-/// `Finding` ripple on the graph (`JurisdictionHold`: wakes the meta loops and the assistant through their own gates, echo protection and minimum gap
-/// included) and, for the kinds a person has to clear, one `kind=todo` order item with a `remind_at` (the assistant already speaks about those). Each
-/// item is surfaced ONCE (ledger `legal_attention_ledger.json`); when an item is no longer awaiting, its todo is completed. No model call. Returns how many
-/// items were newly surfaced.
+/// (one `jurisdiction_confirm` sat for 54 days). The meta and the consciousness watch TASKS first (the window), so nothing is doubled: a hold bound to a task
+/// whose status is already `awaiting` is heard through that task and surfaces nothing here; a hold whose task is still `running` (the walk waits inside the gate,
+/// the status never changes) gets ONE finding ripple and no todo (the task is already the order item); a hold with NO task (an agent's call, a loop, a legacy
+/// confirmation) gets the finding ripple (`JurisdictionHold`: wakes the meta loops and the assistant through their own gates, echo protection and minimum gap
+/// included) and, for the kinds a person has to clear, one `kind=todo` order item with a `remind_at`. Each item is surfaced ONCE (ledger
+/// `legal_attention_ledger.json`); when an item is no longer awaiting, its todo is completed. No model call. Returns how many items were newly surfaced.
 pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<tokio::sync::RwLock<crate::task::TaskManager>>) -> usize {
     use std::path::Path;
     let ledger_path = Path::new(data_dir).join("legal_attention_ledger.json");
@@ -1565,13 +1566,33 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
         latest.into_values().filter(|i| i.status == super::awaiting::STATUS_AWAITING && is_jurisdiction_attention_kind(&i.kind)).collect()
     };
     let mut surfaced = 0usize;
+    let mut ledger_dirty = false;
     for item in &open {
         if ledger.contains_key(&item.await_id) {
             continue;
         }
+        // NO DOUBLING (operator 2026-12-31: "meta and consciousness monitor the tasks, it is the window ... not doubling"). A hold bound to a TASK is heard through
+        // the task: when the walk returned its `AWAITING:` marker the task is `awaiting` (a Task ripple the meta already woke on, and the assistant's order
+        // reads), and that is the todo; nothing more is added. Only two cases are surfaced here: (a) a hold with NO task (a call from an agent, a loop or an
+        // outside caller; a legacy confirmation), which no task window shows; (b) a hold whose task is still `running` because the walk waits INSIDE the gate
+        // (the status never changes): one finding ripple, but no todo, since the task already is the order item.
+        let task_state: Option<String> = match item.task_id.as_deref().and_then(|t| t.parse::<u64>().ok()) {
+            Some(tid) => {
+                let tm = tasks.read().await;
+                tm.get_task(tid).await.map(|t| t.status)
+            }
+            None => None,
+        };
+        let task_bound = item.task_id.is_some() && task_state.is_some();
+        if task_state.as_deref() == Some("awaiting") {
+            // already visible through the task: record that it was seen, surface nothing
+            ledger.insert(item.await_id.clone(), serde_json::json!({ "surfaced_at_ms": chrono::Utc::now().timestamp_millis(), "kind": item.kind, "via_task": item.task_id, "todo_task_id": null }));
+            ledger_dirty = true;
+            continue;
+        }
         super::ripple_class::emit_finding("JurisdictionHold");
         let mut todo_id: Option<u64> = None;
-        if is_operator_held_kind(&item.kind) {
+        if is_operator_held_kind(&item.kind) && !task_bound {
             let mut inputs = std::collections::HashMap::new();
             inputs.insert("prompt".to_string(), serde_json::json!(held_item_prompt(&item.kind, &item.await_id, item.created_at_ms)));
             inputs.insert("kind".to_string(), serde_json::json!("todo"));
@@ -1616,7 +1637,7 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
         ledger.insert(id, e);
         closed_any = true;
     }
-    if surfaced > 0 || closed_any {
+    if surfaced > 0 || closed_any || ledger_dirty {
         crate::durable_write::replace(&ledger_path, serde_json::to_vec_pretty(&serde_json::Value::Object(ledger)).unwrap_or_default());
     }
     surfaced

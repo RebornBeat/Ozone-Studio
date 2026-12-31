@@ -8552,6 +8552,11 @@ async fn jurisdiction_review_for_call(
         &matched,
         "call-level review (Block / Warn / Log / RequireConfirmation) — same path as /mcp/call and /orchestrate",
     );
+    // The meta and the consciousness watch TASKS first: a Block inside a walk fails its task and the task-failure actor reports it, so nothing is added for that
+    // case (no doubling). A Block on a call that names NO task (an agent, a loop, an outside caller) has no task to fail, so it is one finding on its own.
+    if jr.blocked && call_task_id.is_none() {
+        crate::orchestrator::ripple_class::emit_finding("JurisdictionBlock");
+    }
     jr
 }
 
@@ -8773,14 +8778,28 @@ async fn mcp_call(
             labels.sort();
             labels.dedup();
             let mut ids: Vec<u64> = Vec::new();
+            // the rule-set containers of a scope change rarely, so the label -> ids lookup is cached for 10 minutes (every MCP call passes here; it must not hit the store each time)
+            static SCOPE_IDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<u64>)>>> = std::sync::OnceLock::new();
+            let scope_cache = SCOPE_IDS.get_or_init(Default::default);
             for l in &labels {
                 // `national:do` / `local:us-ca` -> the scope code the rule-set container is keyed by; `global` stays
                 let code = l.rsplit(':').next().unwrap_or(l).to_string();
-                if let Ok(found) = adapter.search_by_keywords(&[code], Some("JurisdictionRuleSet")).await {
-                    for id in found {
-                        if !ids.contains(&id) {
-                            ids.push(id);
+                let cached = scope_cache.lock().ok().and_then(|m| m.get(&code).filter(|(t, _)| t.elapsed().as_secs() < 600).map(|(_, v)| v.clone()));
+                let found: Vec<u64> = match cached {
+                    Some(v) => v,
+                    None => match adapter.search_by_keywords(&[code.clone()], Some("JurisdictionRuleSet")).await {
+                        Ok(f) => {
+                            if let Ok(mut m) = scope_cache.lock() {
+                                m.insert(code.clone(), (std::time::Instant::now(), f.clone()));
+                            }
+                            f
                         }
+                        Err(_) => Vec::new(),
+                    },
+                };
+                for id in found {
+                    if !ids.contains(&id) {
+                        ids.push(id);
                     }
                 }
             }
