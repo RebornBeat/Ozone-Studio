@@ -1401,13 +1401,19 @@ async fn check_outbound_inner(
         }
     }
     if kinds.is_empty() {
+        // 2026-12-31 (jurisdiction review finding 16 / health review 15e): "no personal data" was recorded even when the ONLY check that ran was the four
+        // shapes (email, +phone, IBAN, card) and the backstop vote did not (the shipped `vote_model` is empty, so on this instance 96 % of 13,649 rows said
+        // "no personal data" on the strength of a regex). The row now says what was actually checked: `allowed_no_personal_data` only when the vote ran and
+        // found none; otherwise `allowed_shapes_only` (nothing was held either way; the label is honest, so the health monitor can show the truth).
+        let vote_ran = detector.contains("+vote") && !detector.contains("vote_unavailable");
+        let outcome = if vote_ran { "allowed_no_personal_data" } else { "allowed_shapes_only" };
         record_decision(
             "outbound",
             &content_hash,
             None,
             &policy,
             "",
-            "allowed_no_personal_data",
+            outcome,
             &[],
             &format!("pipeline {pipeline_id} region {region} detector {detector}"),
         );
@@ -1415,7 +1421,11 @@ async fn check_outbound_inner(
             allow: true,
             region,
             kinds,
-            reason: format!("no personal data detected ({detector})"),
+            reason: if vote_ran {
+                format!("no personal data detected ({detector})")
+            } else {
+                format!("no personal-data shape found; the backstop vote did not run ({detector})")
+            },
             await_id: None,
         };
     }

@@ -24,6 +24,7 @@ pub(crate) mod legal_review;
 pub(crate) mod policy;
 /// Per-jurisdiction requirements (declared in jurisdiction content files) — see jurisdiction/requirements.rs.
 pub(crate) mod requirements;
+pub(crate) mod sources;
 
 /// Where a rule applies. Global = worldwide (e.g. a real U.N.-level rule, if
 /// one is ever loaded); National/Local are free-form region labels matched

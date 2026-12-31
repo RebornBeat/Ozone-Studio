@@ -56,6 +56,8 @@ try:
     jur["decision_log"] = {"rows": len(rows), "unreadable_rows": bad, "last_row_age_s": int(now - rows[-1]["at"] / 1000) if rows and rows[-1].get("at") else None,
                            "by_entry_and_outcome": {f"{k[0]} / {k[1]}": v for k, v in by.most_common(16)},
                            "outbound_rows_resting_on_no_personal_data": sum(1 for r in outb if r.get("outcome") == "allowed_no_personal_data"), "outbound_rows": len(outb),
+                           # since 2026-12-31 a row says `allowed_shapes_only` when only the four regex shapes ran (the backstop vote did not): the honest label
+                           "outbound_rows_shapes_only": sum(1 for r in outb if r.get("outcome") == "allowed_shapes_only"),
                            "full_gate_rows": sum(1 for r in rows if r.get("entry_point") == "orchestrate_full_gate"),
                            "mcp_call_rows": sum(1 for r in rows if r.get("entry_point") in ("mcp-call", "mcp-global"))}
 except FileNotFoundError: jur["decision_log"] = {"file": "missing"}
@@ -72,6 +74,14 @@ try:
     jur["chunk_verdict_cache"] = {"rows": len(crows), "unreadable_rows": cbad, "last_write_age_s": age_s(cp)}
 except FileNotFoundError: jur["chunk_verdict_cache"] = {"file": "missing"}
 except Exception as e: jur["chunk_verdict_cache"] = {"unreadable": repr(e)[:120]}
+try:
+    # what the meta HEARD from the jurisdiction path (meta_loop::surface_held_items_once) and the official-source failures (jurisdiction/sources.rs)
+    led = json.load(open(os.path.join(ddir, "legal_attention_ledger.json"))) if os.path.exists(os.path.join(ddir, "legal_attention_ledger.json")) else {}
+    frows, fbad = jsonl(os.path.join(ddir, "legal_source_failures.jsonl")) if os.path.exists(os.path.join(ddir, "legal_source_failures.jsonl")) else ([], 0)
+    jur["meta_heard"] = {"holds_surfaced_ever": len(led), "holds_surfaced_and_closed": sum(1 for v in led.values() if isinstance(v, dict) and v.get("closed")),
+                         "source_failures_logged": len(frows), "source_failures_unreadable_rows": fbad,
+                         "sources_registry_scopes": len([f for f in os.listdir(os.path.join(ddir, "jurisdiction", "sources")) if f.endswith(".json")]) if os.path.isdir(os.path.join(ddir, "jurisdiction", "sources")) else 0}
+except Exception as e: jur["meta_heard"] = {"unreadable": repr(e)[:120]}
 jur["call_spans_last_write_age_s"] = age_s(os.path.join(ddir, "capture", "call_spans.jsonl"))
 out["jurisdiction_and_meta"] = jur
 print(json.dumps(out, indent=1))
