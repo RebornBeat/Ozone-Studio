@@ -12,7 +12,7 @@
 // 40503 is the real proof, "RETarget: test").
 //
 // Tools:
-//   re_target_create {name, scope, jurisdiction_basis, approval_ref}
+//   re_target_create {name, scope, [jurisdiction_basis optional], approval_ref}
 //     → a real RETarget container under /SharedContext (parent 8),
 //       required before any probe on a target per the guide's own §6
 //       guardrail: "RE probes never run on targets outside the declared
@@ -104,8 +104,10 @@ const server = createServer((req, res) => {
     }
     try {
       if (tool === "re_target_create") {
-        if (!input.name || !input.scope || !input.jurisdiction_basis) {
-          reply(res, 200, { success: false, error: "name, scope, and jurisdiction_basis are all required — the guide's own guardrail: no target without a declared legality basis" });
+        // 2026-12-31 (operator ruling): a jurisdiction tag is an OPTIONAL hook, never a requirement. The tool used to REFUSE a target with no
+        // jurisdiction_basis; the jurisdiction gate reviews every call (RE probes included), and a tag, when given, only feeds it. name and scope stay required.
+        if (!input.name || !input.scope) {
+          reply(res, 200, { success: false, error: "name and scope are required (jurisdiction_basis is optional: when given it is recorded as a jurisdiction: tag the gate can use)" });
           return;
         }
         const label = `RETarget: ${input.name}`;
@@ -115,7 +117,7 @@ const server = createServer((req, res) => {
         // this) rather than inventing new typed struct fields.
         container.local_state.context.topics = [
           `scope:${input.scope}`,
-          `jurisdiction:${input.jurisdiction_basis}`,
+          ...(input.jurisdiction_basis ? [`jurisdiction:${input.jurisdiction_basis}`] : []),
           `approval:${input.approval_ref ?? "(none recorded — operator approval pending)"}`,
           // R1 (EDITED 2026-11-25, uncompiled/untested): the PROFILE — per kind of target. No allowed_probes list => nothing is probe-able (the gate in re_probe_record refuses).
           `kind:${["software", "game", "mobile_app", "phone", "car", "tv", "device", "other"].includes(input.kind) ? input.kind : "other"}`,

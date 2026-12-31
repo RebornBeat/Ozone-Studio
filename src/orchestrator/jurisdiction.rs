@@ -193,16 +193,29 @@ pub(crate) async fn load_rules_from_store(
     store: &Arc<dyn StoreAccess>,
     instance_region: Option<&str>,
 ) -> (Vec<JurisdictionRule>, &'static str) {
+    load_rules_from_store_scoped(store, instance_region, &[]).await
+}
+
+/// 2026-12-31 (jurisdiction review finding 6): the same load for a LIST of scopes. The corpus used to be global + the one instance region + its national
+/// prefix, plus whatever graph edges boot had made from a hard-coded EU member list; `extends` and `nexus_jurisdictions` widened only the REQUIREMENTS,
+/// never the laws, and nothing but the instance config could name a region. The scopes are now `requirements::applicable_jurisdictions` (global, the
+/// region and its national prefix, every `extra` scope, and the closure over each content file's own `extends`), where `extra` is what the caller knows
+/// about THIS request (the project's `jurisdiction:` tags, see `jurisdiction_tags_from_topics`) plus the policy's `nexus_jurisdictions`. Each scope's own
+/// rule-set container is the seed, then the graph traversal runs from every seed exactly as before.
+pub(crate) async fn load_rules_from_store_scoped(
+    store: &Arc<dyn StoreAccess>,
+    instance_region: Option<&str>,
+    extra_scopes: &[String],
+) -> (Vec<JurisdictionRule>, &'static str) {
     use crate::types::zsei::{Filter, Operator, TraversalMode, TraversalRequest, TraversalResult};
 
-    let mut scopes_to_try: Vec<String> = vec!["global".to_string()];
-    if let Some(region) = instance_region {
-        scopes_to_try.push(region.to_lowercase());
-        // Also try the national prefix of a "US-CA"-style region label.
-        if let Some((national, _)) = region.split_once('-') {
-            scopes_to_try.push(national.to_lowercase());
-        }
+    let mut extra: Vec<String> = extra_scopes.to_vec();
+    // the nexus (who the instance serves or exchanges with) widens the laws only where a region layer is in force at all: no region and no tagged scope =
+    // "only the global layer", as it was
+    if instance_region.is_some() || !extra_scopes.is_empty() {
+        extra.extend(policy::load_policy().nexus_jurisdictions.iter().cloned());
     }
+    let scopes_to_try: Vec<String> = requirements::applicable_jurisdictions(instance_region, &extra);
 
     // Exact-match keyword lookup finds each scope's OWN container (this
     // part is still a targeted, type-scoped lookup, not the type-blind
@@ -364,6 +377,29 @@ impl PromptOrchestrator {
         load_rules_from_store(&self.store, instance_region).await
     }
 
+    /// 2026-12-31 (finding 6): the rules for ONE request: the instance's scopes plus the scopes named by the request's PROJECT through its optional
+    /// `jurisdiction:<code>` topic tags (and the policy's nexus, inside the loader). A request with no project, or a project with no tags, loads exactly
+    /// what it loaded before. The project is read from the graph (its container's topics), so the scope travels with the entity, wherever it sits.
+    pub(crate) async fn load_jurisdiction_rules_for_request(
+        &self,
+        instance_region: Option<&str>,
+        project_id: Option<u64>,
+    ) -> (Vec<JurisdictionRule>, &'static str) {
+        let mut extra: Vec<String> = Vec::new();
+        // `enabled = false` means "no region-specific enforcement": a project's tags then add nothing (the global layer always applies)
+        if let (true, Some(pid)) = (self.jurisdiction_config.enabled, project_id) {
+            if let Ok(Some(project)) = self.store.get_container(pid).await {
+                let topics: Vec<String> = project
+                    .get("local_state").and_then(|l| l.get("context"))
+                    .and_then(|c| c.get("topics"))
+                    .and_then(|t| serde_json::from_value(t.clone()).ok())
+                    .unwrap_or_default();
+                extra = jurisdiction_tags_from_topics(&topics);
+            }
+        }
+        load_rules_from_store_scoped(&self.store, instance_region, &extra).await
+    }
+
     /// STAGE: Jurisdiction Gate — always runs, independent of
     /// consciousness_enabled. With zero rules loaded (the honest default),
     /// this is a real no-op that is still visible in the stage log rather
@@ -387,7 +423,7 @@ impl PromptOrchestrator {
         } else {
             None
         };
-        let (rules, rules_source) = self.load_jurisdiction_rules_with_source(region).await;
+        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, state.request.project_id).await;
 
         // If a real region is configured/detected but nothing region-specific
         // has been loaded yet (only Global-scope rules, if any), kick off a
@@ -659,7 +695,7 @@ impl PromptOrchestrator {
         } else {
             None
         };
-        let (rules, rules_source) = self.load_jurisdiction_rules_with_source(region).await;
+        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, state.request.project_id).await;
 
         // The resolved plan: what will actually execute.
         let mut plan = String::new();
@@ -969,6 +1005,24 @@ pub(crate) fn categorize_jurisdiction_matches(
         }
     }
     candidates
+}
+
+/// 2026-12-31: the scopes an entity's topics name through OPTIONAL `jurisdiction:<code>` tags (operator ruling: a tag is a hook that feeds the gate, never a
+/// requirement; an entity with none is simply judged on the instance's scopes). A code is kept as a lower-case label, only if it is a valid scope label.
+pub(crate) fn jurisdiction_tags_from_topics(topics: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in topics {
+        let t = t.trim();
+        // `get` (not a byte slice): a topic with a multi-byte character at that offset is no tag, never a panic
+        if t.get(.."jurisdiction:".len()).map_or(false, |p| p.eq_ignore_ascii_case("jurisdiction:")) {
+            let code = t.get("jurisdiction:".len()..).unwrap_or("").trim().to_lowercase();
+            let valid = !code.is_empty() && code.len() <= 64 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if valid && !out.contains(&code) {
+                out.push(code);
+            }
+        }
+    }
+    out
 }
 
 fn scope_label(r: &JurisdictionRule) -> String {
@@ -1834,6 +1888,15 @@ mod graph_tests {
         assert!(laws.iter().any(|r| r.condition == "child" && matches!(r.scope, super::JurisdictionScope::Global)), "same topic, other scope");
         assert!(topics.contains(&"child labour".to_string()), "global rule sharing a whole word");
         assert!(!topics.contains(&"copyright".to_string()), "unrelated law is not pulled in");
+    }
+
+    // 2026-12-31 (finding 6): optional `jurisdiction:<code>` tags name extra scopes; anything else, and any invalid code, adds nothing.
+    #[test]
+    fn jurisdiction_tags_in_topics_name_extra_scopes_and_are_optional() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        assert!(super::jurisdiction_tags_from_topics(&t(&["scope:x", "kind:software"])).is_empty(), "no tag = no extra scope");
+        assert_eq!(super::jurisdiction_tags_from_topics(&t(&["Jurisdiction:ES", "jurisdiction:us-ca", "jurisdiction:es"])), vec!["es", "us-ca"]);
+        assert!(super::jurisdiction_tags_from_topics(&t(&["jurisdiction:", "jurisdiction:../etc", "jurisdiction:a b"])).is_empty(), "an invalid code is never a scope");
     }
 
     struct VerdictExecutor {

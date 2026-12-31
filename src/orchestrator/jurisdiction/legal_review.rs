@@ -5,11 +5,11 @@
 //! shared), `national/<code>.json`, `local/<code>.json` (incl. `eu`) — rules AND declared requirements. It builds a durable QUEUE of the sources
 //! that need a (re-)check and why:
 //!   * `never_re_checked`            no check was ever recorded (no `reviewed` date on the content, no row in `legal_review_log.jsonl`)
-//!   * `overdue`                     the last recorded check is older than the review interval (`OZONE_LEGAL_REVIEW_DAYS`, default 90) — ONLY for
-//!                                   a source that declares no dates of its own
+//!   * `overdue`                     the last recorded check is older than the review interval (`OZONE_LEGAL_REVIEW_DAYS`, default 90) — for EVERY source
+//!                                   (2026-12-31: a source with its own dates is re-checked by age too)
 //!   * `review_date_reached` / `now_in_force` / `end_date_reached`   the law's OWN dates (optional `review_by`, `effective_from`, `effective_until`
 //!                                   or `repealed_on` on a rule or requirement, ISO `YYYY-MM-DD`) have passed since the last check. A law stays active until
-//!                                   its own end date; nothing is trimmed by age. An interval is only the default for sources that carry no dates.
+//!                                   its own end date; nothing is trimmed by age. The interval applies to every source, dated or not (2026-12-31).
 //!   * `official_source_unconfirmed` a rule of that source has `official_source` not true
 //!   * `no_retrieved_snippet`        a rule of that source carries no `retrieved_snippet`
 //! Each queue item carries `how`: the exact walk prompt that captures the source as TEXT (browser tool for a page/PDF, document tool for a file) so
@@ -202,11 +202,12 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
         };
-        let dated = a.review_by.is_some() || a.eff_from.is_some() || a.eff_until.is_some();
         match last {
             None => reasons.push("never_re_checked"),
-            // a source with its own dates is scheduled by those dates, never by age
-            Some(d) if !dated && today - d > interval_days as i64 => reasons.push("overdue"),
+            // 2026-12-31 (jurisdiction review finding 20, operator: "it should look for updates ... on each"): EVERY source is re-checked by age. A source with its own
+            // dates used to be scheduled by those dates alone, so a law with only `effective_from` was checked once and never looked at again, though the text of a
+            // law changes by amendment on no date the file knows. The law's own dates below still add their reasons; nothing is trimmed by age.
+            Some(d) if today - d > interval_days as i64 => reasons.push("overdue"),
             _ => {}
         }
         // a date counts once it has passed and no check has been recorded since that date
@@ -406,15 +407,16 @@ mod tests {
         let line = |k: &str| format!("{}\n", json!({"at_ms": day("2026-01-01"), "scope":"global","key":k,"result":"unchanged","graph_container_id":1}));
         std::fs::write(data.join(LOG_FILE), [line("https://x.org/a.pdf"), line("https://x.org/b.pdf"), line("https://x.org/c.pdf")].concat()).unwrap();
         let dirs = vec![dir.clone()];
-        // 400 days after the check: the plain law is overdue by interval; the dated law is NOT (its own dates have not reached); the ended law is due by its end date
+        // 400 days after the check: the plain law is overdue by interval; since 2026-12-31 the dated law is overdue by interval TOO (every source is re-checked by age; its own
+        // dates have not reached); the ended law is due by its end date (and by age)
         let q = build_queue(&dirs, data.to_str().unwrap(), day("2027-02-05"), 90);
         let reasons = |key: &str| q["items"].as_array().unwrap().iter().find(|i| i["key"] == key).map(|i| i["reasons"].clone());
         assert_eq!(reasons("https://x.org/a.pdf"), Some(json!(["overdue"])));
-        assert_eq!(reasons("https://x.org/b.pdf"), None, "a law with its own future review date is not trimmed by age: {q}");
-        assert_eq!(reasons("https://x.org/c.pdf"), Some(json!(["end_date_reached"])));
-        // once its review date has passed, the dated law is due; once a check is recorded after the date, it clears
+        assert_eq!(reasons("https://x.org/b.pdf"), Some(json!(["overdue"])), "a dated law is re-checked by age too: {q}");
+        assert_eq!(reasons("https://x.org/c.pdf"), Some(json!(["overdue", "end_date_reached"])));
+        // once its review date has passed, the dated law is due for both reasons; once a check is recorded after the date, it clears
         let later = build_queue(&dirs, data.to_str().unwrap(), day("2027-07-01"), 90);
-        assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf" && i["reasons"] == json!(["review_date_reached"])));
+        assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf" && i["reasons"] == json!(["overdue", "review_date_reached"])));
         std::fs::write(data.join(LOG_FILE), format!("{}{}", line("https://x.org/b.pdf"), format!("{}\n", json!({"at_ms": day("2027-06-15"), "scope":"global","key":"https://x.org/b.pdf","result":"unchanged","graph_container_id":1})))).unwrap();
         let cleared = build_queue(&dirs, data.to_str().unwrap(), day("2027-07-01"), 90);
         assert!(!cleared["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf"));

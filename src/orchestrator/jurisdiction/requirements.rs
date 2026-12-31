@@ -376,7 +376,13 @@ pub fn walk_effects(policy: &JurisdictionPolicy, region: Option<&str>, rule_labe
     let mut held: Vec<String> = Vec::new();
     let mut labels: Vec<String> = rule_labels.to_vec();
     labels.extend(policy.nexus_jurisdictions.iter().cloned());
-    for r in effective_requirements(policy, region, &labels).into_iter().filter(|r| !r.jurisdiction.is_empty()) {
+    // 2026-12-31 (jurisdiction review finding 7): an INSTANCE requirement (empty `jurisdiction`) scoped to walks (`applies.actions` lists "walk") was filtered
+    // out here, so it never held, warned or blocked a walk although this module's own doc says `block` denies the walk when the actions list `walk`. It is kept now;
+    // an instance requirement NOT scoped to walks stays out (it governs the outbound calls it covers, in `instance_holds_for_call`).
+    for r in effective_requirements(policy, region, &labels)
+        .into_iter()
+        .filter(|r| !r.jurisdiction.is_empty() || r.applies.actions.iter().any(|x| x == "walk"))
+    {
         let walk_scoped = r.applies.actions.iter().any(|x| x == "walk");
         match r.enforcement.as_str() {
             "block" => {
@@ -463,6 +469,18 @@ mod tests {
         // a warn never holds
         p.requirements = vec![req("w", "warn", policy::RequirementApplies::default())];
         assert!(instance_holds_for_call(&p, "x", "", &t, false).is_empty());
+    }
+
+    // 2026-12-31 (finding 7): an instance requirement scoped to walks holds the walk until accepted; one NOT scoped to walks never does.
+    #[test]
+    fn an_instance_requirement_scoped_to_walks_holds_the_walk() {
+        let mut p = policy::shipped_defaults();
+        p.requirements = vec![req("walk-ack", "agreement", policy::RequirementApplies { outbound: Some(false), actions: vec!["walk".into()], ..Default::default() })];
+        let fx = walk_effects(&p, None, &[]);
+        assert!(fx.held.as_deref().map_or(false, |h| h.contains("walk-ack")), "an unaccepted walk-scoped instance requirement holds the walk");
+        p.requirements = vec![req("call-only", "agreement", policy::RequirementApplies { outbound: Some(true), actions: vec!["outbound".into()], ..Default::default() })];
+        let fx = walk_effects(&p, None, &[]);
+        assert!(fx.held.as_deref().map_or(true, |h| !h.contains("call-only")), "an outbound-only instance requirement does not hold a walk");
     }
 
     #[test]

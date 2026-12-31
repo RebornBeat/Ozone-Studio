@@ -164,6 +164,20 @@ fn clean_keywords(v: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 2026-12-31 (jurisdiction review M3): the OPTIONAL jurisdiction classification of a listing: scope codes (`do`, `us-ca`, `eu`, `bloc:eu`), validated by
+/// charset only (lower-cased letters, digits, `-`, `_`, `:`), no count or length cap (operator 2026-11-11: no fixed limits on peer manifests). It only
+/// NOMINATES: the receiver's own gate decides what applies; an absent or unreadable value is an empty list, never a refusal of the manifest.
+fn clean_scope_codes(v: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in v.as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().filter_map(|c| c.as_str()) {
+        let c = c.trim().to_lowercase();
+        if !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':')) && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Validate + SANITIZE one manifest from a peer: allowed item type, a clean name, a 16-hex body hash (or none), clean keywords. Unknown fields
 /// are dropped. Returns the cleaned manifest or the reason it is refused.
 pub fn sanitize_manifest(m: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -179,6 +193,7 @@ pub fn sanitize_manifest(m: &serde_json::Value) -> Result<serde_json::Value, Str
         "name": name,
         "body_hash": hash,
         "keywords": clean_keywords(&m["keywords"]),
+        "jurisdiction": clean_scope_codes(&m["jurisdiction"]),
         "source_container_id": m["source_container_id"].as_u64(),
         "announced_at": m["announced_at"].as_u64(),
     }))
@@ -1720,6 +1735,19 @@ mod marketplace_tests {
         assert!(super::marketplace_kind(b"not json").is_none());
         assert_eq!(super::body_hash(b"abc"), super::body_hash(b"abc"));
         assert_ne!(super::body_hash(b"abc"), super::body_hash(b"abd"));
+    }
+
+    // 2026-12-31 (review M3): a listing's OPTIONAL jurisdiction classification travels through the door as clean scope codes; bad ones are dropped, never a refusal.
+    #[test]
+    fn a_listings_jurisdiction_codes_pass_the_door_clean_and_optional() {
+        let m = super::sanitize_manifest(&serde_json::json!({
+            "item_type": "methodology", "name": "Consent", "body_hash": "00ff00ff00ff00ff",
+            "jurisdiction": ["DO", "us-ca", "bloc:eu", "do", "bad code", "../x", 7]
+        }))
+        .unwrap();
+        assert_eq!(m["jurisdiction"], serde_json::json!(["do", "us-ca", "bloc:eu"]));
+        let none = super::sanitize_manifest(&serde_json::json!({"item_type": "methodology", "name": "Plain", "body_hash": "00ff00ff00ff00ff"})).unwrap();
+        assert_eq!(none["jurisdiction"], serde_json::json!([]), "no classification = an empty list, the manifest is not refused");
     }
 
     #[test]

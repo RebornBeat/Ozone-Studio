@@ -1984,7 +1984,8 @@ mod tests {
     #[test]
     fn shipped_tool_egress_rows_cover_the_external_sidecars() {
         let rows = shipped_defaults().tool_egress.unwrap_or_default();
-        for prefix in ["web_search", "geo_", "gcal_", "zoom_", "farm_"] {
+        // 2026-12-31 (review M17): chem_ (PubChem) and protein_ (UniProt) reach remote hosts and had no row, so they passed as local
+        for prefix in ["web_search", "geo_", "gcal_", "zoom_", "farm_", "chem_", "protein_"] {
             assert!(rows.iter().any(|r| r.tool_prefix == prefix), "missing tool_egress row for {prefix}");
         }
     }

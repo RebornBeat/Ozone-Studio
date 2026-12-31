@@ -149,6 +149,18 @@ Prerequisites that do not exist today: a per-scope source list the code reads, a
 
 **Official-source list with backups (the meta owns it).** Per scope a file of entries: host, tier, covers, languages, `backup_of` (the entry it stands in for), `last_ok`, `last_failed`, `failure_reason`. A law is tracked on its primary AND at least one backup; a failure falls to the backup and is written to a failure review queue; a host is accepted only if it is a gazette, legislature, regulator or court of that scope or an international body (UN, Council of Europe, EUR-Lex); everything else is secondary and can only nominate.
 
+## 4c. Applied on 2026-12-31 (by hand; host check 0 errors, host tests 64 run, all passing; NOT run live)
+
+* 18: `run_checkpoint.rs` knows `AWAITING_OPERATOR:` (a policy hold is no longer turned into a resumable pause).
+* 7: `walk_effects` keeps an instance requirement scoped to walks (test `an_instance_requirement_scoped_to_walks_holds_the_walk`). Still called at Stage 0 only; Stage 8b is not changed.
+* Reverse-engineering tool: `jurisdiction_basis` is optional (`tools/re-mcp/server.mjs`); a tag is written only when given. The tool process must be restarted to pick it up.
+* 6 (first half): `load_rules_from_store_scoped` loads global, the region and prefix, every extra scope, the `extends` closure of each (the requirements module's closure, now used for LAWS too), plus the policy nexus when a region layer is in force; Stage 0 and 8b load per request, adding the optional `jurisdiction:<code>` tags
+  of the request's PROJECT (`jurisdiction_tags_from_topics`; off when jurisdiction is disabled). Not yet: task and user tags, the peer or device a result goes to, the search population per scope, the content layers for NO and IS, recording the cited laws back on the walk.
+* M17: `chem_` and `protein_` egress rows in `policy.default.json` (the operator's saved policy gets them through the explicit "merge shipped defaults" action; it is not automatic).
+* M3: a listing's optional `jurisdiction` codes pass the marketplace door (charset-validated, no cap); not yet carried into the staged offer or shown in the UI.
+* 20: every source is re-checked by age, dated or not (the legal_review test changed with it).
+* NOT done on purpose: 19 (evidence tiering). The standing doctrine "accuracy first, speed last" says not to cut what the review reads before measuring; correct the earlier "19 before 6" ordering: 6 does not need it first, 19 waits for a measured calibration run. 8 (identity) waits for the first country that declares requirements; 16 and 17 (personal data) and M14 (meta loop) are the next builds.
+
 ## 5. Open for the operator
 
 * The IP-lookup vendor in 2.6.

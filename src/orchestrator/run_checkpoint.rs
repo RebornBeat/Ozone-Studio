@@ -181,11 +181,14 @@ impl PromptOrchestrator {
     /// clarification request, an awaiting/pause marker already in place) are not "failed runs" and
     /// must not be turned into a resumable pause.
     pub(crate) fn is_pausable_failure(error: &str) -> bool {
-        const DECISIONS: [&str; 8] = [
+        const DECISIONS: [&str; 9] = [
             "blocked by jurisdiction",
             "Consciousness gate declined",
             "held for human review",
             "AWAITING:",
+            // 2026-12-31 (jurisdiction review finding 18): the policy / usage-limit HOLD spells its marker `AWAITING_OPERATOR:`, which does not contain
+            // `AWAITING:`, so an operator hold was turned into a resumable pause as if the run had failed. Same decision, second spelling.
+            "AWAITING_OPERATOR:",
             "PAUSED:",
             "Prompt cannot be empty",
             "declined",
