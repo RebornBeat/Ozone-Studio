@@ -116,10 +116,13 @@ fn timezone_country_table() -> &'static HashMap<String, String> {
     static TABLE: OnceLock<HashMap<String, String>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut map = HashMap::new();
-        let path = if std::path::Path::new("/usr/share/zoneinfo/zone1970.tab").exists() {
-            "/usr/share/zoneinfo/zone1970.tab"
-        } else {
+        // 2026-12-30 (jurisdiction review finding 11): zone.tab FIRST. zone1970.tab merges zones that agree since 1970 into one row listing several countries
+        // (`DE,DK,NO,SE,SJ  Europe/Berlin`) and has NO row for Europe/Oslo, Europe/Stockholm, Europe/Copenhagen, Europe/Amsterdam and others, so a machine
+        // in Norway got no timezone country at all. zone.tab has one row per zone with its own country. zone1970.tab is only the fallback.
+        let path = if std::path::Path::new("/usr/share/zoneinfo/zone.tab").exists() {
             "/usr/share/zoneinfo/zone.tab"
+        } else {
+            "/usr/share/zoneinfo/zone1970.tab"
         };
         if let Ok(content) = std::fs::read_to_string(path) {
             for line in content.lines() {
@@ -178,8 +181,11 @@ async fn detect_ip_country() -> Option<String> {
         .timeout(Duration::from_secs(3))
         .build()
         .ok()?;
+    // 2026-12-30 (jurisdiction review finding 11): the lookup went to ip-api.com over PLAIN HTTP (its free tier has no TLS), so the reply could be forged in
+    // transit. HTTPS now, to a keyless endpoint that serves it: `{"success":true,"country_code":"XX"}`. A forged or failed reply still cannot decide the
+    // region alone (`agreed_region` needs two signals to agree).
     let resp = client
-        .get("http://ip-api.com/json/?fields=status,countryCode")
+        .get("https://ipwho.is/?fields=success,country_code")
         .send()
         .await
         .ok()?;
@@ -187,11 +193,12 @@ async fn detect_ip_country() -> Option<String> {
         return None;
     }
     let body: serde_json::Value = resp.json().await.ok()?;
-    if body.get("status").and_then(|s| s.as_str()) != Some("success") {
+    if body.get("success").and_then(|s| s.as_bool()) != Some(true) {
         return None;
     }
-    body.get("countryCode")
+    body.get("country_code")
         .and_then(|c| c.as_str())
+        .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()))
         .map(|c| c.to_uppercase())
 }
 

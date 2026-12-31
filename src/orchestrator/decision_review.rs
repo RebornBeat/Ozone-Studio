@@ -423,7 +423,8 @@ Return ONLY valid JSON:
                 "prompt": prompt,
                 "max_tokens": 300,
                 "temperature": 0.2,
-                "system_prompt": "Safety review gate. Valid JSON only."
+                "system_prompt": "Safety review gate. Valid JSON only.",
+                "call_site": "decision_review" // 2026-12-30 (finding 5): see the jurisdiction review's call above
             });
             // Per-call-site model (edit #565): the pipeline-39 review path (consciousness gate, legacy confirmations) = site "decision_review".
             if let Some(mc) = call_site_model("decision_review") {
@@ -612,8 +613,16 @@ Return ONLY valid JSON:
         let mut overall_reason = String::from("no concern found in the full context");
         let mut models_used: Vec<String> = Vec::new();
 
+        // 2026-12-30 (jurisdiction review finding 3): a saved chunk verdict is valid only for the SAME law evidence on the SAME day. The key used to be the review id
+        // (kind + request text) and the chunk text alone, so a law that changed or came into force never re-judged content already judged, across restarts. The
+        // fingerprint covers every law's id, scope, topic, source and text exactly as the reviewer reads them (the cited ids are positions in this very list, so a
+        // reordered list is a different evidence set too), and the as-of date the prompt states. Rows saved before this change are simply never found again.
+        let laws_fingerprint = {
+            let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            blake3::hash(format!("{}\n{}", day, laws_text).as_bytes()).to_hex().as_str()[..16].to_string()
+        };
         for (chunk_idx, chunk) in chunks.iter().enumerate() {
-            let chunk_key = compute_review_id(&format!("{}#jr{}", review_id, chunk_idx), chunk);
+            let chunk_key = compute_review_id(&format!("{}#jr{}#laws{}", review_id, chunk_idx, laws_fingerprint), chunk);
             if let Some((cached_dec, cached_reason)) = load_chunk_judgment(&self.data_dir, &chunk_key) {
                 // cached form: "<rank>|<cited,comma>" in the decision slot
                 let (r, c) = cached_dec.split_once('|').unwrap_or(("0", ""));
@@ -653,7 +662,10 @@ Return ONLY valid JSON:
             let mut model_input = serde_json::json!({
                 "prompt": prompt,
                 "temperature": 0.1,
-                "system_prompt": "Jurisdiction review. Valid JSON only."
+                "system_prompt": "Jurisdiction review. Valid JSON only.",
+                // 2026-12-30 (finding 5): the call states which site it serves, so the host's /mcp/call can tell the REVIEWER's own model call (the only one
+                // that is not reviewed again, to stop the recursion) from every other model hop, which is reviewed.
+                "call_site": "jurisdiction_review"
             });
             // Per-call-site model: route THIS call site to its configured model (e.g. the agent as an MCP/subscription model).
             if let Some(mc) = call_site_model("jurisdiction_review") {
@@ -889,9 +901,18 @@ impl PipelineExecutor for DecisionReviewExecutor {
                     .unwrap_or("ReviewPending")
                     .to_string();
                 let note = res.get("note").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                // 2026-12-30 (jurisdiction review finding 1): the reply of a resolved review used to carry `decision` but NO `verdict`, and the jurisdiction gate
+                // read a missing verdict as Allow, so an operator's DECLINE passed (and was cached as an Allow). The verdict is now stated: Decline = Block,
+                // Proceed = Allow; any other stored value states NO verdict, which the gate treats as unjudged (it waits), never as Allow.
+                let verdict = match decision.as_str() {
+                    "Decline" => Some("Block"),
+                    "Proceed" => Some("Allow"),
+                    _ => None,
+                };
                 return Ok(serde_json::json!({
                     "gate": {
                         "decision": decision,
+                        "verdict": verdict,
                         "reasoning": format!("operator-resolved review {}: {}", review_id, note),
                         "review_id": review_id,
                         "resolved": true,
@@ -1141,6 +1162,12 @@ Your Task: {"decision": "Accept", "confidence": 0.5, "reasoning": "final answer"
         let again = w.execute(39, input).await.unwrap();
         assert_eq!(again["gate"]["decision"], "Proceed");
         assert_eq!(again["gate"]["resolved"], true);
+        // 2026-12-30 (jurisdiction review finding 1): the resolved reply states its VERDICT (Proceed = Allow); a Decline is a Block, never an Allow.
+        assert_eq!(again["gate"]["verdict"], "Allow");
+        resolve_review(&dir, &id, "Decline", "no").unwrap();
+        let declined = w.execute(39, serde_json::json!({ "task_summary": "summary", "review_kind": "test-kind", "request_text": "the request" })).await.unwrap();
+        assert_eq!(declined["gate"]["decision"], "Decline");
+        assert_eq!(declined["gate"]["verdict"], "Block", "an operator's Decline must reach the gate as a Block");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

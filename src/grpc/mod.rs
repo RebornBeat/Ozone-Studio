@@ -8518,14 +8518,26 @@ async fn jurisdiction_review_for_call(
     // AUDIT: the review outcome is an append-only decision row (hashes and the entry label only).
     let pol = crate::orchestrator::jurisdiction::policy::load_policy();
     let h = blake3::hash(haystack.as_bytes()).to_hex().to_string();
-    let matched: Vec<String> = jr.warnings.iter().cloned().collect();
+    // 2026-12-30 (jurisdiction review finding 9): the row used to store the reviewer's WARNING TEXT (its reasoning, which can quote the request's personal
+    // data) in an append-only log, and an awaiting review was logged as "allowed". It now stores the same as the stage gates' rows: the CONDITIONS of the
+    // rules matched, never the reasoning, and "held_review" for a review that is still awaiting a judgment.
+    let matched: Vec<String> = jr.matched.iter().map(|(r, _)| r.condition.clone()).collect();
+    let call_outcome = if jr.blocked {
+        "blocked"
+    } else if jr.awaiting || !jr.pending_reviews.is_empty() {
+        "held_review"
+    } else if !jr.warnings.is_empty() {
+        "warned"
+    } else {
+        "allowed"
+    };
     crate::orchestrator::jurisdiction::policy::record_decision(
         entry,
         &h[..32],
         region.as_deref(),
         &pol,
         &crate::orchestrator::jurisdiction::policy::rules_fingerprint(&rules),
-        if jr.blocked { "blocked" } else if !matched.is_empty() { "warned" } else { "allowed" },
+        call_outcome,
         &matched,
         "call-level review (Block / Warn / Log / RequireConfirmation) — same path as /mcp/call and /orchestrate",
     );
@@ -8546,6 +8558,7 @@ fn call_is_jurisdictional_action(tool: &str, entry: &str) -> bool {
 
 async fn mcp_call(
     State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
     Json(call): Json<crate::mcp::McpCall>,
 ) -> Json<serde_json::Value> {
     let runtime = state.runtime.read().await;
@@ -8595,12 +8608,21 @@ async fn mcp_call(
     // judged at its origin, and reviewing the reviewer recurses without end (each review prompt quotes the laws, which retrieve laws,
     // which start another review). The hop is judged once, by the outbound policy at this seam (region `mcp_tool_hop` / agent own terms),
     // never by a content review again.
-    let is_model_transport_hop = call
+    // 2026-12-30 (jurisdiction review finding 5, operator: "should not be skipped"): the skip used to be ONE JSON field any session holder could set
+    // (context.source = "mcp-model"), and the reply still said "jurisdiction gate applied". It now needs BOTH: the host's internal token in the headers (the
+    // prompt pipeline is a spawned process and carries it; a browser or a session holder does not) AND a call site that is one of the REVIEWER's own
+    // (the only calls whose review would recurse). Every other model hop, and every unauthenticated claim of one, is reviewed like any tool call.
+    let hop_claimed = call
         .context
         .as_ref()
         .and_then(|c| c.get("source"))
         .and_then(|s| s.as_str())
         == Some("mcp-model");
+    let hop_site = call.context.as_ref().and_then(|c| c.get("call_site")).and_then(|s| s.as_str()).unwrap_or("");
+    let is_model_transport_hop = hop_claimed && vault_internal_ok(&headers) && matches!(hop_site, "jurisdiction_review" | "decision_review");
+    if hop_claimed && !is_model_transport_hop {
+        tracing::info!(tool = %call.tool, call_site = %hop_site, "mcp-model hop is not one of the reviewer's own calls (or carries no internal token): the content review runs");
+    }
     let jurisdiction_result: crate::orchestrator::jurisdiction::JurisdictionGateResult = if is_model_transport_hop {
         crate::orchestrator::jurisdiction::JurisdictionGateResult::default()
     } else {
@@ -8828,7 +8850,12 @@ async fn mcp_call(
         // above before this point is reached).
         let mut captured = vec![
             "usage ledger row recorded".to_string(),
-            "jurisdiction gate applied".to_string(),
+            // 2026-12-30 (finding 5): said "applied" even when the review was skipped for a model hop; it now says which
+            if is_model_transport_hop {
+                "jurisdiction content review skipped: the reviewer's own model call (internal token + review call site)".to_string()
+            } else {
+                "jurisdiction gate applied".to_string()
+            },
         ];
         // Real, not assumed: only claim the ripple when mirror() really
         // returned Ok (a real container id) above.

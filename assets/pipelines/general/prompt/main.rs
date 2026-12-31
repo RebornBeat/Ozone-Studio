@@ -1938,6 +1938,9 @@ async fn execute_mcp(input: PromptInput, config: &ModelConfig) -> Result<PromptO
         // SharedContext root: 1,024 such events in one I-Loop context). Absent values are absent, never invented.
         "context": {
             "source": "mcp-model", "internal": true,
+            // 2026-12-30 (jurisdiction review finding 5): WHICH call site this model hop serves. The host skips the content review of a hop only for the reviewer's
+            // own calls ("jurisdiction_review", "decision_review"); every other model hop is reviewed. Absent = the caller did not say (reviewed).
+            "call_site": input.call_site.clone(),
             "trace_id": env::var("OZONE_TRACE_ID").ok().filter(|v| !v.is_empty()),
             "parent_span": env::var("OZONE_PARENT_SPAN").ok().filter(|v| !v.is_empty()),
             "origin": env::var("OZONE_ORIGIN").ok().and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok()),

@@ -186,7 +186,9 @@ pub fn check_call_gate(span_kind: &str, subject: &str, text: &str) -> Result<(),
         "",
         if verdict.is_ok() { "allowed" } else { "blocked" },
         &[],
-        "call gate (Block rules only; rule snapshot refreshed every 10 min or the compiled Global set when none is installed)",
+        // 2026-12-30 (jurisdiction review finding 4): this gate does not judge. It only REFUSES content for which a review reached a Block on the same day; every
+        // other content passes here and is judged by the review (intake, resolved plan, call-level for action classes).
+        "call gate (replay of today's Block verdicts for the same content; the review judges everything else; rule snapshot refreshed every 10 min or the compiled Global set when none is installed)",
     );
     verdict
 }

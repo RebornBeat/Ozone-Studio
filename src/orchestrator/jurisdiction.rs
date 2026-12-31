@@ -927,10 +927,8 @@ pub(crate) fn rule_match_term(rule: &JurisdictionRule, haystack: &str) -> Option
 /// content passes here and is judged where the review runs (intake, resolved plan, call-level for action classes). `rules` is kept for
 /// the signature (the gate snapshot is still installed and rebuilt when rules change).
 pub fn step_gate_check(_rules: &[JurisdictionRule], step_text: &str) -> Result<(), String> {
-    if let Ok(c) = verdict_cache().lock() {
-        if let Some(reason) = c.get(&verdict_key(step_text)) {
-            return Err(format!("blocked by a jurisdiction review verdict for this exact content: {}", reason));
-        }
+    if let Some(reason) = remembered_block(step_text) {
+        return Err(format!("blocked by a jurisdiction review verdict for this exact content (judged today): {}", reason));
     }
     Ok(())
 }
@@ -1028,6 +1026,34 @@ fn verdict_key(content: &str) -> String {
     blake3::hash(content.to_lowercase().as_bytes()).to_hex().as_str()[..32].to_string()
 }
 
+/// 2026-12-30 (jurisdiction review finding 4): a remembered Block is valid for the DAY it was judged (the review states its own as-of date, and the laws
+/// can change overnight), and the cache is bounded. It used to live for the whole process, keyed on the content alone, and grow without a limit. A Block
+/// that is no longer remembered is not a pass: the call-level review runs again for the action classes and judges the content afresh. These replays only
+/// refuse the SAME content again; they do not judge anything new (a changed character is a new content), which is what the review is for.
+const MAX_REMEMBERED_BLOCKS: usize = 4096;
+fn today_utc() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+fn remember_block(content: &str, reason: &str) {
+    if let Ok(mut c) = verdict_cache().lock() {
+        let today = today_utc();
+        if c.len() >= MAX_REMEMBERED_BLOCKS {
+            // drop what is no longer valid first; a cache still full after that is emptied (every row is only a replay of a judgement)
+            c.retain(|_, v| v == "Allow" || v.starts_with(&today));
+            if c.len() >= MAX_REMEMBERED_BLOCKS {
+                c.clear();
+            }
+        }
+        c.insert(verdict_key(content), format!("{}|{}", today, reason));
+    }
+}
+fn remembered_block(content: &str) -> Option<String> {
+    let c = verdict_cache().lock().ok()?;
+    let v = c.get(&verdict_key(content))?;
+    let (day, reason) = v.split_once('|')?;
+    if day == today_utc() { Some(reason.to_string()) } else { None }
+}
+
 /// The J4 review. Candidates (retrieval) + the corpus (span-out) become law evidence; ONE zero-shot call site (pipeline 39, action
 /// "JurisdictionReview", see decision_review.rs) judges the action in its FULL context with strength-N votes, a citation requirement and
 /// unanimity to restrict. Outcomes: Allow (nothing), Warn (a cited warning), Block (`result.blocked`, decisive NO with cited law text).
@@ -1103,7 +1129,13 @@ pub(crate) async fn resolve_jurisdiction_review(
         let judged = match &outcome {
             Ok(v) => {
                 let d = v.get("gate").and_then(|g| g.get("decision")).and_then(|d| d.as_str()).unwrap_or("");
-                if d == "ReviewPending" || d == "ReviewFailed" || d.is_empty() { None } else { Some(v.clone()) }
+                // 2026-12-30 (jurisdiction review finding 2): a reply is JUDGED only when it states one of the three verdicts. A reply with no `verdict`
+                // (or an unknown one) was read as Allow and cached as an Allow; it is now unjudged, so the review awaits like any other unjudged case.
+                let verdict_stated = matches!(
+                    v.get("gate").and_then(|g| g.get("verdict")).and_then(|x| x.as_str()),
+                    Some("Allow") | Some("Warn") | Some("Block")
+                );
+                if d == "ReviewPending" || d == "ReviewFailed" || d.is_empty() || !verdict_stated { None } else { Some(v.clone()) }
             }
             Err(_) => None,
         };
@@ -1135,7 +1167,8 @@ pub(crate) async fn resolve_jurisdiction_review(
             return;
         };
         let gate = v.get("gate").cloned().unwrap_or_default();
-        let verdict = gate.get("verdict").and_then(|x| x.as_str()).unwrap_or("Allow").to_string();
+        // a verdict is always stated here: the `judged` test above refuses a reply without one (2026-12-30, finding 2), so no default exists
+        let verdict = gate.get("verdict").and_then(|x| x.as_str()).unwrap_or("").to_string();
         let reasoning = gate.get("reasoning").and_then(|x| x.as_str()).unwrap_or("").to_string();
         let cited: Vec<String> = gate
             .get("cited")
@@ -1151,9 +1184,7 @@ pub(crate) async fn resolve_jurisdiction_review(
         match verdict.as_str() {
             "Block" => {
                 result.blocked = true;
-                if let Ok(mut c) = verdict_cache().lock() {
-                    c.insert(verdict_key(context), format!("{} (cited: {})", reasoning, cited_sources.join("; ")));
-                }
+                remember_block(context, &format!("{} (cited: {})", reasoning, cited_sources.join("; ")));
             }
             "Warn" => {
                 let w = format!("Jurisdiction review: {} — cited: {}", reasoning, cited_sources.join("; "));
@@ -1883,6 +1914,26 @@ mod graph_tests {
         let result = run_review(exec, false, "unjudged").await;
         assert!(result.awaiting, "an unjudged review must AWAIT");
         assert!(!result.blocked, "and must NOT block");
+        assert_eq!(result.pending_reviews.len(), 1);
+    }
+
+    // 2026-12-30 (finding 2): a reply that is not Pending/Failed but states NO verdict was read as Allow. It is unjudged: the review awaits and nothing is cached.
+    struct NoVerdictExecutor;
+    #[async_trait::async_trait]
+    impl super::PipelineExecutor for NoVerdictExecutor {
+        async fn execute(&self, _pipeline_id: u64, _input: serde_json::Value) -> Result<serde_json::Value, String> {
+            Ok(serde_json::json!({ "gate": { "decision": "Decline", "reasoning": "operator-resolved review: no verdict field" } }))
+        }
+        async fn pipeline_exists(&self, _pipeline_id: u64) -> bool {
+            true
+        }
+    }
+    #[tokio::test]
+    async fn a_reply_without_a_verdict_awaits_and_is_never_read_as_allow() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(NoVerdictExecutor);
+        let result = run_review(exec, false, "noverdict").await;
+        assert!(result.awaiting, "no verdict = unjudged = awaiting");
+        assert!(!result.blocked && result.warnings.is_empty());
         assert_eq!(result.pending_reviews.len(), 1);
     }
 
