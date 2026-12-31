@@ -112,6 +112,43 @@ the written `jurisdiction:<basis>` topic, so today the tag feeds nothing.
 * Meta discovery, capture and re-check on a schedule per scope; the captured text is graphed (text modality) with its hash; a proposed rule change carries that text.
 * Kill switch, record of what changed, rollback by version; the rules the meta writes keep "unanimity to restrict".
 
+## 4b. Further review (operator 2026-12-31: "review all in further detail"); NOTHING here is edited yet
+
+**6, how it is built today and what the change touches.** `load_rules_from_store(store, Option<&str>)` seeds from a keyword search of `[global, region, national prefix]` over `JurisdictionRuleSet` containers, then a structural traversal (depth 4) along the
+RelatedTo edges that boot created from a hard-coded member list. Its callers: Stage 0 (`jurisdiction.rs:390`), Stage 8b (`:662`), the 10-minute snapshot (`lib.rs:1474`); both stage callers hold the `OrchestrationState` (project id, request), so they CAN
+resolve a scope per request. The primitives already exist: `requirements::applicable_jurisdictions(region, extra)` closes over `extends` (use it for LAWS too), and a project container already exposes `topics` (read at `jurisdiction.rs:459` for the standing context),
+which is where `jurisdiction:<code>` tags live. Plan: (a) `region_scopes_for(state)` = instance region, the project's `jurisdiction:` topics, the task's, the user's, `nexus_jurisdictions`; (b) `load_rules_from_store(store, &[scope])` seeds every scope plus its `extends` closure, keeps the traversal;
+(c) the boot snapshot and the search population loop over the same list; (d) the review cites which scope each law came from. Content: NO and IS need an EEA layer (a content decision for the meta, not a code one).
+SEQUENCING INSIGHT: widening the corpus multiplies what the review sends (57 laws, about 28 KB for one scope), so the evidence tiering of 19 must land BEFORE or WITH 6, not after.
+
+**19, a concrete shape that keeps the 11-15 ruling (always runs, no keyword gate, no cap).** Tier 1 = candidates + span-out, sent with their text; Tier 2 = the rest of the corpus, sent as one line each (id, scope, topic, source) with NO snippet. The reviewer may cite any id (the evidence-or-nothing rule is unchanged); if it
+restricts on a Tier-2 id, a second pass sends that law's text and the restriction stands only if it is confirmed on the text. Today only keyword/topic retrieval exists over the rules (605 of 658 carry a snippet); no captured legal text exists yet to search semantically, so semantic retrieval waits on the capture walks (M14).
+
+**7 and 8, exact edits.** 7: `requirements.rs:379` keep a requirement when `!r.jurisdiction.is_empty() || walk_scoped`, and call `walk_effects` again at Stage 8b (it is called only at 512). 8: today no two files share a key (only `global.json` and `eu.json` declare any), so nothing is hidden YET; the identity change (jurisdiction, key) also changes
+`is_accepted` (agreements bind on key alone) and would re-ask every accepted agreement unless an old bare-key acceptance with the same text hash is honoured. Cheaper and sufficient first step: a content validator that rejects the same key with different text in two files, then qualified identity when the first country declares requirements.
+
+**16 and the tags question ("what comes from the gate, is it assigning it?").** The gate assigns nothing today and reads no tag. There are two directions and both are needed. IN: a tag (`jurisdiction:<code>`, optional) on a project, task, target or listing is a HOOK; the gate collects every tag its walk touches and adds those scopes (6). OUT: the laws the review CITED
+are recorded back on the walk as links to the rule-set containers (a `cited_law` relation with the verdict and the review id), so the story of the walk is a graph path searchable semantically; that is the "semantic capture" for legal, and it is what the decision log (flat jsonl) lacks. Personal-data detection then follows the law: the question is asked only when an applicable
+requirement or cited law concerns personal data, the shapes are nominators, and the vote has a model or the call HOLDS (today the shipped `vote_model` is empty, so a message with no regex shape leaves as "no personal data").
+
+**17.** Leave `allow_logged` (the ruling). What must be true instead: the Stage 0 / 8b review ran on the content before it reached the own-terms agent, and that review is a graph path (above).
+
+**18.** `run_checkpoint.rs:183`: add `crate::orchestrator::jurisdiction::policy::AWAITING_PREFIX` to the decisions list (one entry). The stage `AWAITING:<id>` and the policy `AWAITING_OPERATOR:` are two spellings of one thing; the id parse at `grpc/mod.rs:430` knows only the first, so a policy hold has no resumable id either.
+
+**20 and peer attention.** `legal_review.rs` schedules a dated source by its dates and never by age; replace by per-source `last_checked` and `last_changed` (text hash) and an age check for every source. For peers: an announced update enters a digest keyed by (peer, scope, hash); it is considered when a yes/no vote says it concerns a scope this instance runs; duplicates collapse; a peer whose offers keep being declined falls in
+standing (observed use only, no fixed numbers, per the 11-11 ruling).
+
+**M3.** `sanitize_manifest` keeps type, name, hash, keywords. Add `jurisdiction` = a list of scope codes validated by charset only (lower-case letters, digits, `-`, `:`; no length cap), optional, carried to the staging shelf and shown on the listing; it only ever NOMINATES (the receiver's own gate decides).
+
+**M14.** Each pass: for every scope the instance runs, (1) the source list and its backups (below), (2) a capture walk per due law on an official host, (3) the captured text graphed (text modality) with its hash, (4) a changed hash opens a proposal with the old and new text, (5) the judge (yes/no strength-N) decides if the rule changes, (6) a source that fails is recorded and its backup tried, and the failure is reviewed. The operator's ruling: official sites only, no human gate, with a kill switch and a record of every change.
+Prerequisites that do not exist today: a per-scope source list the code reads, a per-walk browser allowlist from it, and the two capabilities the expansion blueprint lacks (script execution, file write).
+
+**M17.** `McpTool` has an endpoint but no declared egress. Add an optional `egress` list set at registration; an HTTP/SSE tool on localhost with NO declared egress and a name matching no `tool_egress` row is treated as `third_country_unverified` (held for the operator's agreement), not local. Today's two offenders: `chemistry-mcp` (pubchem.ncbi.nlm.nih.gov) and `proteomics-mcp` (rest.uniprot.org); `geospatial-mcp` and `gcal-mcp` are listed.
+
+**Reverse-engineering tool.** `tools/re-mcp/server.mjs:107`: require `name` and `scope` only; when `jurisdiction_basis` is given keep writing `jurisdiction:<basis>`; when it is not, write no tag (the gate's own review of the probe remains: the guide says jurisdiction "runs on RE probes like every call").
+
+**Official-source list with backups (the meta owns it).** Per scope a file of entries: host, tier, covers, languages, `backup_of` (the entry it stands in for), `last_ok`, `last_failed`, `failure_reason`. A law is tracked on its primary AND at least one backup; a failure falls to the backup and is written to a failure review queue; a host is accepted only if it is a gazette, legislature, regulator or court of that scope or an international body (UN, Council of Europe, EUR-Lex); everything else is secondary and can only nominate.
+
 ## 5. Open for the operator
 
 * The IP-lookup vendor in 2.6.
