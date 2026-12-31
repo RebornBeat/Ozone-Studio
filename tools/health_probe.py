@@ -21,4 +21,57 @@ for n, p in ports.items():
     except Exception as e: res[n] = {"port": p, "up": False, "why": type(e).__name__}
     finally: s.close()
 out["tool_servers"] = res
+
+# (3) 2026-12-31: JURISDICTION AND META HEALTH (docs/MCP_AND_HOST_HEALTH_REPORT_2026-12-30.md section 15f). Read-only: COUNTS and AGES of the host's own data files,
+# never their content (no request text, no reasoning, no keys). No pass marks and no fixed thresholds: a reading is a number and an age. An unreadable or
+# missing file is REPORTED as such, never counted as zero. The data dir is OZONE_ZSEI_DATA_DIR, else the repo's live one.
+import os, time, collections
+ddir = os.environ.get("OZONE_ZSEI_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "release", "zsei_data")
+now = time.time()
+def age_s(p):
+    try: return int(now - os.path.getmtime(p))
+    except OSError: return None
+def jsonl(p):
+    rows, bad = [], 0
+    with open(p, errors="ignore") as f:
+        for l in f:
+            if not l.strip(): continue
+            try: rows.append(json.loads(l))
+            except Exception: bad += 1
+    return rows, bad
+jur = {"data_dir_exists": os.path.isdir(ddir)}
+try:
+    rows, bad = jsonl(os.path.join(ddir, "awaiting_items.jsonl")); latest = {}
+    for r in rows: latest[r.get("await_id")] = r  # the latest row per await_id wins
+    open_items = [r for r in latest.values() if r.get("status") == "awaiting"]
+    jur["awaiting_open"] = {"by_kind": dict(collections.Counter(r.get("kind") for r in open_items)), "unreadable_rows": bad,
+                            "oldest_opened_age_s": max([int(now - r["created_at_ms"] / 1000) for r in open_items if r.get("created_at_ms")], default=None),
+                            "max_attempts_so_far": max([r.get("attempts", 0) for r in open_items], default=None)}
+except FileNotFoundError: jur["awaiting_open"] = {"file": "missing"}
+except Exception as e: jur["awaiting_open"] = {"unreadable": repr(e)[:120]}
+try:
+    p = os.path.join(ddir, "jurisdiction_decisions.jsonl"); rows, bad = jsonl(p)
+    by = collections.Counter((r.get("entry_point"), r.get("outcome")) for r in rows)
+    outb = [r for r in rows if r.get("entry_point") == "outbound"]
+    jur["decision_log"] = {"rows": len(rows), "unreadable_rows": bad, "last_row_age_s": int(now - rows[-1]["at"] / 1000) if rows and rows[-1].get("at") else None,
+                           "by_entry_and_outcome": {f"{k[0]} / {k[1]}": v for k, v in by.most_common(16)},
+                           "outbound_rows_resting_on_no_personal_data": sum(1 for r in outb if r.get("outcome") == "allowed_no_personal_data"), "outbound_rows": len(outb),
+                           "full_gate_rows": sum(1 for r in rows if r.get("entry_point") == "orchestrate_full_gate"),
+                           "mcp_call_rows": sum(1 for r in rows if r.get("entry_point") in ("mcp-call", "mcp-global"))}
+except FileNotFoundError: jur["decision_log"] = {"file": "missing"}
+except Exception as e: jur["decision_log"] = {"unreadable": repr(e)[:120]}
+try:
+    q = json.load(open(os.path.join(ddir, "legal_review_queue.json")))
+    reasons = collections.Counter(x for i in q.get("items", []) for x in i.get("reasons", []))
+    lrows, _ = jsonl(os.path.join(ddir, "legal_review_log.jsonl")) if os.path.exists(os.path.join(ddir, "legal_review_log.jsonl")) else ([], 0)
+    jur["legal_review"] = {"queue_items": len(q.get("items", [])), "by_reason": dict(reasons), "checks_ever_logged": len(lrows), "queue_age_s": age_s(os.path.join(ddir, "legal_review_queue.json"))}
+except FileNotFoundError: jur["legal_review"] = {"file": "missing"}
+except Exception as e: jur["legal_review"] = {"unreadable": repr(e)[:120]}
+try:
+    cp = os.path.join(ddir, "decision_review_chunks.jsonl"); crows, cbad = jsonl(cp)
+    jur["chunk_verdict_cache"] = {"rows": len(crows), "unreadable_rows": cbad, "last_write_age_s": age_s(cp)}
+except FileNotFoundError: jur["chunk_verdict_cache"] = {"file": "missing"}
+except Exception as e: jur["chunk_verdict_cache"] = {"unreadable": repr(e)[:120]}
+jur["call_spans_last_write_age_s"] = age_s(os.path.join(ddir, "capture", "call_spans.jsonl"))
+out["jurisdiction_and_meta"] = jur
 print(json.dumps(out, indent=1))
