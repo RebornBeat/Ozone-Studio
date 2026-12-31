@@ -21,6 +21,32 @@ for n, p in ports.items():
     except Exception as e: res[n] = {"port": p, "up": False, "why": type(e).__name__}
     finally: s.close()
 out["tool_servers"] = res
+# 2026-12-31: WHY a port is up or down. A tool server starts at boot only when the operator set `auto_start`; otherwise it starts on its first call
+# (`mcp_supervisor::ensure_started_on_call`), and one with a `device_requirement` (android-mcp) starts only while that device is attached. So "down" is
+# EXPECTED for an on-call server, and a FAILURE only for an auto_start one with no device requirement. Read from the persisted registry and the supervisor source.
+try:
+    import os, re as _re
+    _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _ddir0 = os.environ.get("OZONE_ZSEI_DATA_DIR") or os.path.join(_root, "target", "release", "zsei_data")
+    _reg = json.load(open(os.path.join(_ddir0, "mcp_tool_registry.json")))
+    _auto, _tools = {}, {}
+    for _t in _reg if isinstance(_reg, list) else []:
+        _m = _re.search(r":(\d{4,5})", _t.get("endpoint", ""))
+        if _m:
+            _tools[int(_m.group(1))] = _tools.get(int(_m.group(1)), 0) + 1
+            _auto[int(_m.group(1))] = _auto.get(int(_m.group(1)), False) or bool(_t.get("auto_start"))
+    _sup = open(os.path.join(_root, "src", "mcp_supervisor.rs"), errors="ignore").read()
+    _dev = {int(p): d for p, d in _re.findall(r"(\d{4}) => Some\(McpProcessFacts \{[^}]*?device_requirement: Some\(\"(\w+)\"\)", _sup, _re.S)}
+    for _n, _r in res.items():
+        _p = _r["port"]
+        if _p in _tools:
+            _r["registered_tools"] = _tools[_p]
+            _r["start_mode"] = "auto_start" if _auto.get(_p) else "on_call"
+            if _p in _dev: _r["needs_device"] = _dev[_p]
+            _r["down_is_expected"] = (not _r["up"]) and (not _auto.get(_p) or _p in _dev)
+            if not _r["up"] and _auto.get(_p) and _p not in _dev: _r["FAILURE"] = "auto_start server is not listening"
+except Exception as _e:
+    out["tool_servers_reason_unreadable"] = repr(_e)[:120]
 
 # (3) 2026-12-31: JURISDICTION AND META HEALTH (docs/MCP_AND_HOST_HEALTH_REPORT_2026-12-30.md section 15f). Read-only: COUNTS and AGES of the host's own data files,
 # never their content (no request text, no reasoning, no keys). No pass marks and no fixed thresholds: a reading is a number and an age. An unreadable or
