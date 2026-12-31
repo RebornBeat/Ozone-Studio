@@ -6,7 +6,8 @@ Status line: the fixes in section 2 are EDITED BY HAND, compiled only where sect
 ## 0. Operator rulings of this session (verbatim sense, 2026-12-30)
 
 * "Greenlight to Fix": findings 1, 2, 3, 4, 5, 6, 9, 11. Others are reviewed first, fixed after the review, reviewed again with the new insights.
-* Finding 5: the model hop "should not be skipped".
+* Finding 5: the model hop "should not be skipped"; later: "why would we skip at all? all need to be reviewed or review ensure ... mcp calls after call sites ... as AMT re-expand".
+* The meta always keeps a list of official sources per scope and ALWAYS keeps backups in case a source fails (restated 2026-12-31).
 * Finding 3 and 6: "ensure we have it all natively ... native on the graph, each in their own meta, each user has their own jurisdiction ... users anywhere
   should have this natively working no matter where on the graph". (Scope: per-user / per-project jurisdiction, not one instance region.)
 * Jurisdiction tags are OPTIONAL hooks, never requirements. The reverse-engineering tool must not refuse without one.
@@ -52,7 +53,7 @@ Not true as pasted: "zone1970.tab has no rows for NO, SE, ..." (they are inside 
 Allow, Warn or Block; anything else is unjudged and the review awaits. Tests: `a_reply_without_a_verdict_awaits_and_is_never_read_as_allow`; the resolution test asserts both verdicts.
 2.2 `decision_review.rs`: the chunk key adds a 16-hex fingerprint of the exact law evidence text and the as-of day. Old rows are never found again.
 2.3 `jurisdiction.rs`: a remembered Block is valid for the day it was judged, and the cache is bounded (4096, stale rows dropped first). `mcp.rs`: the call-gate label says what it is (a replay of today's Blocks). The key stays the content: the step gate is handed the compiled fallback rules, so a rules-fingerprint key would never match.
-2.4 `grpc/mod.rs`: a model hop skips the review only with the internal token AND a review call site (`jurisdiction_review`, `decision_review`); every other hop is reviewed; the capture line says when a review was skipped. `decision_review.rs`: both review model calls state their `call_site`. `assets/pipelines/general/prompt/main.rs`: the mcp-model context carries `call_site` (the prompt pipeline must be rebuilt to send it; until then every hop is reviewed, which is the safe direction).
+2.4 (v2, operator: "why would we skip at all? all need to be reviewed or review ensure"; every MCP call, AMT re-expansion included) NOTHING is skipped. `grpc/mod.rs`: every `/mcp/call` is reviewed in full, except the reviewer's OWN model call, which is ENSURED: it needs the internal token, a review call site AND an `origin_review_id` that `decision_review::review_in_flight` says is being judged right now; an ensured call writes the decision row `ensured_by_origin_review` and the capture line says so. A claim that fails any of the three is reviewed in full. `decision_review.rs`: an in-flight registry (`InFlightReview`, dropped on every path out of a review); both review model calls carry `call_site` and `origin_review_id`. `assets/pipelines/general/prompt/main.rs`: `PromptInput.origin_review_id` and the mcp-model context carry them (the prompt pipeline must be rebuilt to send them; until then every hop is reviewed in full, the safe direction). Why ensured and not reviewed: a review's own prompt quotes the laws and the content under review, and reviewing it would start another review, without end.
 2.5 `grpc/mod.rs`: the call-level decision row stores the matched rule CONDITIONS (as the stage gates do), never the reasoning, and logs `held_review` for an awaiting review.
 2.6 `hardware_region.rs`: zone.tab first, zone1970.tab as fallback; the IP lookup goes to `https://ipwho.is` (keyless, HTTPS) instead of `http://ip-api.com`. This is a NEW third party: the operator to confirm or choose another; the switch `OZONE_REGION_IP_LOOKUP` still turns it off. The two-signal agreement rule still applies.
 
@@ -86,6 +87,10 @@ the operator's 11-11 ruling forbids fixed size limits, so the safeguard is relev
 
 **12 Search population.** Queries by country name and official domains from the accepted-source registry (below), writes to `national/` with provenance and the real text hash, and its rules join the legal review queue.
 
+**Official-source list (verified).** `SOURCE_REGISTRY.json` is generated from the sources the rules cite (`tools/generate_jurisdiction_registry.py`); no Rust code reads it, only the expansion blueprint and method 34 name it. The browser tool
+(`tools/browser-mcp/server.mjs:49`) is locked by default to the env list `OZONE_BROWSER_ALLOW_HOSTS`, one list for every walk, so a capture walk cannot reach an official site that is not on it. The accepted-source list per scope (with backups per law) is therefore the
+prerequisite for meta capture: it must feed a PER-WALK allowlist, and a failed source must fall to its backup and be recorded.
+
 **M17 Sidecars.** `chemistry-mcp` and `proteomics-mcp` go to PubChem and UniProt with no `tool_egress` row, so they pass as local. The row list is hand-kept; the sidecar should DECLARE its egress at registration and an undeclared one should be treated as unverified.
 The `farm_` row note is stale after the farm split (the prefix is still right).
 
@@ -98,6 +103,9 @@ the written `jurisdiction:<basis>` topic, so today the tag feeds nothing.
 
 ## 4. Design to build (meta-owned, native on the graph)
 
+* VERIFIED root cause of "each user has their own jurisdiction": `stage_jurisdiction_gate` reads ONE value, `jurisdiction_config.instance_region`, for every request, so a project, a user, a paired device or a peer's walk all get the
+  instance's region; only `nexus_jurisdictions` (requirements only) widens it. Resolution must run per entity on the graph: task/walk region, else project region, else user region, else instance region, PLUS the jurisdictions of every
+  tagged entity the walk touches and of the peer or device the result goes to; each in its own meta, so a walk in Spain run by a user in the DO is judged against both, wherever the instance happens to sit.
 * Corpus per user/project scope from the graph: global, the scope's region chain, `extends` closure, nexus scopes, plus every `jurisdiction:` tag the walk's entities carry; the file loader is the fallback, not the source.
 * Rule schema v2: `status`, `effective_from`, `effective_until`, `last_verified`, `text_sha256`, `binding_on`, `instrument_type`, `amended_by`, `supersedes`; the review filters evidence by date and passes the status.
 * Accepted-source registry per scope (`sources/<scope>.json`): host, tier (primary / official / court / secondary), covers, languages, verified. The meta chooses and maintains it for every country, tracks backups for each law so one site dropping is not a blind spot, records every failure for review, and treats only OFFICIAL sources as able to change a rule. Judgments are yes/no strength-N with a recorded reason, never a confidence.

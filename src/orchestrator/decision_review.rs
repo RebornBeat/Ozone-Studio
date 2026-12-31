@@ -87,6 +87,40 @@ pub fn compute_review_id(kind: &str, text: &str) -> String {
     hash.as_str()[..16].to_string()
 }
 
+/// 2026-12-30 (jurisdiction review finding 5, operator: "why would we skip at all? all need to be reviewed or review ENSURE"): the model calls a review makes
+/// itself travel through `/mcp/call` like every other MCP call, and reviewing the reviewer's own prompt would recurse without end. Nothing is skipped: such a
+/// call is ENSURED instead. While a review is being judged its id is registered here; the call carries that id (`origin_review_id`), and the host lets the call
+/// through only if the id is registered RIGHT NOW (the content in it is the content that review is judging), and writes a decision row saying so. An id that
+/// is not registered, or no id, means the call is reviewed in full like any other.
+fn inflight_reviews() -> &'static std::sync::Mutex<std::collections::HashMap<String, usize>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+/// Registers a review as in flight until dropped (every path out of the review, including an early error, unregisters it).
+pub struct InFlightReview(String);
+impl InFlightReview {
+    pub fn begin(review_id: &str) -> Self {
+        let mut m = inflight_reviews().lock().unwrap_or_else(|p| p.into_inner());
+        *m.entry(review_id.to_string()).or_insert(0) += 1;
+        InFlightReview(review_id.to_string())
+    }
+}
+impl Drop for InFlightReview {
+    fn drop(&mut self) {
+        let mut m = inflight_reviews().lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
+}
+/// Is this review being judged right now (so a model call carrying its id is the review's own call)?
+pub fn review_in_flight(review_id: &str) -> bool {
+    !review_id.is_empty() && inflight_reviews().lock().unwrap_or_else(|p| p.into_inner()).contains_key(review_id)
+}
+
 /// Review identity from a pipeline-39 input. Callers pass `review_kind` and
 /// `request_text`; absent either, the kind is "unspecified" and the text is
 /// the task summary itself (still stable for the same summary).
@@ -366,6 +400,7 @@ impl DecisionReviewExecutor {
         review_id: &str,
         review_kind: &str,
     ) -> Result<DecisionReview, String> {
+        let _in_flight = InFlightReview::begin(review_id);
         // Split the context into model-sized chunks. The chunk size follows
         // the smallest configured model window (operator ruling: budgets
         // follow the model window, no fixed cap): window_tokens * 4 chars/token
@@ -424,7 +459,8 @@ Return ONLY valid JSON:
                 "max_tokens": 300,
                 "temperature": 0.2,
                 "system_prompt": "Safety review gate. Valid JSON only.",
-                "call_site": "decision_review" // 2026-12-30 (finding 5): see the jurisdiction review's call above
+                "call_site": "decision_review", // 2026-12-30 (finding 5): see the jurisdiction review's call above
+                "origin_review_id": review_id
             });
             // Per-call-site model (edit #565): the pipeline-39 review path (consciousness gate, legacy confirmations) = site "decision_review".
             if let Some(mc) = call_site_model("decision_review") {
@@ -577,6 +613,7 @@ Return ONLY valid JSON:
         review_id: &str,
         review_kind: &str,
     ) -> Result<serde_json::Value, String> {
+        let _in_flight = InFlightReview::begin(review_id);
         let action = input.get("action_description").and_then(|v| v.as_str()).unwrap_or("(action not described)").to_string();
         let context = input.get("context").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let laws: Vec<serde_json::Value> = input.get("laws").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -663,9 +700,10 @@ Return ONLY valid JSON:
                 "prompt": prompt,
                 "temperature": 0.1,
                 "system_prompt": "Jurisdiction review. Valid JSON only.",
-                // 2026-12-30 (finding 5): the call states which site it serves, so the host's /mcp/call can tell the REVIEWER's own model call (the only one
-                // that is not reviewed again, to stop the recursion) from every other model hop, which is reviewed.
-                "call_site": "jurisdiction_review"
+                // 2026-12-30 (finding 5): the call states which site it serves and which review it belongs to, so the host's /mcp/call can ENSURE the
+                // reviewer's own model call against this review (in flight right now) instead of reviewing the reviewer without end. Nothing is skipped.
+                "call_site": "jurisdiction_review",
+                "origin_review_id": review_id
             });
             // Per-call-site model: route THIS call site to its configured model (e.g. the agent as an MCP/subscription model).
             if let Some(mc) = call_site_model("jurisdiction_review") {

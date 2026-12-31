@@ -169,6 +169,10 @@ pub struct PromptInput {
     /// captured under its real site. Absent = the caller did not say.
     #[serde(default)]
     pub call_site: Option<String>,
+    /// 2026-12-30 (jurisdiction review finding 5): set ONLY by a review's own model calls: the id of the review being judged. It rides on the `/mcp/call`
+    /// context so the host can ENSURE (not skip) that call: the host lets it through only while that review is in flight, and records it.
+    #[serde(default)]
+    pub origin_review_id: Option<String>,
     /// S19 / T5b (2026-12-01): the models this call must NOT use (a validation vote excludes the model that made the proposal it validates,
     /// as `model_used` labels). The field was missing, so serde DROPPED it from every nested call and `/model/call` never saw an exclusion:
     /// the proposing agent answered its own votes even after the host-side matcher was fixed (T5). Carried through unchanged.
@@ -1938,9 +1942,10 @@ async fn execute_mcp(input: PromptInput, config: &ModelConfig) -> Result<PromptO
         // SharedContext root: 1,024 such events in one I-Loop context). Absent values are absent, never invented.
         "context": {
             "source": "mcp-model", "internal": true,
-            // 2026-12-30 (jurisdiction review finding 5): WHICH call site this model hop serves. The host skips the content review of a hop only for the reviewer's
-            // own calls ("jurisdiction_review", "decision_review"); every other model hop is reviewed. Absent = the caller did not say (reviewed).
+            // 2026-12-30 (jurisdiction review finding 5): WHICH call site this model hop serves, and (a review's own calls only) the review it belongs to.
+            // The host reviews every model hop; a hop that names a review being judged right now is ENSURED against it and recorded, never silently skipped.
             "call_site": input.call_site.clone(),
+            "origin_review_id": input.origin_review_id.clone(),
             "trace_id": env::var("OZONE_TRACE_ID").ok().filter(|v| !v.is_empty()),
             "parent_span": env::var("OZONE_PARENT_SPAN").ok().filter(|v| !v.is_empty()),
             "origin": env::var("OZONE_ORIGIN").ok().and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok()),

@@ -8619,9 +8619,27 @@ async fn mcp_call(
         .and_then(|s| s.as_str())
         == Some("mcp-model");
     let hop_site = call.context.as_ref().and_then(|c| c.get("call_site")).and_then(|s| s.as_str()).unwrap_or("");
-    let is_model_transport_hop = hop_claimed && vault_internal_ok(&headers) && matches!(hop_site, "jurisdiction_review" | "decision_review");
-    if hop_claimed && !is_model_transport_hop {
-        tracing::info!(tool = %call.tool, call_site = %hop_site, "mcp-model hop is not one of the reviewer's own calls (or carries no internal token): the content review runs");
+    let hop_origin_review = call.context.as_ref().and_then(|c| c.get("origin_review_id")).and_then(|s| s.as_str()).unwrap_or("");
+    // v2 (operator: "why would we skip at all? all need to be reviewed or review ENSURE"): NO call is skipped. The reviewer's own model call is ENSURED: it
+    // must carry the internal token, name a review site, and name a review that is being judged RIGHT NOW (decision_review::review_in_flight). Any other
+    // call, or a claim that fails one of the three, goes through the full review below. An ensured call writes a decision row saying so.
+    let is_model_transport_hop = hop_claimed
+        && vault_internal_ok(&headers)
+        && matches!(hop_site, "jurisdiction_review" | "decision_review")
+        && crate::orchestrator::decision_review::review_in_flight(hop_origin_review);
+    if is_model_transport_hop {
+        crate::orchestrator::jurisdiction::policy::record_decision(
+            "mcp_call_model_hop",
+            &blake3::hash(format!("{}|{}", call.tool, hop_origin_review).as_bytes()).to_hex().as_str()[..32],
+            None,
+            &crate::orchestrator::jurisdiction::policy::load_policy(),
+            "",
+            "ensured_by_origin_review",
+            &[hop_site.to_string()],
+            &format!("the reviewer's own model call for review {hop_origin_review}: it is the content that review is judging"),
+        );
+    } else if hop_claimed {
+        tracing::info!(tool = %call.tool, call_site = %hop_site, "mcp-model hop is not ensured by a review in flight: the content review runs in full");
     }
     let jurisdiction_result: crate::orchestrator::jurisdiction::JurisdictionGateResult = if is_model_transport_hop {
         crate::orchestrator::jurisdiction::JurisdictionGateResult::default()
@@ -8852,7 +8870,7 @@ async fn mcp_call(
             "usage ledger row recorded".to_string(),
             // 2026-12-30 (finding 5): said "applied" even when the review was skipped for a model hop; it now says which
             if is_model_transport_hop {
-                "jurisdiction content review skipped: the reviewer's own model call (internal token + review call site)".to_string()
+                "jurisdiction content review ENSURED against its origin review (the reviewer's own model call; recorded)".to_string()
             } else {
                 "jurisdiction gate applied".to_string()
             },
