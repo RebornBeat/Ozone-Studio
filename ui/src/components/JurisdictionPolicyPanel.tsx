@@ -14,6 +14,7 @@ import {
   JurisdictionPolicy,
   JurisdictionPolicyResponse,
   applyErasure,
+  decideLawChange,
   decideOutboundTransfer,
   exportJurisdictionPolicy,
   fetchJurisdictionDecisions,
@@ -231,6 +232,12 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
             {data.holds.map((h) => (
               <div key={h.await_id} style={{ marginBottom: 8 }}>
                 <span style={warnChip}>{h.kind}</span> <span style={{ fontSize: 12.5 }}>{h.reason}</span>
+                {h.kind === "jurisdiction_law_change" && (
+                  <div style={{ marginTop: 4 }}>
+                    <button style={btn} onClick={() => decideLawChange(h.await_id, true).then(load)}>I updated the rule</button>{" "}
+                    <button style={btn} onClick={() => decideLawChange(h.await_id, false).then(load)}>Dismiss</button>
+                  </div>
+                )}
                 {h.kind === "outbound_transfer" && (
                   <div style={{ marginTop: 4 }}>
                     <button style={btn} onClick={() => decideOutboundTransfer("content", h.subject, true, h.await_id).then(load)}>Approve this content</button>{" "}

@@ -18,6 +18,12 @@ use tokio::sync::Notify;
 pub const KIND_CONSCIOUSNESS_GATE: &str = "consciousness_gate";
 pub const KIND_META_GATE: &str = "meta_gate";
 pub const KIND_JURISDICTION_CONFIRM: &str = "jurisdiction_confirm";
+/// A checked source no longer clearly supports its rule (jurisdiction/law_check.rs): a proposal only the operator can apply or dismiss.
+pub const KIND_LAW_CHANGE: &str = "jurisdiction_law_change";
+/// The kinds a PERSON resolves: never re-asked by the driver, kept over a restart.
+pub fn waits_on_a_person(kind: &str) -> bool {
+    matches!(kind, KIND_JURISDICTION_CONFIRM | KIND_LAW_CHANGE)
+}
 /// A jurisdiction REVIEW that could not be judged yet (models held / unusable). META-resolved (re-asked with backoff, woken by the hub) —
 /// unlike `jurisdiction_confirm`, which is a legacy operator-held confirmation.
 pub const KIND_JURISDICTION_REVIEW: &str = "jurisdiction_review";
@@ -219,7 +225,7 @@ pub fn due_items(data_dir: &str, limit: usize) -> Vec<AwaitingItem> {
     let now = now_ms();
     pending_actions(data_dir)
         .into_iter()
-        .filter(|i| i.kind != KIND_JURISDICTION_CONFIRM && i.next_attempt_at_ms <= now)
+        .filter(|i| !waits_on_a_person(&i.kind) && i.next_attempt_at_ms <= now)
         .take(limit)
         .collect()
 }

@@ -1049,6 +1049,10 @@ export function fetchLegalReviewQueue() {
 export function decideOutboundTransfer(scope: "content" | "region", key: string, approve: boolean, awaitId?: string, by = "operator") {
   return hostPost<{ success: boolean; error?: string }>("/jurisdiction/outbound/approve", { scope, key, approve, await_id: awaitId, by });
 }
+/** Close a law-change proposal: `applied` = the operator updated the rule file; false = dismissed. Edits no law itself. */
+export function decideLawChange(awaitId: string, applied: boolean, by = "operator") {
+  return hostPost<{ success: boolean; error?: string }>("/jurisdiction/law_change", { await_id: awaitId, applied, by });
+}
 /** `olderThanDays` = the operator-triggered retention filter (never automatic): only items older than N days are listed / erased. */
 export function planErasure(needle: string, olderThanDays?: number) {
   return hostPost<ErasurePlanResponse>("/jurisdiction/erasure/plan", { needle, older_than_days: olderThanDays });

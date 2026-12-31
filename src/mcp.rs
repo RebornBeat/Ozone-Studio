@@ -198,7 +198,7 @@ fn check_call_gate_inner(span_kind: &str, subject: &str, text: &str) -> Result<(
         Some(gate) => {
             // WHOLE text (no-cap doctrine, 2026-11-04): this used to inspect only the first 4,000 characters, so a Block phrase
             // later in a large call/pipeline input was never checked — a gate must see everything it gates.
-            let hay: String = format!("{} {}", subject, text);
+            let hay = crate::orchestrator::jurisdiction::call_replay_text(subject, text);
             if let Err(reason) = gate(&hay) {
                 crate::orchestrator::entry_gate::record_gate_verdict(span_kind, subject, "blocked", Some(&reason), None);
                 return Err(reason);
@@ -212,7 +212,7 @@ fn check_call_gate_inner(span_kind: &str, subject: &str, text: &str) -> Result<(
             if WARNED.set(()).is_ok() {
                 tracing::warn!("no jurisdiction call gate installed yet — the compiled Global rule set judges calls until the loaded rules are installed");
             }
-            let hay: String = format!("{} {}", subject, text);
+            let hay = crate::orchestrator::jurisdiction::call_replay_text(subject, text);
             if let Err(reason) = crate::orchestrator::jurisdiction::step_gate_check(
                 &crate::orchestrator::jurisdiction::compiled_global_fallback_rules(),
                 &hay,
@@ -241,6 +241,33 @@ pub fn install_post_call_hook(hook: PostCallHook) {
     let _ = POST_CALL_HOOK.set(hook);
 }
 
+/// THE CONTENT REVIEW of an in-process call (2026-12-31): (tool, agent, input, call context) -> may it be made? Installed at boot (`grpc::in_process_call_review`), which runs
+/// the same review `/mcp/call` runs.
+pub type CallReview = Arc<
+    dyn Fn(String, String, serde_json::Value, Option<serde_json::Value>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync,
+>;
+static CALL_REVIEW: OnceLock<CallReview> = OnceLock::new();
+
+/// Install the in-process call review (first install wins).
+pub fn install_call_review(review: CallReview) {
+    let _ = CALL_REVIEW.set(review);
+}
+
+/// Every in-process call is ENSURED or REVIEWED. Ensured: it carries no content, or exactly the content a review covered today (the plan review, the operator's own approval of
+/// a proposal); the decision row says which. Anything else is reviewed here. With no reviewer installed yet (the first seconds after boot) the call is held, never let through.
+async fn ensure_or_review(call: &McpCall) -> Result<(), String> {
+    use crate::orchestrator::jurisdiction as jr;
+    if let Some(by) = jr::ensured_content(&call.input) {
+        let hash = blake3::hash(format!("{} {}", call.tool, call.input).as_bytes()).to_hex().to_string();
+        jr::policy::record_decision("mcp-global", &hash[..32], None, &jr::policy::load_policy(), "", "ensured", &[], &format!("ensured by: {by}"));
+        return Ok(());
+    }
+    match CALL_REVIEW.get() {
+        Some(review) => review(call.tool.clone(), call.agent.clone(), call.input.clone(), call.context.clone()).await,
+        None => Err(format!("{} the call review is not installed yet; the call was not made", jr::policy::AWAITING_PREFIX)),
+    }
+}
+
 pub async fn call_global(call: McpCall) -> McpResult {
     let input_text = serde_json::to_string(&call.input).unwrap_or_default();
     if let Err(reason) = check_call_gate("mcp-global", &call.tool, &input_text) {
@@ -248,6 +275,14 @@ pub async fn call_global(call: McpCall) -> McpResult {
             success: false,
             output: None,
             error: Some(format!("blocked by the jurisdiction gate: {}", reason)),
+            usage: serde_json::json!({ "agent": call.agent, "tool": call.tool, "allowed": false, "gate": "jurisdiction" }),
+        };
+    }
+    if let Err(reason) = ensure_or_review(&call).await {
+        return McpResult {
+            success: false,
+            output: None,
+            error: Some(reason),
             usage: serde_json::json!({ "agent": call.agent, "tool": call.tool, "allowed": false, "gate": "jurisdiction" }),
         };
     }

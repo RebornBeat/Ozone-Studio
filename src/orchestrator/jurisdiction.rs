@@ -19,8 +19,12 @@
 
 use super::*;
 
-/// Per-instance jurisdiction POLICY surface (outbound gate, agreements, decision log, erasure) — see jurisdiction/policy.rs.
+/// The judged decisions, kept as graph nodes under `/Jurisdiction` — see jurisdiction/decisions.rs.
+pub(crate) mod decisions;
+/// The meta's upkeep of the laws: due sources become tasks, their captures are judged — see jurisdiction/law_check.rs.
+pub(crate) mod law_check;
 pub(crate) mod legal_review;
+/// Per-instance jurisdiction POLICY surface (outbound gate, agreements, decision log, erasure) — see jurisdiction/policy.rs.
 pub(crate) mod policy;
 /// Per-jurisdiction requirements (declared in jurisdiction content files) — see jurisdiction/requirements.rs.
 pub(crate) mod requirements;
@@ -125,6 +129,76 @@ pub struct JurisdictionGateResult {
     /// Global-scope rules, so the compiled minimal global set was applied).
     #[serde(default)]
     pub rules_source: String,
+    /// 2026-12-31: the laws the REVIEW cited, with its verdict (`matched` / `confirmations` hold only the keyword candidates it was offered, which is retrieval, not
+    /// judgement). This is what the graph links a call or a walk to, and what the decision log names.
+    #[serde(default)]
+    pub cited: Vec<CitedLaw>,
+    /// Why the review restricted, in its own words (a Block): what the planner is given to answer, and what the user is told.
+    #[serde(default)]
+    pub block_reason: Option<String>,
+}
+
+/// One law a review cited.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CitedLaw {
+    /// `global` / `national:do` / `local:us-ca` (`scope_label`)
+    pub scope: String,
+    pub topic: String,
+    pub source: String,
+    /// Allow | Warn | Block: the verdict that cited it
+    pub verdict: String,
+}
+
+impl JurisdictionGateResult {
+    /// The scopes of the cited laws, once each: `global`, `national:do` ...
+    pub fn cited_scopes(&self) -> Vec<String> {
+        self.cited.iter().map(|c| c.scope.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    }
+    /// The cited laws as the decision log and the call event name them: scope and topic (rule vocabulary, never the reasoning).
+    pub fn cited_labels(&self) -> Vec<String> {
+        self.cited.iter().map(|c| format!("{}:{}", c.scope, c.topic)).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    }
+}
+
+/// The rule-set containers of these scope labels (`national:do` is keyed by `do`), for the graph edges. The lookup is cached for 10 minutes: rule sets change rarely and
+/// every MCP call passes here.
+pub(crate) async fn rule_set_ids_for_scopes(store: &dyn StoreAccess, scopes: &[String]) -> Vec<u64> {
+    type Cache = std::collections::HashMap<String, (std::time::Instant, Vec<u64>)>;
+    static IDS: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
+    let cache = IDS.get_or_init(Default::default);
+    let mut out: Vec<u64> = Vec::new();
+    for label in scopes {
+        let code = label.rsplit(':').next().unwrap_or(label).to_string();
+        let cached = cache.lock().ok().and_then(|m| m.get(&code).filter(|(t, _)| t.elapsed().as_secs() < 600).map(|(_, v)| v.clone()));
+        let found = match cached {
+            Some(v) => v,
+            None => match store.search_by_keywords(&[code.clone()], Some("JurisdictionRuleSet")).await {
+                Ok(mut f) => {
+                    // one container per scope: the one whose own code this is (its first keyword), the oldest when boots before 2026-09 registered it more than once (the same
+                    // choice boot makes for the rule-set edges)
+                    f.sort_unstable();
+                    for id in f.clone() {
+                        let first = store.get_container(id).await.ok().flatten().and_then(|c| c.pointer("/local_state/context/keywords/0").and_then(|k| k.as_str()).map(str::to_lowercase));
+                        if first.as_deref() == Some(code.as_str()) {
+                            f = vec![id];
+                            break;
+                        }
+                    }
+                    if let Ok(mut m) = cache.lock() {
+                        m.insert(code, (std::time::Instant::now(), f.clone()));
+                    }
+                    f
+                }
+                Err(_) => Vec::new(),
+            },
+        };
+        for id in found {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
 }
 
 /// On-disk shape for a jurisdiction content file (referenced by a
@@ -258,7 +332,10 @@ pub(crate) async fn load_rules_from_store_scoped(
             }
         }
     }
-    let ids: Vec<u64> = ids.into_iter().collect();
+    let mut ids: Vec<u64> = ids.into_iter().collect();
+    ids.sort_unstable();
+    // the graph holds several containers for one scope (boots before 2026-09 registered them again); each rule FILE is read once (2026-12-31: 57 laws were loaded as 114)
+    let mut read_files: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     let mut rules = Vec::new();
     for id in ids {
@@ -281,6 +358,9 @@ pub(crate) async fn load_rules_from_store_scoped(
                 } else {
                     format!("{}/{}", data_dir, object_store_path)
                 };
+                if !read_files.insert(full_path.clone()) {
+                    continue;
+                }
                 match std::fs::read_to_string(&full_path) {
                     Ok(content) => {
                         // Requires the disclaimer field (JurisdictionContentFile,
@@ -378,27 +458,45 @@ impl PromptOrchestrator {
         load_rules_from_store(&self.store, instance_region).await
     }
 
-    /// 2026-12-31 (finding 6): the rules for ONE request: the instance's scopes plus the scopes named by the request's PROJECT through its optional
-    /// `jurisdiction:<code>` topic tags (and the policy's nexus, inside the loader). A request with no project, or a project with no tags, loads exactly
-    /// what it loaded before. The project is read from the graph (its container's topics), so the scope travels with the entity, wherever it sits.
+    /// 2026-12-31 (finding 6): the rules for ONE request: the instance's scopes plus the scopes named by the ENTITIES the request touches (its project, its workspace, the
+    /// target a tool call names) through their optional `jurisdiction:<code>` topic tags, and the policy's nexus (inside the loader). Entities with no tags load exactly what
+    /// was loaded before. The tags are read from the graph, so the scope travels with the entity, wherever it sits.
     pub(crate) async fn load_jurisdiction_rules_for_request(
         &self,
         instance_region: Option<&str>,
-        project_id: Option<u64>,
+        entities: &[Option<u64>],
     ) -> (Vec<JurisdictionRule>, &'static str) {
-        let mut extra: Vec<String> = Vec::new();
-        // `enabled = false` means "no region-specific enforcement": a project's tags then add nothing (the global layer always applies)
-        if let (true, Some(pid)) = (self.jurisdiction_config.enabled, project_id) {
-            if let Ok(Some(project)) = self.store.get_container(pid).await {
-                let topics: Vec<String> = project
-                    .get("local_state").and_then(|l| l.get("context"))
-                    .and_then(|c| c.get("topics"))
-                    .and_then(|t| serde_json::from_value(t.clone()).ok())
-                    .unwrap_or_default();
-                extra = jurisdiction_tags_from_topics(&topics);
+        let (extra, _) = self.jurisdiction_hooks(entities).await;
+        load_rules_from_store_scoped(&self.store, instance_region, &extra).await
+    }
+
+    /// The optional jurisdiction hooks on these entities: (scope codes, declared legal bases in words). A basis (`jurisdiction_basis:<text>`, or a `jurisdiction:` tag that is
+    /// not a scope code) names no scope; it is shown to the reviewer as what was DECLARED, never as law.
+    pub(crate) async fn jurisdiction_hooks(&self, entities: &[Option<u64>]) -> (Vec<String>, Vec<String>) {
+        let (mut codes, mut bases): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        // `enabled = false` means "no region-specific enforcement": tags then add nothing (the global layer always applies)
+        if !self.jurisdiction_config.enabled {
+            return (codes, bases);
+        }
+        for id in entities.iter().flatten() {
+            let Ok(Some(entity)) = self.store.get_container(*id).await else { continue };
+            let topics: Vec<String> = entity
+                .get("local_state").and_then(|l| l.get("context"))
+                .and_then(|c| c.get("topics"))
+                .and_then(|t| serde_json::from_value(t.clone()).ok())
+                .unwrap_or_default();
+            for c in jurisdiction_tags_from_topics(&topics) {
+                if !codes.contains(&c) {
+                    codes.push(c);
+                }
+            }
+            for b in jurisdiction_bases_from_topics(&topics) {
+                if !bases.contains(&b) {
+                    bases.push(b);
+                }
             }
         }
-        load_rules_from_store_scoped(&self.store, instance_region, &extra).await
+        (codes, bases)
     }
 
     /// STAGE: Jurisdiction Gate — always runs, independent of
@@ -424,7 +522,7 @@ impl PromptOrchestrator {
         } else {
             None
         };
-        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, state.request.project_id).await;
+        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, &[state.request.project_id, state.request.workspace_id]).await;
 
         // If a real region is configured/detected but nothing region-specific
         // has been loaded yet (only Global-scope rules, if any), kick off a
@@ -592,7 +690,7 @@ impl PromptOrchestrator {
                 &policy::rules_fingerprint(&rules),
                 outcome,
                 &matched_conditions,
-                &format!("rules_source={} rules_loaded={}", result.rules_source, result.rules_loaded),
+                &format!("rules_source={} rules_loaded={} cited=[{}]", result.rules_source, result.rules_loaded, result.cited_labels().join(", ")),
             );
         }
 
@@ -696,12 +794,13 @@ impl PromptOrchestrator {
         } else {
             None
         };
-        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, state.request.project_id).await;
+        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, &[state.request.project_id, state.request.workspace_id]).await;
 
-        // The resolved plan: what will actually execute.
+        // The resolved plan: what will actually execute, and WHERE (2026-12-31: the redesign asks for the action's destination and tool; only the step's words were shown, so
+        // the reviewer could not see which provider, tool or pipeline a step calls, nor the arguments it sends).
         let mut plan = String::new();
         for step in &state.blueprint_steps {
-            plan.push_str(&step.description);
+            plan.push_str(&step_action_line(step));
             plan.push('\n');
             for sub in &step.sub_steps {
                 plan.push_str(&sub.action);
@@ -775,8 +874,18 @@ impl PromptOrchestrator {
                 &policy::rules_fingerprint(&rules),
                 outcome,
                 &matched_conditions,
-                &format!("rules_source={} rules_loaded={}", result.rules_source, result.rules_loaded),
+                &format!("rules_source={} rules_loaded={} cited=[{}]", result.rules_source, result.rules_loaded, result.cited_labels().join(", ")),
             );
+        }
+        // What this review covered: a tool call the walk makes with exactly this content is ENSURED by it (see `ensured_content`); any other content is reviewed at the call.
+        if !result.blocked && !result.awaiting && result.pending_reviews.is_empty() {
+            let by = format!("plan review of task {}", state.task_id.map(|t| t.to_string()).unwrap_or_else(|| "(none)".to_string()));
+            for step in &state.blueprint_steps {
+                note_ensured_content(&step.description, &by);
+                if step.args.as_object().map_or(false, |o| !o.is_empty()) {
+                    note_ensured_content(&step.args.to_string(), &by);
+                }
+            }
         }
 
         let blocked = result.blocked;
@@ -787,6 +896,12 @@ impl PromptOrchestrator {
             intake.warnings.extend(result.warnings.clone());
             intake.confirmations.extend(result.confirmations.clone());
             intake.pending_reviews.extend(result.pending_reviews.clone());
+            for c in &result.cited {
+                if !intake.cited.contains(c) {
+                    intake.cited.push(c.clone());
+                }
+            }
+            intake.block_reason = result.block_reason.clone().or(intake.block_reason.take());
             intake.blocked = intake.blocked || blocked;
         } else {
             // A resumed walk does not carry the intake result (run_checkpoint rebuilds the state without it): keep the full-gate result so
@@ -844,6 +959,10 @@ pub(crate) fn record_confirmation_awaiting(data_dir: &str, result: &Jurisdiction
 /// is a HOLD (not a Block) naming the review ids the operator must resolve;
 /// otherwise a Block-action rule matched.
 fn jurisdiction_block_message(result: &JurisdictionGateResult, subject: &str) -> String {
+    // the review's own words and the laws it cited (2026-12-31, finding 14: a Block that cited a law outside the keyword candidates used to name no law at all)
+    if let Some(reason) = &result.block_reason {
+        return format!("{} blocked by jurisdiction gate: {} (see jurisdiction_gate on the response for full detail)", subject, reason);
+    }
     if let Some((rule, r)) = result.confirmations.iter().find(|(_, r)| r.decision == "Decline") {
         return format!(
             "{} blocked by jurisdiction gate: confirmation review declined for \"{}\": {} (see jurisdiction_gate on the response for full detail)",
@@ -1026,6 +1145,23 @@ pub(crate) fn jurisdiction_tags_from_topics(topics: &[String]) -> Vec<String> {
     out
 }
 
+/// The legal basis an entity DECLARES in words: `jurisdiction_basis:<text>`, or a `jurisdiction:` tag whose text is not a scope code (what `re_target_create` used to write).
+pub(crate) fn jurisdiction_bases_from_topics(topics: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in topics {
+        let t = t.trim();
+        let text = match t.split_once(':') {
+            Some((k, v)) if k.eq_ignore_ascii_case("jurisdiction_basis") => v.trim(),
+            Some((k, v)) if k.eq_ignore_ascii_case("jurisdiction") && jurisdiction_tags_from_topics(&[t.to_string()]).is_empty() => v.trim(),
+            _ => continue,
+        };
+        if !text.is_empty() && !out.iter().any(|x| x == text) {
+            out.push(text.to_string());
+        }
+    }
+    out
+}
+
 pub(crate) fn scope_label(r: &JurisdictionRule) -> String {
     match &r.scope {
         JurisdictionScope::Global => "global".to_string(),
@@ -1071,8 +1207,8 @@ pub(crate) fn gather_laws(corpus: &[JurisdictionRule], candidates: &[Jurisdictio
     out
 }
 
-/// J6 — verdict reuse. A Block verdict reached for exact content is remembered (process-wide, keyed by the content hash), so the per-step and
-/// per-call gates can refuse the SAME content again without a new model call. These gates NEVER decide by keyword any more.
+/// J6 — verdict reuse. A Block reached for a CALL is remembered (process-wide, keyed by the hash of the text the call gate looks up), so the call gate can refuse
+/// the SAME call again without a new model call. A blocked plan needs no replay: its steps never run. The gates NEVER decide by keyword any more.
 fn verdict_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
     static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
     C.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
@@ -1089,24 +1225,77 @@ const MAX_REMEMBERED_BLOCKS: usize = 4096;
 fn today_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%d").to_string()
 }
-fn remember_block(content: &str, reason: &str) {
-    if let Ok(mut c) = verdict_cache().lock() {
+/// Every saved row is `<day>|<text>`, valid that day only, in one bounded map: drop what is no longer valid first; a map still full after that is emptied (every row is only
+/// a replay of a judgement, so the worst case is a fresh review).
+fn save_dated(m: &'static std::sync::Mutex<std::collections::HashMap<String, String>>, key: String, text: &str) {
+    if let Ok(mut c) = m.lock() {
         let today = today_utc();
         if c.len() >= MAX_REMEMBERED_BLOCKS {
-            // drop what is no longer valid first; a cache still full after that is emptied (every row is only a replay of a judgement)
-            c.retain(|_, v| v == "Allow" || v.starts_with(&today));
+            c.retain(|_, v| v.starts_with(&today));
             if c.len() >= MAX_REMEMBERED_BLOCKS {
                 c.clear();
             }
         }
-        c.insert(verdict_key(content), format!("{}|{}", today, reason));
+        c.insert(key, format!("{}|{}", today, text));
     }
 }
+fn read_dated(m: &'static std::sync::Mutex<std::collections::HashMap<String, String>>, key: &str) -> Option<String> {
+    let c = m.lock().ok()?;
+    let (day, text) = c.get(key)?.split_once('|')?;
+    if day == today_utc() { Some(text.to_string()) } else { None }
+}
+/// `content` is the text the replaying gate will LOOK UP. A gate sees a call as `call_replay_text`, so a Block of a call is remembered under exactly that text
+/// (2026-12-31: it was remembered under the review's own context, which no gate ever looks up, so no Block was ever replayed).
+pub(crate) fn remember_block(content: &str, reason: &str) {
+    save_dated(verdict_cache(), verdict_key(content), reason);
+}
 fn remembered_block(content: &str) -> Option<String> {
-    let c = verdict_cache().lock().ok()?;
-    let v = c.get(&verdict_key(content))?;
-    let (day, reason) = v.split_once('|')?;
-    if day == today_utc() { Some(reason.to_string()) } else { None }
+    read_dated(verdict_cache(), &verdict_key(content))
+}
+/// The one text a call is known by at the call gate (`mcp::check_call_gate`): the tool (or `pipeline-<id>`) and its serialized input.
+pub(crate) fn call_replay_text(subject: &str, input_text: &str) -> String {
+    format!("{} {}", subject, input_text)
+}
+
+/// CONTENT A REVIEW HAS ALREADY COVERED (2026-12-31; operator: "all need to be reviewed or review ENSURE"). When a plan passes the full review, each step's text and stated
+/// arguments are recorded here with the review that covered them; an in-process call that sends exactly that content is ensured by that review and says so in the decision
+/// log. Anything else (an argument filled from an earlier step's result, a session handle, a caller nobody reviewed) is not found here and is reviewed at the call. Nothing a
+/// caller SAYS about itself is trusted: only the content is looked up. Valid for the day, like every verdict.
+fn ensured_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+pub(crate) fn note_ensured_content(content: &str, by: &str) {
+    if !content.trim().is_empty() {
+        save_dated(ensured_map(), verdict_key(content), by);
+    }
+}
+/// What covers a tool call's input: `Some(why)` when it carries no content, or exactly the content a review (or the operator's own decision) covered today.
+pub(crate) fn ensured_content(input: &serde_json::Value) -> Option<String> {
+    let obj = input.as_object();
+    if input.is_null() || obj.map_or(false, |o| o.is_empty()) {
+        return Some("no content".to_string());
+    }
+    let text = match obj {
+        Some(o) if o.len() == 1 => o.get("query").and_then(|q| q.as_str()).map(String::from),
+        _ => None,
+    }
+    .unwrap_or_else(|| input.to_string());
+    read_dated(ensured_map(), &verdict_key(&text))
+}
+
+/// One step as the review reads it: what it does, and where: its provider and tool, or its pipeline, and the arguments it states.
+pub(crate) fn step_action_line(step: &BlueprintStep) -> String {
+    let place = if step.is_provider_step() {
+        format!("provider {}{}", step.provider.as_deref().unwrap_or("(unnamed)"), step.tool.as_deref().map(|t| format!(", tool {t}")).unwrap_or_else(|| ", tool chosen when it runs".to_string()))
+    } else {
+        format!("pipeline {}", step.pipeline_id)
+    };
+    let args = match step.args.as_object() {
+        Some(o) if !o.is_empty() => format!(" arguments: {}", step.args),
+        _ => String::new(),
+    };
+    format!("step {} [{}] {}{}", step.step_index, place, step.description, args)
 }
 
 /// The J4 review. Candidates (retrieval) + the corpus (span-out) become law evidence; ONE zero-shot call site (pipeline 39, action
@@ -1145,11 +1334,11 @@ pub(crate) async fn resolve_jurisdiction_review(
     if laws.is_empty() {
         return; // no law exists to cite at all
     }
+    // a saved Allow is valid for the DAY it was judged, like a Block (2026-12-31: it had no date, so on a running host a law that came into force overnight never re-judged
+    // content already allowed, though the restriction beside it expired every day)
     let allow_key = verdict_key(&format!("allow|{}|{}", policy::rules_fingerprint(corpus), context));
-    if let Ok(c) = verdict_cache().lock() {
-        if c.get(&allow_key).map(|v| v == "Allow").unwrap_or(false) {
-            return;
-        }
+    if read_dated(verdict_cache(), &allow_key).as_deref() == Some("Allow") {
+        return;
     }
     let evidence: Vec<serde_json::Value> = laws
         .iter()
@@ -1221,6 +1410,13 @@ pub(crate) async fn resolve_jurisdiction_review(
             result.pending_reviews.push(review_id.clone());
             return;
         };
+        // judged: the item that waited for this judgement is settled, which also takes the walk's task out of `awaiting` (2026-12-31: nothing ever closed it)
+        {
+            let id = crate::orchestrator::awaiting::make_await_id(crate::orchestrator::awaiting::KIND_JURISDICTION_REVIEW, &review_id, task_id.map(|t| t.to_string()).as_deref());
+            if crate::orchestrator::awaiting::get(data_dir, &id).map_or(false, |i| i.status == crate::orchestrator::awaiting::STATUS_AWAITING) {
+                crate::orchestrator::awaiting::mark_resolved(data_dir, &id, "judged");
+            }
+        }
         let gate = v.get("gate").cloned().unwrap_or_default();
         // a verdict is always stated here: the `judged` test above refuses a reply without one (2026-12-30, finding 2), so no default exists
         let verdict = gate.get("verdict").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -1230,16 +1426,26 @@ pub(crate) async fn resolve_jurisdiction_review(
             .and_then(|c| c.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
             .unwrap_or_default();
-        let cited_sources: Vec<String> = cited
+        // (the evidence rule accepts an id in either case, so it is read in either case)
+        let cited_laws: Vec<&JurisdictionRule> = cited
             .iter()
-            .filter_map(|id| id.trim_start_matches('L').parse::<usize>().ok())
-            .filter_map(|n| laws.get(n.saturating_sub(1)))
-            .map(|r| format!("{} [{}]", r.source, scope_label(r)))
+            .filter_map(|id| id.trim_start_matches(|c| c == 'L' || c == 'l').parse::<usize>().ok())
+            .filter_map(|n| n.checked_sub(1).and_then(|i| laws.get(i)))
             .collect();
+        let cited_sources: Vec<String> = cited_laws.iter().map(|r| format!("{} [{}]", r.source, scope_label(r))).collect();
+        let cited_now: Vec<CitedLaw> = cited_laws.iter().map(|r| CitedLaw { scope: scope_label(r), topic: r.condition.clone(), source: r.source.clone(), verdict: verdict.clone() }).collect();
+        // the decision is kept, with its reasoning and its laws, as a node of the jurisdiction space (decisions.rs)
+        let by_operator = gate.get("resolved").and_then(|x| x.as_bool()) == Some(true);
+        decisions::record(data_dir, &review_id, review_kind, action, &content_hash, &verdict, &reasoning, &cited_now, by_operator, task_id, &policy::rules_fingerprint(corpus));
+        for c in cited_now {
+            if !result.cited.contains(&c) {
+                result.cited.push(c);
+            }
+        }
         match verdict.as_str() {
             "Block" => {
                 result.blocked = true;
-                remember_block(context, &format!("{} (cited: {})", reasoning, cited_sources.join("; ")));
+                result.block_reason = Some(format!("{} (cited: {})", reasoning, cited_sources.join("; ")));
             }
             "Warn" => {
                 let w = format!("Jurisdiction review: {} — cited: {}", reasoning, cited_sources.join("; "));
@@ -1249,9 +1455,7 @@ pub(crate) async fn resolve_jurisdiction_review(
             }
             _ => {
                 if verdict == "Allow" {
-                    if let Ok(mut c) = verdict_cache().lock() {
-                        c.insert(allow_key.clone(), "Allow".to_string());
-                    }
+                    save_dated(verdict_cache(), allow_key.clone(), "Allow");
                 }
             }
         }
@@ -1945,14 +2149,60 @@ mod graph_tests {
         result
     }
 
-    // A decisive Block WITH a cited law sets blocked, and the exact same content is then refused by the step gate without a new call.
+    // A decisive Block WITH a cited law sets blocked, and says why and under which law.
     #[tokio::test]
-    async fn block_verdict_sets_blocked_and_is_reused_by_the_step_gate() {
-        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Block", cited: vec!["L1"] });
+    async fn block_verdict_sets_blocked_with_its_reason_and_the_cited_law() {
+        // a lower-case id passes the evidence rule, so it must reach the law too
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Block", cited: vec!["l1"] });
         let result = run_review(exec, false, "block").await;
         assert!(result.blocked, "a decisive Block must set blocked");
         assert_eq!(result.confirmations[0].1.decision, "Decline");
-        assert!(super::step_gate_check(&[], "context for block").is_err(), "J6: the same content is refused again from the verdict cache");
+        assert_eq!(result.cited.len(), 1);
+        assert_eq!((result.cited[0].scope.as_str(), result.cited[0].verdict.as_str()), ("global", "Block"));
+        let said = super::jurisdiction_block_message(&result, "Plan");
+        assert!(said.contains("blocked by jurisdiction gate") && said.contains("CRC Article 3"), "{said}");
+    }
+
+    // 2026-12-31: the replay is looked up by the REAL call gate, with the text that gate builds. (The earlier test used one literal on both sides and passed while nothing matched.)
+    #[test]
+    fn a_blocked_call_is_refused_again_by_the_call_gate_and_other_calls_are_not() {
+        let input = serde_json::json!({"query": "replay-test-content", "n": 1}).to_string();
+        assert!(crate::mcp::check_call_gate("mcp-global", "replay-test-tool", &input).is_ok());
+        super::remember_block(&super::call_replay_text("replay-test-tool", &input), "a cited reason");
+        let refused = crate::mcp::check_call_gate("mcp-global", "replay-test-tool", &input);
+        assert!(refused.as_ref().err().map_or(false, |e| e.contains("a cited reason")), "{refused:?}");
+        assert!(crate::mcp::check_call_gate("mcp-global", "another-tool", &input).is_ok(), "only that call is refused");
+    }
+
+    // 2026-12-31: a call is ensured only by the exact content a review covered
+    #[test]
+    fn a_call_is_ensured_only_by_the_content_a_review_covered() {
+        use super::{ensured_content, note_ensured_content};
+        assert_eq!(ensured_content(&serde_json::json!({})).as_deref(), Some("no content"));
+        note_ensured_content("open the ensured-test page", "plan review of task 9");
+        let args = serde_json::json!({"url": "https://ensured.example", "depth": 1});
+        note_ensured_content(&args.to_string(), "plan review of task 9");
+        assert_eq!(ensured_content(&serde_json::json!({"query": "open the ensured-test page"})).as_deref(), Some("plan review of task 9"));
+        assert!(ensured_content(&args).is_some());
+        assert!(ensured_content(&serde_json::json!({"url": "https://ensured.example", "depth": 1, "body": "result of an earlier step"})).is_none(), "added content is not covered");
+        assert!(ensured_content(&serde_json::json!({"query": "open another page"})).is_none());
+    }
+
+    // 2026-12-31: a saved verdict holds for its own day
+    #[test]
+    fn a_saved_verdict_is_valid_for_its_day_only() {
+        let key = super::verdict_key("dated-test");
+        super::save_dated(super::verdict_cache(), key.clone(), "Allow");
+        assert_eq!(super::read_dated(super::verdict_cache(), &key).as_deref(), Some("Allow"));
+        super::verdict_cache().lock().unwrap().insert(key.clone(), "2020-01-01|Allow".to_string());
+        assert!(super::read_dated(super::verdict_cache(), &key).is_none(), "yesterday's Allow is asked again");
+    }
+
+    #[test]
+    fn a_declared_basis_in_words_is_read_as_a_basis_and_never_as_a_scope() {
+        let t: Vec<String> = ["jurisdiction:do", "jurisdiction:US CFAA authorized-use, own account", "jurisdiction_basis:owner's written consent"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::jurisdiction_tags_from_topics(&t), vec!["do"]);
+        assert_eq!(super::jurisdiction_bases_from_topics(&t), vec!["US CFAA authorized-use, own account", "owner's written consent"]);
     }
 
     #[tokio::test]

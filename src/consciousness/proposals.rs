@@ -607,6 +607,8 @@ pub async fn execute_resolved(data_dir: &str, review_id: &str) -> Result<serde_j
         append_exec_row(&dir, review_id, "failed", &serde_json::json!({ "error": err }));
         return Err(err);
     }
+    // a person read this proposal and said Proceed (the only way here: the resolve route): that decision covers exactly this content (jurisdiction::ensured_content)
+    crate::orchestrator::jurisdiction::note_ensured_content(&input.to_string(), &format!("the operator's approval of proposal {review_id}"));
     let call = crate::mcp::McpCall {
         tool,
         // Ledger honesty: the actor is the operator's approval of an

@@ -567,7 +567,8 @@ impl super::StoreAccess for ZseiStoreAdapter {
                 // lookup return zero results regardless of real content
                 // existing. Every other caller keeps today's default
                 // ("scan") behavior unchanged.
-                strategy: if other == Some("JurisdictionRuleSet") || other == Some("ChatSession") {
+                // (a JurisdictionDecision is looked up by its own id: any looser match would take one decision for another)
+                strategy: if matches!(other, Some("JurisdictionRuleSet") | Some("ChatSession") | Some("JurisdictionDecision")) {
                     Some("exact".to_string())
                 } else {
                     None

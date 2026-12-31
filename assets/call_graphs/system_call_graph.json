@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "09f3064a63e4814f31ec4482ea9a140058a26c24a9fc5b8c1550ead55113921d",
+  "inputs_sha256": "74c722325ad1620414b6e4c5c7f48be5248ada70c226c64d6862c494de805b33",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
-    "37 function name(s) are defined more than once and take no part in reachability.",
+    "44 function name(s) are defined more than once and take no part in reachability.",
     "An edge is present (found in the source) or absent. Nothing here is scored.",
     "call_site.in_registry = the label appears in docs/ZERO_SHOT_CALL_REGISTRY.md (a call site with no row there is unregistered)."
   ],
@@ -19,21 +19,21 @@
           "label": "stage_jurisdiction_gate",
           "order": 1,
           "file": "src/orchestrator/jurisdiction.rs",
-          "line": 370
+          "line": 506
         },
         {
           "id": "fn:resolve_jurisdiction_review",
           "kind": "fn",
           "label": "resolve_jurisdiction_review",
           "file": "src/orchestrator/jurisdiction.rs",
-          "line": 1039
+          "line": 1310
         },
         {
           "id": "site:jurisdiction_review",
           "kind": "call_site",
           "label": "jurisdiction_review",
           "file": "src/orchestrator/decision_review.rs",
-          "line": 659,
+          "line": 711,
           "in_registry": true
         },
         {
@@ -42,21 +42,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2283
+          "line": 2337
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2283
+          "line": 2337
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2533,
+          "line": 2610,
           "in_registry": true
         },
         {
@@ -65,35 +65,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2589
+          "line": 2666
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5176
+          "line": 5299
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5182
+          "line": 5305
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2589
+          "line": 2666
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2721
+          "line": 2841
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -101,44 +101,108 @@
           "label": "classify_file_graphs_post_creation",
           "order": 4,
           "file": "src/orchestrator/graphs.rs",
-          "line": 513
+          "line": 627
         },
         {
           "id": "fn:classify_file_graphs_post_creation",
           "kind": "fn",
           "label": "classify_file_graphs_post_creation",
           "file": "src/orchestrator/graphs.rs",
-          "line": 513
+          "line": 627
         },
         {
           "id": "site:file_role_classification",
           "kind": "call_site",
           "label": "file_role_classification",
           "file": "src/orchestrator/graphs.rs",
-          "line": 605,
+          "line": 719,
           "in_registry": true
+        },
+        {
+          "id": "stage:create_initial_modality_graphs",
+          "kind": "stage",
+          "label": "create_initial_modality_graphs",
+          "order": 5,
+          "file": "src/orchestrator/graphs.rs",
+          "line": 161
+        },
+        {
+          "id": "fn:confirm_yes_no_orch",
+          "kind": "fn",
+          "label": "confirm_yes_no_orch",
+          "file": "src/orchestrator/mod.rs",
+          "line": 5284
+        },
+        {
+          "id": "vote:confirm_yes_no_orch",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in confirm_yes_no_orch",
+          "file": "src/orchestrator/mod.rs",
+          "line": 5290
+        },
+        {
+          "id": "fn:cross_modal_pair_confirmed",
+          "kind": "fn",
+          "label": "cross_modal_pair_confirmed",
+          "file": "src/orchestrator/graphs.rs",
+          "line": 466
+        },
+        {
+          "id": "vote:cross_modal_pair_confirmed",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in cross_modal_pair_confirmed",
+          "file": "src/orchestrator/graphs.rs",
+          "line": 483
+        },
+        {
+          "id": "fn:typed_link_step",
+          "kind": "fn",
+          "label": "typed_link_step",
+          "file": "src/orchestrator/graphs.rs",
+          "line": 525
+        },
+        {
+          "id": "vote:typed_link_step",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in typed_link_step",
+          "file": "src/orchestrator/graphs.rs",
+          "line": 535
         },
         {
           "id": "stage:build_amt",
           "kind": "stage",
           "label": "build_amt",
-          "order": 5,
+          "order": 6,
           "file": "src/orchestrator/amt.rs",
-          "line": 147
+          "line": 207
+        },
+        {
+          "id": "fn:apply_branch_quality",
+          "kind": "fn",
+          "label": "apply_branch_quality",
+          "file": "src/orchestrator/amt.rs",
+          "line": 4130
+        },
+        {
+          "id": "vote:apply_branch_quality",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in apply_branch_quality",
+          "file": "src/orchestrator/amt.rs",
+          "line": 4190
         },
         {
           "id": "fn:build_amt_from_graphs",
           "kind": "fn",
           "label": "build_amt_from_graphs",
           "file": "src/orchestrator/amt.rs",
-          "line": 702
+          "line": 793
         },
         {
           "id": "site:amt_branch_graph_native",
           "kind": "call_site",
           "label": "amt_branch_graph_native",
           "file": "src/orchestrator/amt.rs",
-          "line": 1181,
+          "line": 1272,
           "in_registry": true
         },
         {
@@ -146,21 +210,21 @@
           "kind": "vote_site",
           "label": "strength-N yes/no votes in build_amt_from_graphs",
           "file": "src/orchestrator/amt.rs",
-          "line": 925
+          "line": 1016
         },
         {
           "id": "fn:build_amt_layer_by_layer",
           "kind": "fn",
           "label": "build_amt_layer_by_layer",
           "file": "src/orchestrator/amt.rs",
-          "line": 1309
+          "line": 1400
         },
         {
           "id": "site:amt_detail_extraction",
           "kind": "call_site",
           "label": "amt_detail_extraction",
           "file": "src/orchestrator/amt.rs",
-          "line": 1819,
+          "line": 1910,
           "in_registry": true
         },
         {
@@ -168,81 +232,88 @@
           "kind": "call_site",
           "label": "amt_branch_generation",
           "file": "src/orchestrator/amt.rs",
-          "line": 1714,
+          "line": 1805,
           "in_registry": true
         },
         {
-          "id": "fn:confirm_yes_no_orch",
+          "id": "fn:relevant_within_window",
           "kind": "fn",
-          "label": "confirm_yes_no_orch",
-          "file": "src/orchestrator/mod.rs",
-          "line": 5161
+          "label": "relevant_within_window",
+          "file": "src/orchestrator/stages.rs",
+          "line": 5191
         },
         {
-          "id": "vote:confirm_yes_no_orch",
+          "id": "vote:relevant_within_window",
           "kind": "vote_site",
-          "label": "strength-N yes/no votes in confirm_yes_no_orch",
-          "file": "src/orchestrator/mod.rs",
-          "line": 5167
+          "label": "strength-N yes/no votes in relevant_within_window",
+          "file": "src/orchestrator/stages.rs",
+          "line": 5206
         },
         {
           "id": "stage:stage_3_validated",
           "kind": "stage",
           "label": "stage_3_validated",
-          "order": 6,
+          "order": 7,
           "file": "src/orchestrator/stages.rs",
-          "line": 1497
+          "line": 1735
         },
         {
           "id": "fn:stage_3_blueprint_assignment",
           "kind": "fn",
           "label": "stage_3_blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1506
+          "line": 1744
         },
         {
           "id": "site:blueprint_assignment",
           "kind": "call_site",
           "label": "blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1873,
+          "line": 2173,
           "in_registry": true
+        },
+        {
+          "id": "vote:stage_3_blueprint_assignment",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in stage_3_blueprint_assignment",
+          "file": "src/orchestrator/stages.rs",
+          "line": 1814
         },
         {
           "id": "stage:close_capability_gaps",
           "kind": "stage",
           "label": "close_capability_gaps",
-          "order": 7,
+          "order": 8,
           "file": "src/orchestrator/stages.rs",
-          "line": 1092
+          "line": 1330
         },
         {
           "id": "fn:close_capability_gaps",
           "kind": "fn",
           "label": "close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1092
+          "line": 1330
         },
         {
           "id": "vote:close_capability_gaps",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1150
+          "line": 1388
         },
         {
           "id": "fn:create_tool_for_capability",
           "kind": "fn",
           "label": "create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1212
+          "line": 1450
         },
         {
           "id": "site:capability_tool_draft",
           "kind": "call_site",
           "label": "capability_tool_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1252,
+          "line": 1490,
           "in_registry": true
         },
         {
@@ -250,21 +321,21 @@
           "kind": "vote_site",
           "label": "strength-N yes/no votes in create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1283
+          "line": 1521
         },
         {
           "id": "fn:draft_methodology_for_capability",
           "kind": "fn",
           "label": "draft_methodology_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1392
+          "line": 1630
         },
         {
           "id": "site:capability_closure_draft",
           "kind": "call_site",
           "label": "capability_closure_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1408,
+          "line": 1646,
           "in_registry": true
         },
         {
@@ -272,14 +343,14 @@
           "kind": "fn",
           "label": "match_registered_provider",
           "file": "src/orchestrator/stages.rs",
-          "line": 1327
+          "line": 1565
         },
         {
           "id": "site:capability_provider_match",
           "kind": "call_site",
           "label": "capability_provider_match",
           "file": "src/orchestrator/stages.rs",
-          "line": 1349,
+          "line": 1587,
           "in_registry": true
         },
         {
@@ -287,61 +358,53 @@
           "kind": "vote_site",
           "label": "strength-N yes/no votes in match_registered_provider",
           "file": "src/orchestrator/stages.rs",
-          "line": 1375
+          "line": 1613
         },
         {
           "id": "stage:stage_4_zero_shot_simulation",
           "kind": "stage",
           "label": "stage_4_zero_shot_simulation",
-          "order": 8,
+          "order": 9,
           "file": "src/orchestrator/stages.rs",
-          "line": 2404
+          "line": 2704
         },
         {
           "id": "fn:stage_4_zero_shot_simulation",
           "kind": "fn",
           "label": "stage_4_zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2404
+          "line": 2704
         },
         {
           "id": "site:zero_shot_simulation",
           "kind": "call_site",
           "label": "zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2722,
+          "line": 3042,
           "in_registry": true
         },
         {
-          "id": "stage:stage_5_consciousness_gate",
+          "id": "stage:judge_plan",
           "kind": "stage",
-          "label": "stage_5_consciousness_gate",
-          "order": 9,
+          "label": "judge_plan",
+          "order": 10,
           "file": "src/orchestrator/stages.rs",
-          "line": 2888
+          "line": 253
         },
         {
           "id": "fn:stage_5_consciousness_gate",
           "kind": "fn",
           "label": "stage_5_consciousness_gate",
           "file": "src/orchestrator/stages.rs",
-          "line": 2888
+          "line": 3215
         },
         {
           "id": "site:decision_review",
           "kind": "call_site",
           "label": "decision_review",
           "file": "src/orchestrator/decision_review.rs",
-          "line": 429,
+          "line": 466,
           "in_registry": true
-        },
-        {
-          "id": "stage:stage_jurisdiction_full_gate",
-          "kind": "stage",
-          "label": "stage_jurisdiction_full_gate",
-          "order": 10,
-          "file": "src/orchestrator/jurisdiction.rs",
-          "line": 655
         },
         {
           "id": "stage:stage_6_to_8_execute_steps",
@@ -349,21 +412,21 @@
           "label": "stage_6_to_8_execute_steps",
           "order": 11,
           "file": "src/orchestrator/stages.rs",
-          "line": 3132
+          "line": 3559
         },
         {
           "id": "fn:execute_provider_step",
           "kind": "fn",
           "label": "execute_provider_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3479
+          "line": 3890
         },
         {
           "id": "site:provider_tool_choice",
           "kind": "call_site",
           "label": "provider_tool_choice",
           "file": "src/orchestrator/stages.rs",
-          "line": 3535,
+          "line": 3947,
           "in_registry": true
         },
         {
@@ -371,53 +434,95 @@
           "kind": "fn",
           "label": "execute_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3699
-        },
-        {
-          "id": "site:context_compaction",
-          "kind": "call_site",
-          "label": "context_compaction",
-          "file": "src/orchestrator/stages.rs",
-          "line": 3975,
-          "in_registry": true
+          "line": 4116
         },
         {
           "id": "site:methodology_compliance_check",
           "kind": "call_site",
           "label": "methodology_compliance_check",
           "file": "src/orchestrator/stages.rs",
-          "line": 4354,
+          "line": 4801,
           "in_registry": true
+        },
+        {
+          "id": "vote:execute_step",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in execute_step",
+          "file": "src/orchestrator/stages.rs",
+          "line": 4677
         },
         {
           "id": "fn:execute_web_search_step",
           "kind": "fn",
           "label": "execute_web_search_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3610
+          "line": 4022
         },
         {
           "id": "site:web_search_decompose",
           "kind": "call_site",
           "label": "web_search_decompose",
           "file": "src/orchestrator/stages.rs",
-          "line": 3643,
+          "line": 4060,
           "in_registry": true
+        },
+        {
+          "id": "vote:execute_web_search_step",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in execute_web_search_step",
+          "file": "src/orchestrator/stages.rs",
+          "line": 4032
         },
         {
           "id": "fn:on_step_complete",
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5299
+          "line": 5422
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5360,
+          "line": 5471,
           "in_registry": true
+        },
+        {
+          "id": "vote:on_step_complete",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in on_step_complete",
+          "file": "src/orchestrator/mod.rs",
+          "line": 5499
+        },
+        {
+          "id": "fn:read_left_out",
+          "kind": "fn",
+          "label": "read_left_out",
+          "file": "src/orchestrator/span_out.rs",
+          "line": 693
+        },
+        {
+          "id": "vote:read_left_out",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in read_left_out",
+          "file": "src/orchestrator/span_out.rs",
+          "line": 719
+        },
+        {
+          "id": "fn:read_material_in_windows",
+          "kind": "fn",
+          "label": "read_material_in_windows",
+          "file": "src/orchestrator/stages.rs",
+          "line": 5140
+        },
+        {
+          "id": "site:step_material_window",
+          "kind": "call_site",
+          "label": "step_material_window",
+          "file": "src/orchestrator/stages.rs",
+          "line": 5172,
+          "in_registry": false
         },
         {
           "id": "stage:stage_9_result_collection",
@@ -425,7 +530,7 @@
           "label": "stage_9_result_collection",
           "order": 12,
           "file": "src/orchestrator/stages.rs",
-          "line": 4447
+          "line": 4904
         },
         {
           "id": "stage:stage_10_post_execution",
@@ -433,7 +538,7 @@
           "label": "stage_10_post_execution",
           "order": 13,
           "file": "src/orchestrator/stages.rs",
-          "line": 4555
+          "line": 5012
         },
         {
           "id": "stage:deliver_then_link",
@@ -441,7 +546,7 @@
           "label": "deliver_then_link",
           "order": 14,
           "file": "src/orchestrator/graphs.rs",
-          "line": 987
+          "line": 1111
         },
         {
           "id": "fn:render_response_graph_tier1",
@@ -463,7 +568,7 @@
           "kind": "call_site",
           "label": "methodology_domain_id",
           "file": "src/orchestrator/amt.rs",
-          "line": 4120,
+          "line": 4307,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -473,7 +578,7 @@
           "kind": "call_site",
           "label": "methodology_synthesis",
           "file": "src/orchestrator/amt.rs",
-          "line": 4193,
+          "line": 4380,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -483,7 +588,7 @@
           "kind": "call_site",
           "label": "resume_resimulation",
           "file": "src/orchestrator/run_checkpoint.rs",
-          "line": 401,
+          "line": 480,
           "in_registry": true,
           "attached": false,
           "fn": "resimulate_after_failure"
@@ -493,7 +598,7 @@
           "kind": "call_site",
           "label": "amt_cross_ref",
           "file": "src/orchestrator/amt.rs",
-          "line": 2279,
+          "line": 2366,
           "in_registry": true,
           "attached": false,
           "fn": "build_amt_layer_by_layer",
@@ -504,7 +609,7 @@
           "kind": "call_site",
           "label": "amt_intent_extraction",
           "file": "src/orchestrator/amt.rs",
-          "line": 1555,
+          "line": 1646,
           "in_registry": true,
           "attached": false,
           "fn": "build_amt_layer_by_layer",
@@ -596,8 +701,78 @@
         },
         {
           "from": "stage:classify_file_graphs_post_creation",
+          "to": "stage:create_initial_modality_graphs",
+          "kind": "order"
+        },
+        {
+          "from": "stage:create_initial_modality_graphs",
+          "to": "fn:confirm_yes_no_orch",
+          "kind": "reaches",
+          "via": [
+            "create_initial_modality_graphs",
+            "build_cross_modal_references_until_stable",
+            "run_cross_modal_reference_pass",
+            "cross_modal_pair_confirmed",
+            "confirm_yes_no_orch"
+          ]
+        },
+        {
+          "from": "fn:confirm_yes_no_orch",
+          "to": "vote:confirm_yes_no_orch",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:create_initial_modality_graphs",
+          "to": "fn:cross_modal_pair_confirmed",
+          "kind": "reaches",
+          "via": [
+            "create_initial_modality_graphs",
+            "build_cross_modal_references_until_stable",
+            "run_cross_modal_reference_pass",
+            "cross_modal_pair_confirmed"
+          ]
+        },
+        {
+          "from": "fn:cross_modal_pair_confirmed",
+          "to": "vote:cross_modal_pair_confirmed",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:create_initial_modality_graphs",
+          "to": "fn:typed_link_step",
+          "kind": "reaches",
+          "via": [
+            "create_initial_modality_graphs",
+            "build_cross_modal_references_until_stable",
+            "run_cross_modal_reference_pass",
+            "store_confirmed_link",
+            "typed_link_step"
+          ]
+        },
+        {
+          "from": "fn:typed_link_step",
+          "to": "vote:typed_link_step",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:create_initial_modality_graphs",
           "to": "stage:build_amt",
           "kind": "order"
+        },
+        {
+          "from": "stage:build_amt",
+          "to": "fn:apply_branch_quality",
+          "kind": "reaches",
+          "via": [
+            "build_amt",
+            "build_amt_from_graphs",
+            "apply_branch_quality"
+          ]
+        },
+        {
+          "from": "fn:apply_branch_quality",
+          "to": "vote:apply_branch_quality",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:build_amt",
@@ -654,8 +829,54 @@
         },
         {
           "from": "stage:build_amt",
+          "to": "fn:relevant_within_window",
+          "kind": "reaches",
+          "via": [
+            "build_amt",
+            "build_amt_from_graphs",
+            "file_relationship_summary",
+            "relevant_within_window"
+          ]
+        },
+        {
+          "from": "fn:relevant_within_window",
+          "to": "vote:relevant_within_window",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:build_amt",
           "to": "stage:stage_3_validated",
           "kind": "order"
+        },
+        {
+          "from": "stage:stage_3_validated",
+          "to": "fn:confirm_yes_no_orch",
+          "kind": "reaches",
+          "via": [
+            "stage_3_validated",
+            "stage_3_blueprint_assignment",
+            "confirm_yes_no_orch"
+          ]
+        },
+        {
+          "from": "fn:confirm_yes_no_orch",
+          "to": "vote:confirm_yes_no_orch",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_3_validated",
+          "to": "fn:relevant_within_window",
+          "kind": "reaches",
+          "via": [
+            "stage_3_validated",
+            "stage_3_blueprint_assignment",
+            "relevant_within_window"
+          ]
+        },
+        {
+          "from": "fn:relevant_within_window",
+          "to": "vote:relevant_within_window",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:stage_3_validated",
@@ -670,6 +891,11 @@
           "from": "fn:stage_3_blueprint_assignment",
           "to": "site:blueprint_assignment",
           "kind": "calls_model"
+        },
+        {
+          "from": "fn:stage_3_blueprint_assignment",
+          "to": "vote:stage_3_blueprint_assignment",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:stage_3_validated",
@@ -762,6 +988,35 @@
         },
         {
           "from": "stage:stage_4_zero_shot_simulation",
+          "to": "fn:confirm_yes_no_orch",
+          "kind": "reaches",
+          "via": [
+            "stage_4_zero_shot_simulation",
+            "relevant_within_window",
+            "confirm_yes_no_orch"
+          ]
+        },
+        {
+          "from": "fn:confirm_yes_no_orch",
+          "to": "vote:confirm_yes_no_orch",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_4_zero_shot_simulation",
+          "to": "fn:relevant_within_window",
+          "kind": "reaches",
+          "via": [
+            "stage_4_zero_shot_simulation",
+            "relevant_within_window"
+          ]
+        },
+        {
+          "from": "fn:relevant_within_window",
+          "to": "vote:relevant_within_window",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_4_zero_shot_simulation",
           "to": "fn:stage_4_zero_shot_simulation",
           "kind": "reaches",
           "via": [
@@ -775,14 +1030,25 @@
         },
         {
           "from": "stage:stage_4_zero_shot_simulation",
-          "to": "stage:stage_5_consciousness_gate",
+          "to": "stage:judge_plan",
           "kind": "order"
         },
         {
-          "from": "stage:stage_5_consciousness_gate",
+          "from": "stage:judge_plan",
+          "to": "fn:resolve_jurisdiction_review",
+          "kind": "reaches",
+          "via": [
+            "judge_plan",
+            "stage_jurisdiction_full_gate",
+            "resolve_jurisdiction_review"
+          ]
+        },
+        {
+          "from": "stage:judge_plan",
           "to": "fn:stage_5_consciousness_gate",
           "kind": "reaches",
           "via": [
+            "judge_plan",
             "stage_5_consciousness_gate"
           ]
         },
@@ -792,21 +1058,7 @@
           "kind": "calls_model"
         },
         {
-          "from": "stage:stage_5_consciousness_gate",
-          "to": "stage:stage_jurisdiction_full_gate",
-          "kind": "order"
-        },
-        {
-          "from": "stage:stage_jurisdiction_full_gate",
-          "to": "fn:resolve_jurisdiction_review",
-          "kind": "reaches",
-          "via": [
-            "stage_jurisdiction_full_gate",
-            "resolve_jurisdiction_review"
-          ]
-        },
-        {
-          "from": "stage:stage_jurisdiction_full_gate",
+          "from": "stage:judge_plan",
           "to": "stage:stage_6_to_8_execute_steps",
           "kind": "order"
         },
@@ -831,14 +1083,29 @@
           "kind": "reaches",
           "via": [
             "stage_6_to_8_execute_steps",
-            "expand_walk",
-            "close_capability_gaps",
+            "execute_step",
             "confirm_yes_no_batch"
           ]
         },
         {
           "from": "fn:confirm_yes_no_batch",
           "to": "vote:confirm_yes_no_batch",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:confirm_yes_no_orch",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "execute_step",
+            "execute_web_search_step",
+            "confirm_yes_no_orch"
+          ]
+        },
+        {
+          "from": "fn:confirm_yes_no_orch",
+          "to": "vote:confirm_yes_no_orch",
           "kind": "calls_vote"
         },
         {
@@ -894,13 +1161,13 @@
         },
         {
           "from": "fn:execute_step",
-          "to": "site:context_compaction",
+          "to": "site:methodology_compliance_check",
           "kind": "calls_model"
         },
         {
           "from": "fn:execute_step",
-          "to": "site:methodology_compliance_check",
-          "kind": "calls_model"
+          "to": "vote:execute_step",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
@@ -916,6 +1183,11 @@
           "from": "fn:execute_web_search_step",
           "to": "site:web_search_decompose",
           "kind": "calls_model"
+        },
+        {
+          "from": "fn:execute_web_search_step",
+          "to": "vote:execute_web_search_step",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
@@ -947,6 +1219,56 @@
           "from": "fn:on_step_complete",
           "to": "site:on_step_complete_alignment",
           "kind": "calls_model"
+        },
+        {
+          "from": "fn:on_step_complete",
+          "to": "vote:on_step_complete",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:read_left_out",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "execute_step",
+            "read_left_out"
+          ]
+        },
+        {
+          "from": "fn:read_left_out",
+          "to": "vote:read_left_out",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:read_material_in_windows",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "execute_step",
+            "read_material_in_windows"
+          ]
+        },
+        {
+          "from": "fn:read_material_in_windows",
+          "to": "site:step_material_window",
+          "kind": "calls_model"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:relevant_within_window",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "stage_4_zero_shot_simulation",
+            "relevant_within_window"
+          ]
+        },
+        {
+          "from": "fn:relevant_within_window",
+          "to": "vote:relevant_within_window",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
@@ -1016,7 +1338,7 @@
           "kind": "call_site",
           "label": "amt_reexpansion",
           "file": "src/orchestrator/amt_loop.rs",
-          "line": 842,
+          "line": 877,
           "in_registry": true
         },
         {
@@ -1030,7 +1352,7 @@
           "kind": "call_site",
           "label": "assistant_check_up",
           "file": "src/consciousness/assistant.rs",
-          "line": 673,
+          "line": 785,
           "in_registry": true
         },
         {
@@ -1044,7 +1366,7 @@
           "kind": "call_site",
           "label": "i_loop_reflection",
           "file": "src/orchestrator/i_loop.rs",
-          "line": 383,
+          "line": 384,
           "in_registry": true
         },
         {
@@ -1058,7 +1380,7 @@
           "kind": "call_site",
           "label": "keyword_settle",
           "file": "src/orchestrator/keyword_settle.rs",
-          "line": 551,
+          "line": 562,
           "in_registry": true
         },
         {
@@ -1066,7 +1388,7 @@
           "kind": "call_site",
           "label": "keyword_validate",
           "file": "src/orchestrator/keyword_settle.rs",
-          "line": 390,
+          "line": 397,
           "in_registry": true
         },
         {
@@ -1080,7 +1402,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1244,
+          "line": 1268,
           "in_registry": true
         },
         {
@@ -1088,7 +1410,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 942,
+          "line": 977,
           "in_registry": true
         },
         {
@@ -1096,7 +1418,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 804,
+          "line": 839,
           "in_registry": true
         },
         {
@@ -1104,7 +1426,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 527,
+          "line": 561,
           "in_registry": true
         },
         {
@@ -1112,7 +1434,35 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 358,
+          "line": 392,
+          "in_registry": true
+        },
+        {
+          "id": "loop:stages",
+          "kind": "loop",
+          "label": "stages",
+          "file": "src/orchestrator/stages.rs"
+        },
+        {
+          "id": "site:step_capability_gaps",
+          "kind": "call_site",
+          "label": "step_capability_gaps",
+          "file": "src/orchestrator/stages.rs",
+          "line": 1158,
+          "in_registry": true
+        },
+        {
+          "id": "loop:tool_routing",
+          "kind": "loop",
+          "label": "tool_routing",
+          "file": "src/orchestrator/tool_routing.rs"
+        },
+        {
+          "id": "site:tool_search_proposal",
+          "kind": "call_site",
+          "label": "tool_search_proposal",
+          "file": "src/orchestrator/tool_routing.rs",
+          "line": 136,
           "in_registry": true
         },
         {
@@ -1126,7 +1476,7 @@
           "kind": "call_site",
           "label": "voice_profile_confirm",
           "file": "src/consciousness/voice_loop.rs",
-          "line": 468,
+          "line": 469,
           "in_registry": true
         },
         {
@@ -1134,7 +1484,7 @@
           "kind": "call_site",
           "label": "voice_profile_select",
           "file": "src/consciousness/voice_loop.rs",
-          "line": 415,
+          "line": 416,
           "in_registry": true
         },
         {
@@ -1142,7 +1492,7 @@
           "kind": "pass",
           "label": "sufficiency review of queued requests",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 81,
+          "line": 97,
           "model_call": true
         },
         {
@@ -1150,7 +1500,7 @@
           "kind": "pass",
           "label": "methodology quality audit",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 86,
+          "line": 102,
           "model_call": false
         },
         {
@@ -1158,7 +1508,7 @@
           "kind": "pass",
           "label": "graph coverage report (relationships vs keyword-only)",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 88,
+          "line": 104,
           "model_call": false
         },
         {
@@ -1166,7 +1516,7 @@
           "kind": "pass",
           "label": "methodology reference edges (graph wiring)",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 93,
+          "line": 109,
           "model_call": false
         },
         {
@@ -1174,7 +1524,7 @@
           "kind": "pass",
           "label": "retrieval reach: graph vs keywords",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 102,
+          "line": 136,
           "model_call": false
         },
         {
@@ -1182,7 +1532,7 @@
           "kind": "pass",
           "label": "confetti catches queued for review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 104,
+          "line": 138,
           "model_call": false
         },
         {
@@ -1190,7 +1540,7 @@
           "kind": "pass",
           "label": "refinement report",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 110,
+          "line": 144,
           "model_call": false
         },
         {
@@ -1198,15 +1548,23 @@
           "kind": "pass",
           "label": "legal knowledge review queue",
           "file": "src/orchestrator/jurisdiction/legal_review.rs",
-          "line": 113,
+          "line": 147,
           "model_call": false
+        },
+        {
+          "id": "pass:law_check::run_once",
+          "kind": "pass",
+          "label": "law check: judge the finished one, queue the next",
+          "file": "src/orchestrator/jurisdiction/law_check.rs",
+          "line": 76,
+          "model_call": true
         },
         {
           "id": "pass:act_on_refinement_candidates",
           "kind": "pass",
           "label": "refinement action",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 118,
+          "line": 152,
           "model_call": true
         },
         {
@@ -1214,7 +1572,7 @@
           "kind": "pass",
           "label": "gap review and drafting",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 119,
+          "line": 153,
           "model_call": true
         }
       ],
@@ -1270,6 +1628,16 @@
           "kind": "calls_model"
         },
         {
+          "from": "loop:stages",
+          "to": "site:step_capability_gaps",
+          "kind": "calls_model"
+        },
+        {
+          "from": "loop:tool_routing",
+          "to": "site:tool_search_proposal",
+          "kind": "calls_model"
+        },
+        {
           "from": "loop:voice_loop",
           "to": "site:voice_profile_confirm",
           "kind": "calls_model"
@@ -1321,6 +1689,11 @@
         },
         {
           "from": "pass:legal_review::run_once",
+          "to": "pass:law_check::run_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:law_check::run_once",
           "to": "pass:act_on_refinement_candidates",
           "kind": "then"
         },
@@ -1347,7 +1720,7 @@
           "label": "llm_zero_shot",
           "pipeline": "3D",
           "file": "assets/pipelines/modalities/3D/main.rs",
-          "line": 1500,
+          "line": 1586,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1363,7 +1736,7 @@
           "label": "llm_zero_shot",
           "pipeline": "BCI",
           "file": "assets/pipelines/modalities/BCI/main.rs",
-          "line": 1030,
+          "line": 1243,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1379,7 +1752,7 @@
           "label": "llm_zero_shot",
           "pipeline": "CAD",
           "file": "assets/pipelines/modalities/CAD/main.rs",
-          "line": 1028,
+          "line": 1154,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1395,7 +1768,7 @@
           "label": "llm_zero_shot",
           "pipeline": "IMU",
           "file": "assets/pipelines/modalities/IMU/main.rs",
-          "line": 923,
+          "line": 1060,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1411,7 +1784,23 @@
           "label": "llm_zero_shot",
           "pipeline": "biology",
           "file": "assets/pipelines/modalities/biology/main.rs",
-          "line": 1134,
+          "line": 1312,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:code",
+          "kind": "pipeline",
+          "label": "code",
+          "file": "assets/pipelines/modalities/code/main.rs"
+        },
+        {
+          "id": "psite:code/judge",
+          "kind": "call_site",
+          "label": "judge",
+          "pipeline": "code",
+          "file": "assets/pipelines/modalities/code/main.rs",
+          "line": 586,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1427,7 +1816,7 @@
           "label": "llm_zero_shot",
           "pipeline": "control",
           "file": "assets/pipelines/modalities/control/main.rs",
-          "line": 1141,
+          "line": 1228,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1443,7 +1832,7 @@
           "label": "llm_zero_shot",
           "pipeline": "depth",
           "file": "assets/pipelines/modalities/depth/main.rs",
-          "line": 861,
+          "line": 975,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1459,7 +1848,7 @@
           "label": "llm_zero_shot",
           "pipeline": "electromagnetic",
           "file": "assets/pipelines/modalities/electromagnetic/main.rs",
-          "line": 855,
+          "line": 992,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1475,7 +1864,7 @@
           "label": "llm_zero_shot",
           "pipeline": "geospatial",
           "file": "assets/pipelines/modalities/geospatial/main.rs",
-          "line": 1102,
+          "line": 1209,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1491,7 +1880,7 @@
           "label": "llm_zero_shot",
           "pipeline": "haptic",
           "file": "assets/pipelines/modalities/haptic/main.rs",
-          "line": 998,
+          "line": 1191,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1507,7 +1896,7 @@
           "label": "llm_zero_shot",
           "pipeline": "hyperspectral",
           "file": "assets/pipelines/modalities/hyperspectral/main.rs",
-          "line": 935,
+          "line": 1139,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1523,7 +1912,7 @@
           "label": "llm_zero_shot",
           "pipeline": "kinematics",
           "file": "assets/pipelines/modalities/kinematics/main.rs",
-          "line": 1039,
+          "line": 1221,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1539,7 +1928,7 @@
           "label": "resolve_implicit_step_references",
           "pipeline": "math",
           "file": "assets/pipelines/modalities/math/main.rs",
-          "line": 1979,
+          "line": 2265,
           "fn": "resolve_implicit_step_references",
           "in_registry": true
         },
@@ -1555,7 +1944,7 @@
           "label": "llm_zero_shot",
           "pipeline": "network",
           "file": "assets/pipelines/modalities/network/main.rs",
-          "line": 983,
+          "line": 1061,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1571,7 +1960,7 @@
           "label": "llm_zero_shot",
           "pipeline": "proteomics",
           "file": "assets/pipelines/modalities/proteomics/main.rs",
-          "line": 1256,
+          "line": 1369,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1587,7 +1976,7 @@
           "label": "llm_zero_shot",
           "pipeline": "radar",
           "file": "assets/pipelines/modalities/radar/main.rs",
-          "line": 1037,
+          "line": 1137,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1603,7 +1992,7 @@
           "label": "llm_zero_shot",
           "pipeline": "sonar",
           "file": "assets/pipelines/modalities/sonar/main.rs",
-          "line": 888,
+          "line": 1113,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1619,7 +2008,7 @@
           "label": "llm_zero_shot",
           "pipeline": "sound",
           "file": "assets/pipelines/modalities/sound/main.rs",
-          "line": 960,
+          "line": 1033,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1635,8 +2024,18 @@
           "label": "text_clean_chunk",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4271,
+          "line": 6144,
           "fn": "clean_chunk",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_document_type",
+          "kind": "call_site",
+          "label": "text_document_type",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4415,
+          "fn": "document_structure",
           "in_registry": true
         },
         {
@@ -1645,7 +2044,7 @@
           "label": "text_embedded_modality",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 3911,
+          "line": 5769,
           "fn": "extract_next_modality",
           "in_registry": true
         },
@@ -1655,8 +2054,18 @@
           "label": "text_entities",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4514,
+          "line": 6394,
           "fn": "extract_entities_from_text",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_entity_type",
+          "kind": "call_site",
+          "label": "text_entity_type",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 7437,
+          "fn": "construct_structure_from_graphs",
           "in_registry": true
         },
         {
@@ -1665,7 +2074,7 @@
           "label": "text_grammar_extraction",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6018,
+          "line": 8572,
           "fn": "grammar_extraction_task",
           "in_registry": true
         },
@@ -1675,8 +2084,28 @@
           "label": "text_grammar_relationships",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4165,
+          "line": 6023,
           "fn": "extract_grammar_relationships_from_text",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_grammar_tree",
+          "kind": "call_site",
+          "label": "text_grammar_tree",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 9679,
+          "fn": "grammar_tree_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_grammar_type_resolution",
+          "kind": "call_site",
+          "label": "text_grammar_type_resolution",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4624,
+          "fn": "vote_grammar_types",
           "in_registry": true
         },
         {
@@ -1685,8 +2114,18 @@
           "label": "text_keywords",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4458,
+          "line": 6338,
           "fn": "extract_keywords_attempt",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_language",
+          "kind": "call_site",
+          "label": "text_language",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4423,
+          "fn": "document_structure",
           "in_registry": true
         },
         {
@@ -1695,7 +2134,7 @@
           "label": "text_next_sentence",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 2888,
+          "line": 4746,
           "fn": "extract_next_sentence",
           "in_registry": true
         },
@@ -1705,7 +2144,7 @@
           "label": "text_omex_parser",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6648,
+          "line": 9413,
           "fn": "process_chunk_omex",
           "in_registry": true
         },
@@ -1715,8 +2154,28 @@
           "label": "text_paragraph",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 3643,
+          "line": 5501,
           "fn": "extract_next_paragraph",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_paragraph_boundaries",
+          "kind": "call_site",
+          "label": "text_paragraph_boundaries",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 8223,
+          "fn": "propose_paragraph_starts",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_relation_type_resolution",
+          "kind": "call_site",
+          "label": "text_relation_type_resolution",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 10783,
+          "fn": "enrich_graph",
           "in_registry": true
         },
         {
@@ -1725,8 +2184,18 @@
           "label": "text_section_event",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 3350,
+          "line": 5208,
           "fn": "extract_next_section_event",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_semantic_hook",
+          "kind": "call_site",
+          "label": "text_semantic_hook",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 11149,
+          "fn": "trigger_semantic_hook",
           "in_registry": true
         },
         {
@@ -1735,7 +2204,7 @@
           "label": "text_sentence_list",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 5747,
+          "line": 8023,
           "fn": "list_sentences_for_paragraph",
           "in_registry": true
         },
@@ -1745,8 +2214,18 @@
           "label": "text_sentence_relationships",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6475,
+          "line": 9153,
           "fn": "extract_grammar_from_graphs",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_sentence_type",
+          "kind": "call_site",
+          "label": "text_sentence_type",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 6672,
+          "fn": "type_sentences",
           "in_registry": true
         },
         {
@@ -1755,8 +2234,8 @@
           "label": "text_sentiment",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6986,
-          "fn": "analyze_sentiment",
+          "line": 9813,
+          "fn": "analyze_sentiment_span",
           "in_registry": true
         },
         {
@@ -1765,18 +2244,8 @@
           "label": "text_topics",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4606,
+          "line": 6495,
           "fn": "extract_topics_attempt",
-          "in_registry": true
-        },
-        {
-          "id": "psite:text/text_yes_no_vote",
-          "kind": "call_site",
-          "label": "text_yes_no_vote",
-          "pipeline": "text",
-          "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 2791,
-          "fn": "ask_yes_no",
           "in_registry": true
         },
         {
@@ -1791,7 +2260,7 @@
           "label": "llm_zero_shot",
           "pipeline": "thermal",
           "file": "assets/pipelines/modalities/thermal/main.rs",
-          "line": 852,
+          "line": 1049,
           "fn": "llm_zero_shot",
           "in_registry": true
         }
@@ -1820,6 +2289,11 @@
         {
           "from": "pipeline:biology",
           "to": "psite:biology/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:code",
+          "to": "psite:code/judge",
           "kind": "calls_model"
         },
         {
@@ -1894,12 +2368,22 @@
         },
         {
           "from": "pipeline:text",
+          "to": "psite:text/text_document_type",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
           "to": "psite:text/text_embedded_modality",
           "kind": "calls_model"
         },
         {
           "from": "pipeline:text",
           "to": "psite:text/text_entities",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_entity_type",
           "kind": "calls_model"
         },
         {
@@ -1914,7 +2398,22 @@
         },
         {
           "from": "pipeline:text",
+          "to": "psite:text/text_grammar_tree",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_grammar_type_resolution",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
           "to": "psite:text/text_keywords",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_language",
           "kind": "calls_model"
         },
         {
@@ -1934,7 +2433,22 @@
         },
         {
           "from": "pipeline:text",
+          "to": "psite:text/text_paragraph_boundaries",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_relation_type_resolution",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
           "to": "psite:text/text_section_event",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_semantic_hook",
           "kind": "calls_model"
         },
         {
@@ -1949,17 +2463,17 @@
         },
         {
           "from": "pipeline:text",
+          "to": "psite:text/text_sentence_type",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
           "to": "psite:text/text_sentiment",
           "kind": "calls_model"
         },
         {
           "from": "pipeline:text",
           "to": "psite:text/text_topics",
-          "kind": "calls_model"
-        },
-        {
-          "from": "pipeline:text",
-          "to": "psite:text/text_yes_no_vote",
           "kind": "calls_model"
         },
         {

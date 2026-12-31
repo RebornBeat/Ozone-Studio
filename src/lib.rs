@@ -698,7 +698,8 @@ impl OzoneRuntime {
                     std::collections::HashSet::new();
                 if let Ok(Some(root)) = zsei.get_container(JURISDICTION_ROOT_ID).await {
                     for child_id in &root.global_state.child_ids {
-                        if let Ok(Some(child)) = zsei.get_container(*child_id).await {
+                        // the root also holds the decisions: only a rule set registers a scope
+                        if let Some(child) = zsei.get_container(*child_id).await.ok().flatten().filter(|c| c.local_state.metadata.container_type == ContainerType::JurisdictionRuleSet) {
                             for kw in &child.local_state.context.keywords {
                                 already_registered.insert(kw.clone());
                             }
@@ -859,7 +860,7 @@ impl OzoneRuntime {
                     if let Ok(Some(root)) = zsei.get_container(JURISDICTION_ROOT_ID).await {
                         for child_id in &root.global_state.child_ids {
                             let child = match zsei.get_container(*child_id).await {
-                                Ok(Some(c)) => c,
+                                Ok(Some(c)) if c.local_state.metadata.container_type == crate::types::container::ContainerType::JurisdictionRuleSet => c,
                                 _ => continue,
                             };
                             let kws: Vec<String> = child
@@ -952,7 +953,7 @@ impl OzoneRuntime {
                 let mut scope_to_id: std::collections::HashMap<String, ContainerID> =
                     std::collections::HashMap::new();
                 for child_id in &root.global_state.child_ids {
-                    if let Ok(Some(child)) = zsei.get_container(*child_id).await {
+                    if let Some(child) = zsei.get_container(*child_id).await.ok().flatten().filter(|c| c.local_state.metadata.container_type == crate::types::container::ContainerType::JurisdictionRuleSet) {
                         if let Some(kw) = child.local_state.context.keywords.first() {
                             // CANONICAL resolution (found live 2026-09-20): the
                             // tree holds historical duplicate scope containers
@@ -1248,6 +1249,7 @@ impl OzoneRuntime {
                 refinement_config.clone(),
                 available_models.clone(),
                 meta_fallback.clone(),
+                runtime.read().await.task_manager.clone(),
             )));
 
             // SYSTEM CALL GRAPHS (2026-11-11): the walk / loops / routes call graphs become graph containers at boot (idempotent: existing
@@ -1335,6 +1337,9 @@ impl OzoneRuntime {
             // finding, a task transition, a new experience, a methodology gap) wakes the I-Loop, the
             // methodology meta-loop, the assistant and the AMT loop — they are event-driven, not timers.
             crate::orchestrator::ripple_class::spawn_meta_ripple_dispatcher();
+
+            // CALL REVIEW (2026-12-31): an in-process tool call whose content no review has covered is reviewed like `/mcp/call`, before any loop or walk can make one
+            crate::mcp::install_call_review(crate::grpc::in_process_call_review(runtime.clone()));
 
             // POST-CALL HOOK (2026-11-04): the orchestrator's in-process MCP calls (provider steps, tool routing, actors) now leave the same trail as
             // `/mcp/call`: the S13 `tool_calls.jsonl` capture row (success AND failure) and the persisted `graph` block with `called_from` provenance.
@@ -1469,6 +1474,7 @@ impl OzoneRuntime {
                 }
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    let mut last_fp: Option<String> = None;
                     loop {
                         let (rules, source) =
                             crate::orchestrator::jurisdiction::load_rules_from_store(&sg_store, sg_region.as_deref()).await;
@@ -1476,6 +1482,12 @@ impl OzoneRuntime {
                             tracing::warn!("step gate: no jurisdiction rules loaded from the store — the compiled Global set stays installed");
                         } else {
                             tracing::info!("step gate: installed with {} rules (source {})", rules.len(), source);
+                            // a law of this instance changed while it runs: the meta loops and the consciousness are told (2026-12-31)
+                            let fp = crate::orchestrator::jurisdiction::policy::rules_fingerprint(&rules);
+                            if last_fp.as_ref().map_or(false, |l| *l != fp) {
+                                crate::orchestrator::ripple_class::emit_finding("LegalChange");
+                            }
+                            last_fp = Some(fp);
                             // Same snapshot gates in-process MCP calls (mcp::call_global).
                             crate::mcp::set_call_gate(Some(crate::orchestrator::jurisdiction::build_step_gate(rules.clone())));
                             crate::orchestrator::jurisdiction::install_step_gate(rules);
@@ -1499,13 +1511,14 @@ impl OzoneRuntime {
             {
                 let aw_task_manager = runtime.read().await.task_manager.clone();
                 let aw_data_dir = runtime.read().await.config.general.data_dir.clone();
+                let aw_store = store_adapter.clone();
                 tokio::spawn(async move {
                     // BOOT CLEANUP: a meta/consciousness gate item belongs to a walk that lived
                     // in the previous process; that walk is gone and is not resumable. Cancel
                     // such items (loudly) instead of leaving phantom "awaiting" rows.
                     // jurisdiction_confirm items are operator-held reviews and stay.
                     for item in crate::orchestrator::awaiting::pending_actions(&aw_data_dir) {
-                        if item.kind != crate::orchestrator::awaiting::KIND_JURISDICTION_CONFIRM {
+                        if !crate::orchestrator::awaiting::waits_on_a_person(&item.kind) {
                             tracing::warn!(await_id = %item.await_id, kind = %item.kind, "boot: awaiting item's walk did not survive the restart — cancelled (resubmit the prompt)");
                             crate::orchestrator::awaiting::mark_cancelled(
                                 &aw_data_dir,
@@ -1517,8 +1530,14 @@ impl OzoneRuntime {
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                         let _woken = crate::orchestrator::meta_loop::drain_awaiting_once(&aw_data_dir);
+                        // a walk waiting inside a gate says so on its task (the window), before anything is surfaced beside it
+                        let _mirrored = crate::orchestrator::meta_loop::mirror_gate_waits_once(&aw_data_dir, &aw_task_manager).await;
                         // 2026-12-31: a jurisdiction hold is a real finding the meta loops and the assistant hear (once), with an order item when a person must clear it
                         let _surfaced = crate::orchestrator::meta_loop::surface_held_items_once(&aw_data_dir, &aw_task_manager).await;
+                        // every judged jurisdiction review becomes a node of the jurisdiction space, kept indefinitely (jurisdiction/decisions.rs)
+                        // and the consciousness reviews the new ones
+                        let graphed = crate::orchestrator::jurisdiction::decisions::graph_once(&*aw_store, &aw_data_dir).await;
+                        let _insight = crate::consciousness::review::review_jurisdiction_decisions(&aw_store, &graphed).await;
                         for item in crate::orchestrator::awaiting::take_resume_requests(&aw_data_dir) {
                             let tid = item.task_id.as_deref().and_then(|t| t.parse::<u64>().ok());
                             if let Some(tid) = tid {
@@ -1606,11 +1625,10 @@ impl OzoneRuntime {
                         let queued = {
                             let rt = executor_runtime.read().await;
                             let tm = rt.task_manager.read().await;
-                            tm.list_tasks(Some("queued"), None, 200, 0).await
+                            tm.list_tasks(Some("queued"), None, usize::MAX, 0).await
                         };
-                        let Some(task) = queued.into_iter().find(|t| {
-                            t.inputs.as_ref().and_then(|i| i.get("source")).and_then(|v| v.as_str()) != Some("amt-loop")
-                        }) else {
+                        // 2026-12-31: which queued tasks are prompts to run (never an operator's order item, a calendar record or a walk's own task): task::executor_may_run
+                        let Some(task) = queued.into_iter().find(crate::task::executor_may_run) else {
                             continue;
                         };
                         let Some(inputs) = task.inputs.as_ref() else {
@@ -1659,12 +1677,14 @@ impl OzoneRuntime {
                         // walk itself is Result-typed: an Err IS the failure
                         // outcome (recorded honestly, never unwrapped).
                         let (success, orch_task, err_text) = match outcome {
-                            Ok(o) => (o.success, o.task_id, None),
+                            Ok(o) => (o.success, o.task_id, o.error),
                             Err(e) => (false, None, Some(e.to_string())),
                         };
                         let rt = executor_runtime.read().await;
                         let tm = rt.task_manager.read().await;
-                        let _ = tm.complete_task(
+                        // 2026-12-31: `.await` was missing, so the record was never completed and the same to-do was walked again on every pass (one stress-test
+                        // item: 18 times). The queued record is done once its walk has run; the walk's own task carries the outcome (completed, paused, failed).
+                        if let Err(e) = tm.complete_task(
                             task_id,
                             Some(serde_json::json!({
                                 "executed_via": "auto-task-executor",
@@ -1673,7 +1693,11 @@ impl OzoneRuntime {
                                 "error": err_text,
                             })),
                             0,
-                        );
+                        )
+                        .await
+                        {
+                            tracing::warn!(task = task_id, error = %e, "task executor: the queued record could not be completed");
+                        }
                     }
                 });
             } else {

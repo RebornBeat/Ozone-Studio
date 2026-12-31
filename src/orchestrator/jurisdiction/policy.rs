@@ -848,6 +848,16 @@ fn luhn_ok(digits: &str) -> bool {
     sum % 10 == 0
 }
 
+/// Is this digit run the fraction or the whole part of a decimal number (`26.5564…`)? Then it is a measurement, never a card number. Live 2026-12-30/31: the 15 decimals of a
+/// code-complexity score passed Luhn and the layout test, and the one question holding them was held and re-asked about 380 times, with the whole cross-modal judge behind it.
+fn part_of_a_decimal(text: &str, start: usize, end: usize) -> bool {
+    let b = text.as_bytes();
+    let digit = |i: Option<usize>| i.and_then(|i| b.get(i)).map_or(false, |c| c.is_ascii_digit());
+    let fraction = start.checked_sub(1).and_then(|i| b.get(i)) == Some(&b'.') && digit(start.checked_sub(2));
+    let whole = b.get(end) == Some(&b'.') && digit(Some(end + 1));
+    fraction || whole
+}
+
 /// Deterministic personal-data SHAPE detector (email, phone, IBAN, card number with Luhn). Returns the KINDS found, never the values.
 pub fn detect_personal_data_shapes(text: &str, kinds: &[String]) -> Vec<String> {
     static EMAIL: OnceLock<regex::Regex> = OnceLock::new();
@@ -883,7 +893,7 @@ pub fn detect_personal_data_shapes(text: &str, kinds: &[String]) -> Vec<String> 
     if on("card_number") {
         let re =
             CARD.get_or_init(|| regex::Regex::new(r"\b(?:\d[ \-]?){13,19}\b").expect("card regex"));
-        if re.find_iter(text).any(|m| luhn_ok(m.as_str()) && card_layout_ok(m.as_str())) {
+        if re.find_iter(text).any(|m| luhn_ok(m.as_str()) && card_layout_ok(m.as_str()) && !part_of_a_decimal(text, m.start(), m.end())) {
             found.push("card_number".to_string());
         }
     }
@@ -1957,8 +1967,8 @@ mod tests {
     #[test]
     fn detector_finds_shapes_and_returns_kinds_not_values() {
         let kinds: Vec<String> = ["email", "phone", "iban", "card_number"].iter().map(|s| s.to_string()).collect();
-        // 2026-12-31: the public test card number is JOINED at run time. Written out in this file it was a card-shaped run in the source, which the gate held every time the
-        // code pipeline analysed this very file (live: 284 held attempts); the assertions are unchanged.
+        // 2026-12-31: the public test card number is JOINED at run time, so that this source file holds no card-shaped run when a pipeline analyses it. (It was changed on the
+        // belief that this file caused the repeated hold of 12-30; it did not: see `part_of_a_decimal`.)
         let found = detect_personal_data_shapes(&format!("mail me at a.b@example.org or +44 20 7946 0958; card {}", ["4111", "1111", "1111", "1111"].join(" ")), &kinds);
         assert!(found.contains(&"email".to_string()));
         assert!(found.contains(&"phone".to_string()));
@@ -2039,6 +2049,20 @@ mod tests {
         assert!(card_layout_ok(&["3782", "822463", "10005"].join(" ")), "Amex 4-6-5");
         assert!(card_layout_ok(&["5555", "5555", "5555", "4444"].join("-")));
         assert!(!card_layout_ok("1234 5678 9012 3456"), "no network prefix");
+    }
+
+    // 2026-12-31 (live): the decimals of a code metric pass Luhn and the layout test; a number inside a decimal is no card, a card beside punctuation still is
+    #[test]
+    fn the_digits_of_a_decimal_are_not_a_card_number() {
+        let kinds = vec!["card_number".to_string()];
+        let metric = "complexity_metrics: {\"maintainability_index\":26.556413650512695}";
+        assert!(luhn_ok("556413650512695") && card_layout_ok("556413650512695"), "that is why it was held");
+        assert!(detect_personal_data_shapes(metric, &kinds).is_empty());
+        let card = ["4111", "1111", "1111", "1111"].concat();
+        assert!(detect_personal_data_shapes(&format!("total {card}.75 units"), &kinds).is_empty());
+        for real in [format!("card: {card}."), format!("card no.{card}"), format!("({card})"), format!("ends. {card}")] {
+            assert_eq!(detect_personal_data_shapes(&real, &kinds), kinds, "{real}");
+        }
     }
 
     #[test]

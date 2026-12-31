@@ -145,6 +145,8 @@ fn is_infrastructure(t: &str) -> bool {
             | "PackageRoot"
             | "URLRoot"
             | "JurisdictionRoot"
+            // a judged decision is a record for review, never content for another walk's prompt
+            | "JurisdictionDecision"
     )
 }
 

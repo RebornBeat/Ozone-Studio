@@ -293,6 +293,20 @@ impl Default for TaskPriority {
     }
 }
 
+/// May the auto-executor (lib.rs) run this queued task as a walk? Only a task somebody submitted as a PROMPT. Not run (2026-12-31):
+/// - a task with no `source`: it is a walk's own record (running it would run the same request twice);
+/// - `amt-loop`: the record of work the AMT loop does itself; `assistant-followup`: resolved by the assistant itself;
+/// - `legal-attention`: an order item a PERSON has to clear (its text is addressed to the operator, it is not a request);
+/// - meetings and notes: calendar and note records whose `prompt` is only their title.
+pub fn executor_may_run(t: &TaskData) -> bool {
+    let input = |k: &str| t.inputs.as_ref().and_then(|i| i.get(k)).and_then(|v| v.as_str());
+    let Some(source) = input("source") else { return false };
+    t.status == "queued"
+        && !matches!(source, "amt-loop" | "assistant-followup" | "legal-attention" | "work-order")
+        && !matches!(t.kind.as_str(), "meeting" | "note")
+        && input("prompt").map_or(false, |p| !p.trim().is_empty())
+}
+
 /// TASK-LIFECYCLE RIPPLE (R5 top gap, fixed 2026-09-28 — operator
 /// architecture: the universal task order is ALIVE, so task state changes
 /// move the live graph like every other write). Zero graph coverage
@@ -933,6 +947,48 @@ impl TaskManager {
                 // TASK-LIFECYCLE RIPPLE (R5): creation moves the live graph.
         emit_task_ripple("created", task_id, workspace_id, project_id);
 Ok(task_id)
+    }
+
+    /// A walk starts work on its own task: queued -> running, out of the queue (2026-12-31). The walk's task is opened at INTAKE, before the first gate, so the
+    /// task window shows planning, gate waits, blocks and holds as what they are. Returns false when the task is not queued.
+    pub async fn begin_walk(&self, task_id: TaskID) -> bool {
+        let ok = {
+            let mut tasks = self.tasks.write().await;
+            match tasks.get_mut(&task_id) {
+                Some(t) if t.status == "queued" => {
+                    t.status = "running".to_string();
+                    t.started_at = Some(now());
+                    true
+                }
+                _ => false,
+            }
+        };
+        if ok {
+            {
+                let mut running = self.running.write().await;
+                if !running.contains(&task_id) {
+                    running.push(task_id);
+                }
+            }
+            self.remove_from_queue(task_id).await;
+            let _ = self.save_to_disk().await;
+        }
+        ok
+    }
+
+    /// The plan a walk resolved, recorded on the task it opened at intake (these fields used to be written when the task was created, at Stage 9).
+    pub async fn set_walk_plan(&self, task_id: TaskID, blueprint_id: Option<u64>, fields: HashMap<String, serde_json::Value>) {
+        {
+            let mut tasks = self.tasks.write().await;
+            let Some(t) = tasks.get_mut(&task_id) else { return };
+            t.blueprint_id = blueprint_id;
+            let mut inputs = t.inputs.take().unwrap_or_else(|| serde_json::json!({}));
+            if let Some(obj) = inputs.as_object_mut() {
+                obj.extend(fields);
+            }
+            t.inputs = Some(inputs);
+        }
+        let _ = self.save_to_disk().await;
     }
 
     /// Start the queue processor.
@@ -2739,6 +2795,49 @@ mod tests {
         assert_eq!(max, 5);
     }
 
+    // 2026-12-31: what the auto-executor may walk. An order item for a PERSON, a calendar record, another loop's record and a walk's own task are never run as prompts.
+    #[tokio::test]
+    async fn the_executor_runs_prompts_and_never_operator_items_or_walk_records() {
+        let mut config = TaskQueueConfig::default();
+        config.consciousness_enabled = false;
+        config.storage_path = format!("/tmp/test_tasks_exec_{}", std::process::id());
+        let manager = TaskManager::new(config, RefinementConfig { enabled: false, ..Default::default() }).unwrap();
+        let add = |fields: serde_json::Value| {
+            let inputs: HashMap<String, serde_json::Value> = serde_json::from_value(fields).unwrap();
+            manager.enqueue_task(None, inputs, 1, 1, None, None, TaskPriority::Normal)
+        };
+        for (fields, runs) in [
+            (serde_json::json!({"prompt": "do it", "source": "cli"}), true),
+            (serde_json::json!({"prompt": "Jurisdiction hold ...", "source": "legal-attention", "kind": "todo"}), false),
+            (serde_json::json!({"prompt": "AMT re-expansion", "source": "amt-loop"}), false),
+            (serde_json::json!({"prompt": "Resolve overdue item", "source": "assistant-followup"}), false),
+            (serde_json::json!({"prompt": "Stand-up", "source": "gcal", "kind": "meeting"}), false),
+            (serde_json::json!({"prompt": "a walk's own task"}), false),
+            (serde_json::json!({"source": "cli", "name": "no prompt"}), false),
+        ] {
+            let id = add(fields.clone()).await.unwrap();
+            assert_eq!(executor_may_run(&manager.get_task(id).await.unwrap()), runs, "{fields}");
+        }
+    }
+
+    // 2026-12-31: a walk's task exists from intake; it is running while the walk plans, and the plan is added to it.
+    #[tokio::test]
+    async fn a_walk_task_runs_from_intake_and_receives_its_plan() {
+        let mut config = TaskQueueConfig::default();
+        config.consciousness_enabled = false;
+        config.storage_path = format!("/tmp/test_tasks_intake_{}", std::process::id());
+        let manager = TaskManager::new(config, RefinementConfig { enabled: false, ..Default::default() }).unwrap();
+        let inputs = HashMap::from([("prompt".to_string(), serde_json::json!("p"))]);
+        let id = manager.enqueue_task(None, inputs, 1, 1, None, None, TaskPriority::Normal).await.unwrap();
+        assert!(manager.begin_walk(id).await);
+        assert!(!manager.begin_walk(id).await, "only a queued task begins");
+        assert_eq!(manager.active_count().await, 1);
+        manager.set_walk_plan(id, Some(7), HashMap::from([("blueprint_id".to_string(), serde_json::json!(7))])).await;
+        let t = manager.get_task(id).await.unwrap();
+        assert_eq!((t.status.as_str(), t.blueprint_id), ("running", Some(7)));
+        assert_eq!(t.inputs.unwrap()["prompt"], "p", "the request stays on the task");
+    }
+
     #[tokio::test]
     async fn test_enqueue_and_complete() {
         let mut config = TaskQueueConfig::default();
@@ -2919,5 +3018,5 @@ fn awaiting_kind(await_id: &str) -> Option<String> {
 }
 
 fn awaiting_resolver(await_id: &str) -> Option<&'static str> {
-    awaiting_kind(await_id).map(|k| if k == crate::orchestrator::awaiting::KIND_JURISDICTION_CONFIRM { "human" } else { "meta" })
+    awaiting_kind(await_id).map(|k| if crate::orchestrator::awaiting::waits_on_a_person(&k) { "human" } else { "meta" })
 }

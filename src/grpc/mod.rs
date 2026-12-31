@@ -1625,14 +1625,17 @@ async fn execute_pipeline_inner(
             });
         }
         // G2: the call gate above is Block-only; the full review (Warn / Log / RequireConfirmation) runs here as /mcp/call does.
+        // the project / workspace / task the dispatch names (2026-12-31: it was reviewed with none, so a project's own scopes never applied here)
+        let named = |key: &str| ["/context", "/data", "/data/action"].iter().find_map(|at| req.input.pointer(&format!("{at}/{key}"))).cloned().unwrap_or(serde_json::Value::Null);
+        let call_ctx = serde_json::json!({ "project_id": named("project_id"), "workspace_id": named("workspace_id"), "task_id": named("task_id") });
         let review = jurisdiction_review_for_call(
-            &runtime,
+            &CallReviewer::from_runtime(&runtime),
             &format!("pipeline-{}", req.pipeline_id),
             "pipeline-execute",
             &req.input,
             "external pipeline dispatch — no project standing context (not a chat request)",
             "pipeline-execute-review",
-            None,
+            Some(&call_ctx),
         )
         .await;
         if review.awaiting {
@@ -1649,12 +1652,7 @@ async fn execute_pipeline_inner(
             });
         }
         if review.blocked {
-            let reason = review
-                .confirmations
-                .iter()
-                .find(|(_, r)| r.decision == "Decline")
-                .map(|(rule, r)| format!("confirmation review declined for \"{}\": {}", rule.condition, r.reasoning))
-                .unwrap_or_else(|| "a Block-action jurisdiction rule matched".to_string());
+            let reason = review.block_reason.clone().unwrap_or_else(|| "a jurisdiction review restricted this call".to_string());
             return Json(PipelineResponse {
                 success: false,
                 task_id: Some(0),
@@ -2177,7 +2175,7 @@ async fn get_jurisdiction_policy(State(state): State<Arc<AppState>>) -> Json<ser
         .into_iter()
         .filter(|i| {
             i.status == crate::orchestrator::awaiting::STATUS_AWAITING
-                && matches!(i.kind.as_str(), policy::KIND_OUTBOUND_TRANSFER | policy::KIND_AGREEMENT | "jurisdiction_unknown_region")
+                && matches!(i.kind.as_str(), policy::KIND_OUTBOUND_TRANSFER | policy::KIND_AGREEMENT | "jurisdiction_unknown_region" | crate::orchestrator::awaiting::KIND_LAW_CHANGE)
         })
         .collect();
     Json(serde_json::json!({
@@ -2283,6 +2281,27 @@ async fn post_jurisdiction_outbound_approve(Json(body): Json<serde_json::Value>)
         }
         Err(e) => jx_err(e),
     }
+}
+
+/// POST /jurisdiction/law_change {await_id, applied, by} — the operator closes a law-change proposal: applied (they edited the rule file) or dismissed. Edits no law itself.
+async fn post_jurisdiction_law_change(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    use crate::orchestrator::{awaiting, jurisdiction::policy};
+    let (Some(id), Some(applied)) = (body.get("await_id").and_then(|v| v.as_str()), body.get("applied").and_then(|v| v.as_bool())) else {
+        return jx_err("body needs `await_id` and `applied` (true | false)");
+    };
+    let dd = policy::data_dir();
+    let Some(item) = awaiting::get(&dd, id).filter(|i| i.kind == awaiting::KIND_LAW_CHANGE && i.status == awaiting::STATUS_AWAITING) else {
+        return jx_err("no open law-change proposal has this id");
+    };
+    let by = jx_by(&body);
+    policy::record_decision("law_change", &item.subject, None, &policy::load_policy(), "", if applied { "applied" } else { "dismissed" }, &[], &format!("by {by}"));
+    if applied {
+        awaiting::mark_resolved(&dd, id, "applied by operator");
+        crate::orchestrator::jurisdiction::notify_rules_changed();
+    } else {
+        awaiting::mark_cancelled(&dd, id, "dismissed by operator");
+    }
+    Json(serde_json::json!({ "success": true }))
 }
 
 /// POST /jurisdiction/erasure/plan {needle} — READ-ONLY: which data-dir files hold the needle (counts only, never the text).
@@ -2486,7 +2505,7 @@ async fn get_jurisdiction_held(axum::extract::Query(q): axum::extract::Query<std
         .into_iter()
         .filter(|i| {
             i.status == crate::orchestrator::awaiting::STATUS_AWAITING
-                && matches!(i.kind.as_str(), policy::KIND_OUTBOUND_TRANSFER | policy::KIND_AGREEMENT | "jurisdiction_unknown_region")
+                && matches!(i.kind.as_str(), policy::KIND_OUTBOUND_TRANSFER | policy::KIND_AGREEMENT | "jurisdiction_unknown_region" | crate::orchestrator::awaiting::KIND_LAW_CHANGE)
         })
         .map(|i| {
             serde_json::json!({
@@ -2871,11 +2890,11 @@ fn read_awaiting_items(data_dir: &str) -> Vec<serde_json::Value> {
     aw::pending_actions(data_dir)
         .into_iter()
         .map(|i| {
-            let resolver = if i.kind == aw::KIND_JURISDICTION_CONFIRM { "human" } else { "meta" };
+            let resolver = if aw::waits_on_a_person(&i.kind) { "human" } else { "meta" };
             let stage = match i.kind.as_str() {
                 k if k == aw::KIND_CONSCIOUSNESS_GATE => "consciousness_gate",
                 k if k == aw::KIND_META_GATE => "meta_gate",
-                k if k == aw::KIND_JURISDICTION_CONFIRM => "jurisdiction",
+                k if aw::waits_on_a_person(k) => "jurisdiction",
                 other => other,
             };
             let task_id = i
@@ -6472,6 +6491,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/jurisdiction/decisions", get(get_jurisdiction_decisions))
         .route("/jurisdiction/outbound/check", post(post_jurisdiction_outbound_check))
         .route("/jurisdiction/outbound/approve", post(post_jurisdiction_outbound_approve))
+        .route("/jurisdiction/law_change", post(post_jurisdiction_law_change))
         .route("/jurisdiction/erasure/plan", post(post_jurisdiction_erasure_plan))
         .route("/jurisdiction/erasure/apply", post(post_jurisdiction_erasure_apply))
         .route("/capability/gaps", get(get_capability_gaps))
@@ -8433,8 +8453,78 @@ fn review_cache_put(key: &str) {
     }
 }
 
+/// Everything a call-level review needs, taken from the runtime at once, so a review that waits for a model (or for a judgement) never holds the runtime's lock.
+struct CallReviewer {
+    executor: Arc<dyn crate::orchestrator::PipelineExecutor>,
+    orchestrator: crate::orchestrator::PromptOrchestrator,
+    tasks: Arc<tokio::sync::RwLock<crate::task::TaskManager>>,
+    region: Option<String>,
+    data_dir: String,
+}
+
+impl CallReviewer {
+    fn from_runtime(runtime: &crate::OzoneRuntime) -> Self {
+        let base_executor_adapter = Arc::new(crate::orchestrator::RegistryExecutorAdapter {
+            registry: runtime.pipeline_registry.clone(),
+        });
+        let executor_adapter: Arc<dyn crate::orchestrator::PipelineExecutor> =
+            Arc::new(crate::orchestrator::decision_review::DecisionReviewExecutor {
+                inner: base_executor_adapter,
+                available_models: runtime.config.models.available_models.clone(),
+                fallback_order: runtime.config.models.fallback.order.clone(),
+                fallback_free_only: runtime.config.models.fallback.free_only,
+                data_dir: runtime.config.general.data_dir.clone(),
+            });
+        // Call-index coverage: the call-level jurisdiction review is a model call too.
+        let executor: Arc<dyn crate::orchestrator::PipelineExecutor> =
+            Arc::new(crate::orchestrator::instrumented::InstrumentedExecutor::new(executor_adapter));
+        let zsei_adapter = Arc::new(crate::orchestrator::ZseiStoreAdapter {
+            zsei: runtime.zsei.clone(),
+        });
+        let orchestrator = crate::orchestrator::PromptOrchestrator::new(
+            executor.clone(),
+            zsei_adapter,
+            runtime.task_manager.clone(),
+            Arc::new(tokio::sync::RwLock::new(None)),
+            runtime.config.models.context_length as u32,
+            runtime.config.jurisdiction.clone(),
+            runtime.config.general.data_dir.clone(),
+        );
+        let region = if runtime.config.jurisdiction.enabled {
+            runtime.config.jurisdiction.instance_region.clone()
+        } else {
+            None
+        };
+        CallReviewer { executor, orchestrator, tasks: runtime.task_manager.clone(), region, data_dir: runtime.config.general.data_dir.clone() }
+    }
+}
+
+/// THE CONTENT REVIEW OF AN IN-PROCESS CALL (2026-12-31; operator: every call is reviewed or ensured). `mcp::call_global` (tool steps inside a walk, approved proposals, the
+/// sensor tick) asks this for any content no review has covered. A call that belongs to a task WAITS for its judgement, as the walk's own gates do; one without a task gets the
+/// hold back and may retry.
+pub(crate) fn in_process_call_review(runtime: Arc<tokio::sync::RwLock<crate::OzoneRuntime>>) -> crate::mcp::CallReview {
+    Arc::new(move |tool: String, agent: String, input: serde_json::Value, ctx: Option<serde_json::Value>| {
+        let runtime = runtime.clone();
+        Box::pin(async move {
+            let reviewer = { CallReviewer::from_runtime(&*runtime.read().await) }; // the guard is dropped before the review
+            let jr = jurisdiction_review_for_call(&reviewer, &tool, &agent, &input, "tool call made inside the host (a walk's step, or an approved action)", "mcp-global-review", ctx.as_ref()).await;
+            if jr.blocked {
+                return Err(format!("blocked by the jurisdiction gate: {}", jr.block_reason.unwrap_or_else(|| "a jurisdiction review restricted this call".to_string())));
+            }
+            if jr.awaiting {
+                return Err(format!(
+                    "{} the jurisdiction review of this call is awaiting a judgment (review {}); the call was not made",
+                    crate::orchestrator::jurisdiction::policy::AWAITING_PREFIX,
+                    jr.pending_reviews.join(",")
+                ));
+            }
+            Ok(())
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>
+    })
+}
+
 async fn jurisdiction_review_for_call(
-    runtime: &crate::OzoneRuntime,
+    reviewer: &CallReviewer,
     tool: &str,
     agent: &str,
     input: &serde_json::Value,
@@ -8449,40 +8539,28 @@ async fn jurisdiction_review_for_call(
         let v = c.get(key).or_else(|| c.get("origin").and_then(|o| o.get(key)))?;
         v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
     };
-    let call_project_id = ctx_id("project_id");
+    let mut call_project_id = ctx_id("project_id");
+    let mut call_workspace_id = ctx_id("workspace_id");
     let call_task_id = ctx_id("task_id");
-    let base_executor_adapter = Arc::new(crate::orchestrator::RegistryExecutorAdapter {
-        registry: runtime.pipeline_registry.clone(),
-    });
-    let executor_adapter: Arc<dyn crate::orchestrator::PipelineExecutor> =
-        Arc::new(crate::orchestrator::decision_review::DecisionReviewExecutor {
-            inner: base_executor_adapter,
-            available_models: runtime.config.models.available_models.clone(),
-            fallback_order: runtime.config.models.fallback.order.clone(),
-            fallback_free_only: runtime.config.models.fallback.free_only,
-            data_dir: runtime.config.general.data_dir.clone(),
-        });
-    // Call-index coverage: the call-level jurisdiction review is a model call too.
-    let executor_adapter: Arc<dyn crate::orchestrator::PipelineExecutor> =
-        Arc::new(crate::orchestrator::instrumented::InstrumentedExecutor::new(executor_adapter));
-    let zsei_adapter = Arc::new(crate::orchestrator::ZseiStoreAdapter {
-        zsei: runtime.zsei.clone(),
-    });
-    let orchestrator = crate::orchestrator::PromptOrchestrator::new(
-        executor_adapter.clone(),
-        zsei_adapter,
-        runtime.task_manager.clone(),
-        Arc::new(tokio::sync::RwLock::new(None)),
-        runtime.config.models.context_length as u32,
-        runtime.config.jurisdiction.clone(),
-        runtime.config.general.data_dir.clone(),
-    );
-    let region = if runtime.config.jurisdiction.enabled {
-        runtime.config.jurisdiction.instance_region.clone()
+    // a walk's step names its task only: the project and workspace are the task's
+    if let (Some(t), None) = (call_task_id, call_project_id.or(call_workspace_id)) {
+        if let Some(task) = reviewer.tasks.read().await.get_task(t).await {
+            call_project_id = task.project_id;
+            call_workspace_id = task.workspace_id;
+        }
+    }
+    // the target a tool call names (the reverse-engineering tools): its optional tags are hooks for this review, like a project's
+    let target_id = input.get("target_container_id").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
+    let entities = [call_project_id, call_workspace_id, target_id];
+    let region = reviewer.region.clone();
+    let rules = reviewer.orchestrator.load_jurisdiction_rules_for_request(region.as_deref(), &entities).await.0;
+    let bases = reviewer.orchestrator.jurisdiction_hooks(&entities).await.1;
+    let context_note = if bases.is_empty() {
+        context_note.to_string()
     } else {
-        None
+        format!("{context_note}\nDECLARED LEGAL BASIS (a claim recorded on the project or target, not law and not verified): {}", bases.join(" | "))
     };
-    let rules = orchestrator.load_jurisdiction_rules_for_request(region.as_deref(), call_project_id).await.0;
+    let context_note = context_note.as_str();
     let review_input = redact_binary_for_review(input);
     let haystack = format!("{} {} {}", tool, agent, serde_json::to_string(&review_input).unwrap_or_default()).to_lowercase();
     let mut jr = crate::orchestrator::jurisdiction::JurisdictionGateResult {
@@ -8500,15 +8578,14 @@ async fn jurisdiction_review_for_call(
     // change alters the fingerprint, so the cache cannot outlive the law it was judged against. In-memory only; a restart re-reviews.
     let cache_key = {
         let fp = crate::orchestrator::jurisdiction::policy::rules_fingerprint(&rules);
-        blake3::hash(format!("{}|{}|{}|{}", tool, entry, fp, haystack).as_bytes()).to_hex().to_string()
+        blake3::hash(format!("{}|{}|{}|{}|{}", tool, entry, fp, haystack, context_note).as_bytes()).to_hex().to_string()
     };
     if review_cache_hit(&cache_key) {
         return jr;
     }
     if call_is_jurisdictional_action(tool, entry) {
-        let data_dir = runtime.config.general.data_dir.clone();
         crate::orchestrator::jurisdiction::resolve_jurisdiction_review(
-            &executor_adapter,
+            &reviewer.executor,
             &rules,
             &candidates,
             &format!("call: {} by {} ({})", tool, agent, context_note),
@@ -8517,11 +8594,16 @@ async fn jurisdiction_review_for_call(
             0,
             &mut jr,
             entry,
-            false,
-            &data_dir,
+            entry == "mcp-global-review" && call_task_id.is_some(), // a step inside a walk waits for its judgement; an HTTP caller gets the hold back and retries
+            &reviewer.data_dir,
             call_task_id,
         )
         .await;
+        if jr.blocked {
+            // under the text the call gate looks up, so the SAME call is refused again today without a new review
+            let text = crate::orchestrator::jurisdiction::call_replay_text(tool, &serde_json::to_string(input).unwrap_or_default());
+            crate::orchestrator::jurisdiction::remember_block(&text, jr.block_reason.as_deref().unwrap_or("restricted by a jurisdiction review"));
+        }
     }
     if !jr.blocked && !jr.awaiting && jr.pending_reviews.is_empty() && jr.warnings.is_empty() && jr.confirmations.is_empty() {
         review_cache_put(&cache_key);
@@ -8550,10 +8632,10 @@ async fn jurisdiction_review_for_call(
         &crate::orchestrator::jurisdiction::policy::rules_fingerprint(&rules),
         call_outcome,
         &matched,
-        "call-level review (Block / Warn / Log / RequireConfirmation) — same path as /mcp/call and /orchestrate",
+        &format!("call-level review cited=[{}]", jr.cited_labels().join(", ")),
     );
-    // The meta and the consciousness watch TASKS first: a Block inside a walk fails its task and the task-failure actor reports it, so nothing is added for that
-    // case (no doubling). A Block on a call that names NO task (an agent, a loop, an outside caller) has no task to fail, so it is one finding on its own.
+    // The meta and the consciousness watch TASKS first: a Block of a walk's step PAUSES the walk's task with the reason (a Task ripple), so nothing is added for that
+    // case (no doubling). A Block on a call that names NO task (an agent, a loop, an outside caller) has no task to stop, so it is one finding on its own.
     if jr.blocked && call_task_id.is_none() {
         crate::orchestrator::ripple_class::emit_finding("JurisdictionBlock");
     }
@@ -8661,7 +8743,7 @@ async fn mcp_call(
         crate::orchestrator::jurisdiction::JurisdictionGateResult::default()
     } else {
         jurisdiction_review_for_call(
-            &runtime,
+            &CallReviewer::from_runtime(&runtime),
             &call_tool,
             &call_agent,
             &call_input,
@@ -8686,12 +8768,7 @@ async fn mcp_call(
         }));
     }
     if jurisdiction_result.blocked {
-        let reason = jurisdiction_result
-            .confirmations
-            .iter()
-            .find(|(_, r)| r.decision == "Decline")
-            .map(|(rule, r)| format!("confirmation review declined for \"{}\": {}", rule.condition, r.reasoning))
-            .unwrap_or_else(|| "a Block-action jurisdiction rule matched".to_string());
+        let reason = jurisdiction_result.block_reason.clone().unwrap_or_else(|| "a jurisdiction review restricted this call".to_string());
         return Json(serde_json::json!({
             "success": false,
             "output": null,
@@ -8765,44 +8842,19 @@ async fn mcp_call(
         let (project_container_id, cited_scope_container_ids, review_summary, unscoped) = {
             use crate::orchestrator::StoreAccess;
             let adapter = crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() };
-            let project_container_id = match call_proj {
+            // the project the review itself used: named on the call, or under its `origin` (2026-12-31: the edge looked only at the top level, so such a call was judged
+            // against its project's scopes and not linked to it)
+            let named_project = call_proj.or_else(|| {
+                let v = call_ctx_json.as_ref()?.get("origin")?.get("project_id")?;
+                v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+            });
+            let project_container_id = match named_project {
                 Some(p) if matches!(adapter.get_container(p).await, Ok(Some(_))) => Some(p),
                 _ => None,
             };
-            let mut labels: Vec<String> = jurisdiction_result
-                .matched
-                .iter()
-                .map(|(r, _)| crate::orchestrator::jurisdiction::scope_label(r))
-                .chain(jurisdiction_result.confirmations.iter().map(|(r, _)| crate::orchestrator::jurisdiction::scope_label(r)))
-                .collect();
-            labels.sort();
-            labels.dedup();
-            let mut ids: Vec<u64> = Vec::new();
-            // the rule-set containers of a scope change rarely, so the label -> ids lookup is cached for 10 minutes (every MCP call passes here; it must not hit the store each time)
-            static SCOPE_IDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<u64>)>>> = std::sync::OnceLock::new();
-            let scope_cache = SCOPE_IDS.get_or_init(Default::default);
-            for l in &labels {
-                // `national:do` / `local:us-ca` -> the scope code the rule-set container is keyed by; `global` stays
-                let code = l.rsplit(':').next().unwrap_or(l).to_string();
-                let cached = scope_cache.lock().ok().and_then(|m| m.get(&code).filter(|(t, _)| t.elapsed().as_secs() < 600).map(|(_, v)| v.clone()));
-                let found: Vec<u64> = match cached {
-                    Some(v) => v,
-                    None => match adapter.search_by_keywords(&[code.clone()], Some("JurisdictionRuleSet")).await {
-                        Ok(f) => {
-                            if let Ok(mut m) = scope_cache.lock() {
-                                m.insert(code.clone(), (std::time::Instant::now(), f.clone()));
-                            }
-                            f
-                        }
-                        Err(_) => Vec::new(),
-                    },
-                };
-                for id in found {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
+            // the laws the review CITED (2026-12-31: these were the keyword candidates it was offered, which is retrieval, not the law applied)
+            let labels = jurisdiction_result.cited_scopes();
+            let ids = crate::orchestrator::jurisdiction::rule_set_ids_for_scopes(&adapter, &labels).await;
             let outcome = if jurisdiction_result.blocked {
                 "blocked"
             } else if jurisdiction_result.awaiting || !jurisdiction_result.pending_reviews.is_empty() {
@@ -8818,7 +8870,8 @@ async fn mcp_call(
                 "rules_loaded": jurisdiction_result.rules_loaded,
                 "rules_source": jurisdiction_result.rules_source,
                 "scopes": labels,
-                "matched_conditions": jurisdiction_result.matched.iter().map(|(r, _)| r.condition.clone()).collect::<Vec<_>>(),
+                "cited_laws": jurisdiction_result.cited_labels(),
+                "candidate_conditions": jurisdiction_result.matched.iter().map(|(r, _)| r.condition.clone()).collect::<Vec<_>>(),
                 "warning_count": jurisdiction_result.warnings.len(),
             });
             let unscoped = from.task_id.is_none() && call_proj.is_none() && call_ws.is_none();
@@ -9710,7 +9763,7 @@ mod review_input_redaction_tests {
 
     #[test]
     fn large_base64_becomes_a_marker_with_size_and_hash_and_is_stable() {
-        let big = "QUJD".repeat(5000); // 20 000 base64 characters
+        let big = "AP8A".repeat(5000); // 20 000 base64 characters of bytes that are no text (00 FF 00)
         let v = json!({ "image_base64": big, "subject": "left_warm.png", "nested": { "also": big } });
         let r = redact_binary_for_review(&v);
         let m = r["image_base64"].as_str().unwrap();
@@ -9719,6 +9772,14 @@ mod review_input_redaction_tests {
         assert!(r["nested"]["also"].as_str().unwrap().contains("blake3"), "nested payloads are covered");
         assert_eq!(redact_binary_for_review(&v), r, "deterministic, so the verdict cache can hit");
         assert_ne!(redact_binary_for_review(&json!({ "b": "ZZZZ".repeat(5000) })), redact_binary_for_review(&json!({ "b": big })), "different bytes, different marker");
+    }
+
+    // 2026-12-17 behaviour (call-site row 19), tested since 2026-12-31: encoding a script does not hide it from the review
+    #[test]
+    fn base64_that_decodes_to_text_is_shown_to_the_reviewer() {
+        let r = redact_binary_for_review(&json!({ "script": "QUJD".repeat(5000) }));
+        let shown = r["script"].as_str().unwrap();
+        assert!(shown.contains("decodes to TEXT") && shown.ends_with(&"ABC".repeat(5000)), "the whole decoded text is shown");
     }
 
     #[test]

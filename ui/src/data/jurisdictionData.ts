@@ -182,7 +182,8 @@ async function fetchGraph(): Promise<JurisdictionGraph> {
 
   return {
     scopes,
-    nonRuleSetChildCount: children.length - ruleSets.length,
+    // the judged decisions live under the same root and are not placeholders
+    nonRuleSetChildCount: children.filter((x) => x.c?.local_state?.metadata?.container_type !== "JurisdictionDecision").length - ruleSets.length,
     totalRelationCount,
     danglingRelationCount,
   };

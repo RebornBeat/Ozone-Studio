@@ -294,6 +294,23 @@ pub fn record_review(
     captured_as: Option<&str>,
     support_urls: &[String],
 ) -> Result<Value, String> {
+    record_review_with(data_dir, scope, key, result, by, note, graph_container_id, captured_as, support_urls, &Value::Null)
+}
+
+/// `record_review` plus the fields a check made by the meta adds (`law_check`: its task, its walk, the file holding the captured text). The review's own fields win.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_review_with(
+    data_dir: &str,
+    scope: &str,
+    key: &str,
+    result: &str,
+    by: &str,
+    note: &str,
+    graph_container_id: Option<u64>,
+    captured_as: Option<&str>,
+    support_urls: &[String],
+    extra: &Value,
+) -> Result<Value, String> {
     if scope.trim().is_empty() || key.trim().is_empty() {
         return Err("a review record needs `scope` and `key` (as listed in the queue)".into());
     }
@@ -322,6 +339,11 @@ pub fn record_review(
     }
     if !support_urls.is_empty() {
         row["support_urls"] = json!(support_urls);
+    }
+    for (k, v) in extra.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()) {
+        if row.get(k).is_none() {
+            row[k.as_str()] = v.clone();
+        }
     }
     crate::durable_write::append(Path::new(data_dir).join(LOG_FILE), row.to_string());
     Ok(row)

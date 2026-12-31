@@ -8199,3 +8199,13 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **Decisions:** C2 build the seven; C6 `semantic_role` stays dropped; C7 no pair-list action (both left to me by the operator; reasons in `FIX_PLAN_AND_CODE_MODIFICATIONS_2026-12-30.md`, `HOOKS_RS_RETIREMENT_REVIEW_2026-12-30.md`, the final review).
 - **Found:** a cargo trap (a scratch copy shares the real tree's unit hash, so a check reported "Fresh" and compiled nothing; a check counts only with `Dirty` and `Checking` in its log); the judged pass of math, chemistry and dna would never have been queued (the new graph's id is nested under `result`); the enrichment worker had no pause; nine live-only pipeline binaries are leftovers of pipelines removed on 11-26 (`cd89ee63`).
 - **Open for the operator:** the host build (the cap), C4 step 4 (resolve the per-crate placeholders: a table of placeholder type to target modality, or a judge), the restart (theirs), push (7 commits ahead of origin plus these), the first-run watch list (plan R5), C11 (`cargo check --tests` for the 60 crates and then the tests).
+
+## Jurisdiction space finalized (2026-12-31, cc) — BUILT and tested; not live until the host is rebuilt and restarted
+Design and what is not built: docs/JURISDICTION_SETUP.md, "How it works (finalized 2026-12-31)". What changed and why: docs/META_HEARS_AND_JURISDICTION_REVIEW_2026-12-31.md section 7.
+- Decisions are graph nodes under `/Jurisdiction`, kept indefinitely (`jurisdiction/decisions.rs`).
+- The meta keeps the laws current through ordinary tasks; a changed law is a proposal, never an automatic edit (`jurisdiction/law_check.rs`, call site #96).
+- The consciousness reviews the decisions; it decides nothing.
+- A walk has its task from intake; a hold pauses it, a no re-plans it, a blocked walk fails its task with the reason.
+- To verify after the restart: `tools/health_probe.py` → `jurisdiction_and_meta.decisions` (rows, graphed) and `legal_review.checks_by_result`; then the four walks J-T1 to J-T4.
+
+- Host suite run whole for the first time: 486 of 486 pass; host and UI type checks clean. The I-Loop is unchanged: it is the self-question bank tied to identity, not a judge or a legal reviewer.

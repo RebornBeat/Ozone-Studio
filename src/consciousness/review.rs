@@ -448,7 +448,36 @@ pub async fn run_review_pass(
         }
     }
 
+    // --- Finding class 6 (2026-12-31): the jurisdiction decisions of the last day ---
+    let since = chrono::Utc::now().timestamp_millis() - (RECENT_WINDOW_SECS as i64) * 1000;
+    created.extend(review_jurisdiction_decisions(&store, &crate::orchestrator::jurisdiction::decisions::read_since(data_dir, since)).await);
+
     created
+}
+
+/// The consciousness REVIEWS the jurisdiction decisions; it decides nothing (the judge is call site #35, and the I-Loop, the self-question bank tied to identity, has no part in
+/// it). Every decision that restricted or that the operator took is cited with its laws and its node id; the allowed ones are counted. None that needs a look = no insight.
+/// Runs on the decisions that just became nodes (the awaiting loop in lib.rs) and, for the last day, in the review pass above.
+pub(crate) async fn review_jurisdiction_decisions(store: &Arc<dyn StoreAccess>, decisions: &[serde_json::Value]) -> Option<u64> {
+    let to_review: Vec<String> = decisions
+        .iter()
+        .filter(|d| !matches!(d["verdict"].as_str(), Some("Allow") | Some("Proceed")) || d["decided_by"].as_str() == Some("operator"))
+        .map(|d| {
+            let g = |k: &str| d[k].as_str().unwrap_or("?");
+            let laws = crate::orchestrator::jurisdiction::decisions::cited_labels(d).join(", ");
+            format!("{} {} at {}, decided by the {}, laws cited: {}", g("id"), g("verdict"), g("review_kind"), g("decided_by"), if laws.is_empty() { "none".to_string() } else { laws })
+        })
+        .collect();
+    if to_review.is_empty() {
+        return None;
+    }
+    let content = format!(
+        "{} jurisdiction decision(s) restricted something or were taken by the operator, out of {} judged. Detail:\n- {}",
+        to_review.len(),
+        decisions.len(),
+        to_review.join("\n- ")
+    );
+    persist_insight(store, "jurisdiction-decisions", &content, &to_review).await
 }
 
 /// Persist one insight container under the consciousness metacognition

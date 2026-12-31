@@ -411,7 +411,8 @@ pub async fn wire_legal_text_links_once(store: &Arc<dyn StoreAccess>) -> usize {
     for id in sets {
         if let Ok(Some(c)) = store.get_container(id).await {
             if let Some(name) = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()) {
-                by_scope.insert(name.trim_start_matches("Jurisdiction:").trim().to_lowercase(), id);
+                // the oldest container of a scope that was registered more than once: the one every other edge uses
+                by_scope.entry(name.trim_start_matches("Jurisdiction:").trim().to_lowercase()).and_modify(|e| *e = (*e).min(id)).or_insert(id);
             }
         }
     }

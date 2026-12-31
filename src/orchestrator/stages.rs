@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// Did a gate RESTRICT the plan (a verdict the planner can answer), as against a failure or a wait that ended? Read from the two gates' own messages
+/// (`jurisdiction_block_message`, `stage_5_consciousness_gate`), whose texts are kept as they were.
+fn is_gate_restriction(error: &str) -> bool {
+    error.starts_with("Consciousness gate declined:") || error.contains("blocked by jurisdiction gate")
+}
+
 impl PromptOrchestrator {
     /// PROVIDER-STEP RECONCILIATION (2026-11-04; tool_binding.rs; docs/METHODOLOGY_BLUEPRINT_TOOLS_REVIEW_2026-11-04.md §3.3,
     /// operator: "provider is just a step type"). Run on EVERY blueprint (freshly designed or reused) after its steps exist:
@@ -232,6 +238,45 @@ impl PromptOrchestrator {
     }
 
 
+    /// What the last simulation warned about, one line per step risk: carried into a re-plan.
+    pub(crate) fn simulation_risks(state: &OrchestrationState) -> Vec<String> {
+        state
+            .simulation_result
+            .iter()
+            .flat_map(|s| s.step_predictions.iter())
+            .flat_map(|p| p.risks.iter().filter(|r| !r.trim().is_empty()).map(move |r| format!("simulation, step {}: {}", p.step, r)))
+            .collect()
+    }
+
+    /// Both gates over the plan as it is now: the reasons of the gates that RESTRICT it (empty = both passed). Each gate runs whatever the other said, so a re-plan sees every
+    /// reason at once. `Err` = something that is not a verdict (a store error, a cancelled wait): it ends the walk as before.
+    async fn judge_plan(&self, state: &mut OrchestrationState) -> Result<Vec<String>, String> {
+        let mut restrictions: Vec<String> = Vec::new();
+        // STAGE 8b: Jurisdiction FULL Gate (operator, 2026-10-01: Stage 0 is the soft run on the raw prompt; the full run judges the RESOLVED PLAN, post-simulation,
+        // pre-execution). FIRST since 2026-12-31: the consciousness gate is shown the jurisdiction outcome, and it used to be shown the intake's only.
+        tracing::info!(stage = 14, "Stage 8b (Jurisdiction Full Gate, stage key 14) starting");
+        self.emit_marker(state, "[8b]", "");
+        if let Err(e) = self.stage_jurisdiction_full_gate(state).await {
+            if !is_gate_restriction(&e) {
+                return Err(e);
+            }
+            restrictions.push(e);
+        }
+        // STAGE 8: Consciousness Decision Gate
+        if state.request.consciousness_enabled {
+            tracing::info!(stage = 8, "Stage 8 (Consciousness Gate) starting");
+            if let Err(e) = self.stage_5_consciousness_gate(state).await {
+                if !is_gate_restriction(&e) {
+                    return Err(e);
+                }
+                restrictions.push(e);
+            }
+        } else {
+            self.record_stage(state, 8, "Consciousness Gate", true, "Skipped (disabled)");
+        }
+        Ok(restrictions)
+    }
+
     pub(crate) async fn execute_stages(&self, state: &mut OrchestrationState) -> Result<(), String> {
         // STAGE 1: Input Capture (already done — prompt is in request)
         self.record_stage(state, 1, "Input Capture", true, "Prompt received");
@@ -370,6 +415,7 @@ impl PromptOrchestrator {
                     }
                 }
                 tracing::info!(stage = 7, created, needed, "feasibility LOW — re-planning and re-simulating");
+                state.gate_feedback = Self::simulation_risks(state); // G2 / finding #40: the re-plan sees what the simulation found
                 state.replan = true;
                 let replanned = self.stage_3_validated(state).await;
                 state.replan = false;
@@ -384,21 +430,40 @@ impl PromptOrchestrator {
             }
         }
 
-        // STAGE 8: Consciousness Decision Gate
-        if state.request.consciousness_enabled {
-            tracing::info!(stage = 8, "Stage 8 (Consciousness Gate) starting");
-            self.stage_5_consciousness_gate(state).await?;
-        } else {
-            self.record_stage(state, 8, "Consciousness Gate", true, "Skipped (disabled)");
+        // STAGES 8 + 8b: THE GATE LOOP (operator 2026-11-15: both gates belong in the simulation loop; docs/GATES_IN_SIMULATION_LOOP_2026-11-15.md G1 to G3, built
+        // 2026-12-31). A gate that says no used to end the walk. Now the plan goes back to the planner with the reasons (and the laws cited), is simulated and judged AGAIN BY
+        // BOTH gates in full, and the walk ends only on a no that re-planning did not resolve. When nothing restricts, the calls are exactly today's. Bounded by progress, not
+        // by a count: another round runs only while fewer gates restrict than the round before (one re-plan is always tried). A gate that cannot judge still waits inside.
+        {
+            let intake_result = state.jurisdiction_gate_result.clone();
+            let mut last_restricting = usize::MAX;
+            loop {
+                let restrictions = self.judge_plan(state).await?;
+                if restrictions.is_empty() {
+                    state.gate_feedback.clear();
+                    break;
+                }
+                let decisive = restrictions.join("\n");
+                if restrictions.len() >= last_restricting {
+                    self.record_stage(state, 14, "Gate loop", false, "re-planning did not resolve the restriction: the walk stops here");
+                    return Err(decisive);
+                }
+                last_restricting = restrictions.len();
+                tracing::warn!(stage = 14, gates = restrictions.len(), "a gate restricted the plan: re-planning with its reasons, then simulating and judging again");
+                super::amt::record_intent_event(state, "gate_rework", serde_json::json!({ "restricting": restrictions.len(), "reasons": restrictions }));
+                state.gate_feedback = restrictions;
+                state.gate_feedback.extend(Self::simulation_risks(state));
+                state.replan = true;
+                let replanned = self.stage_3_validated(state).await;
+                state.replan = false;
+                replanned?;
+                self.work_order_after_replan(state).await;
+                self.stage_4_zero_shot_simulation(state).await?;
+                // the new plan is judged on its own: the refused plan's result does not carry over (it stays in the decision log and the intent events)
+                state.jurisdiction_gate_result = intake_result.clone();
+                state.gate_result = None;
+            }
         }
-
-        // STAGE 8b: Jurisdiction FULL Gate (operator, 2026-10-01: Stage 0 is
-        // the soft run — it can only judge the raw prompt; the FULL run
-        // judges the RESOLVED PLAN and belongs alongside the consciousness
-        // gate, post-simulation, pre-execution).
-        tracing::info!(stage = 14, "Stage 8b (Jurisdiction Full Gate, stage key 14) starting");
-        self.emit_marker(state, "[8b]", "");
-        self.stage_jurisdiction_full_gate(state).await?;
 
         // STAGES 9-10: Task Creation + Step Execution
         tracing::info!(stage = 9, "Stages 9-10 (Task Creation + Step Execution) starting");
@@ -1910,6 +1975,15 @@ impl PromptOrchestrator {
 
         let branch_count = amt.children.len();
         let jurisdiction_ctx = Self::jurisdiction_summary(state);
+        // GATE FEEDBACK (G2): why the plan before this one was sent back. Whole, always: a reason that was cut is one the new plan cannot answer.
+        let gate_feedback_block = if state.gate_feedback.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nTHE PREVIOUS PLAN WAS SENT BACK FOR THESE REASONS (design a DIFFERENT plan that removes the cause of each one while still answering the request; do not reword the same step, and do not add a step whose purpose is to get around a review or a law; if the request itself cannot be met lawfully, plan only the part that can and have a step say so):\n{}\n",
+                state.gate_feedback.iter().map(|r| format!("- {r}")).collect::<Vec<_>>().join("\n")
+            )
+        };
         let file_relationships = self.file_relationship_summary(state).await;
         // REGISTERED CAPABILITIES (§11.2): compact registry summary so the
         // blueprint can route steps to tools/MCPs when the goal matches.
@@ -1999,7 +2073,7 @@ that rather than a generic "review the code" step):
 JURISDICTION CONTEXT (rules already matched against this request — plan
 around any Warn/RequireConfirmation outcomes, not just Block):
 {jurisdiction_ctx}
-{file_relationships}
+{gate_feedback_block}{file_relationships}
 
 For each step, select the most appropriate pipeline from the list.
 IMPORTANT: every branch listed above must be addressed by at least one step —
@@ -3488,13 +3562,19 @@ Return JSON:
     ) -> Result<(), String> {
         let stage_start = std::time::Instant::now();
 
-        // STAGE 7: Create task via TaskManager (skipped on resume: the task already exists)
-        if state.task_id.is_none() {
+        // THE PLAN ON THE TASK (2026-12-31: the task itself is opened at intake, `open_walk_task`; asked for again here only when intake could not record it)
+        self.open_walk_task(state).await;
+        let Some(task_id) = state.task_id else {
+            self.record_stage(state, 9, "Task Creation", false, "Failed: the walk's task could not be recorded");
+            return Err("the walk's task could not be recorded, so nothing is executed".to_string());
+        };
         let mut inputs = HashMap::new();
-        inputs.insert(
-            "prompt".to_string(),
-            serde_json::json!(state.cleaned_prompt),
-        );
+        if !state.cleaned_prompt.trim().is_empty() {
+            inputs.insert(
+                "prompt".to_string(),
+                serde_json::json!(state.cleaned_prompt),
+            );
+        }
         inputs.insert(
             "blueprint_id".to_string(),
             serde_json::json!(state.blueprint_id),
@@ -3504,53 +3584,14 @@ Return JSON:
         }
         // Real ZSEI container id for the persisted AMT tree (see
         // persist_amt_container in amt.rs) — lets a later request retrieve
-        // "what AMT produced this task" via GetContainer, since the task is
-        // the first point in the stage sequence where a durable id (task_id)
-        // exists to link it against.
+        // "what AMT produced this task" via GetContainer.
         if let Some(amt_container_id) = state.amt_container_id {
             inputs.insert("amt_container_id".to_string(), serde_json::json!(amt_container_id));
         }
-
-        // Enqueue task via TaskManager
-        let task_result = self
-            .task_manager
-            .read()
-            .await
-            .enqueue_task(
-                state.blueprint_id,
-                inputs,
-                state.request.user_id,
-                state.request.device_id,
-                state.request.workspace_id,
-                state.request.project_id,
-                TaskPriority::Normal,
-            )
-            .await;
-
-        match task_result {
-            Ok(task_id) => {
-                state.task_id = Some(task_id);
-                // participants (src/walk_feed.rs): bind the walk's trace to its task AT CREATION, so the agents taking part
-                // resolve the walk by task id for its whole life, not only once it returns
-                if let Some(t) = crate::trace::current_trace() {
-                    crate::walk_feed::bind_task(&t.trace_id, task_id);
-                }
-
-            }
-            Err(e) => {
-                self.record_stage(state, 9, "Task Creation", false, &format!("Failed: {}", e));
-                return Err(e.to_string());
-            }
-        }
-
-        self.record_stage(
-            state,
-            9,
-            "Task Creation",
-            state.task_id.is_some(),
-            &format!("Task: {:?}", state.task_id),
-        );
-        }
+        self.task_manager.read().await.set_walk_plan(task_id, state.blueprint_id, inputs).await;
+        self.record_stage(state, 9, "Task Creation", true, &format!("Task {task_id} (open since intake): the plan is recorded on it"));
+        // every gate has passed: from here a failure pauses AT ITS STEP and a resume continues there
+        state.steps_begun = true;
         // WORK-ORDER TREE (operator 2026-11-10): record this walk's structure (AMT branches, steps, capability-gap checklists) on the task
         // records; idempotent, so a resumed walk only adds what is new.
         self.materialize_work_order(state).await;
@@ -5553,4 +5594,18 @@ fn merge_blueprint_spans(mut acc: serde_json::Value, next: serde_json::Value) ->
         a.insert("description".to_string(), serde_json::json!(if cur.is_empty() { d.to_string() } else { format!("{cur} {d}") }));
     }
     acc
+}
+
+#[cfg(test)]
+mod gate_loop_tests {
+    use super::is_gate_restriction;
+
+    #[test]
+    fn only_a_verdict_sends_a_plan_back() {
+        assert!(is_gate_restriction("Consciousness gate declined: the plan deletes what the user asked to keep"));
+        assert!(is_gate_restriction("Resolved plan (post-simulation, full gate) blocked by jurisdiction gate: ..."));
+        for not_a_verdict in ["AWAITING:aw-1 cancelled", "gate call failed: store unreachable", "AWAITING_OPERATOR: personal data (email) bound for region 'x'"] {
+            assert!(!is_gate_restriction(not_a_verdict), "{not_a_verdict}");
+        }
+    }
 }

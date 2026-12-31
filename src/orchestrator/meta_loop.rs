@@ -44,6 +44,7 @@ pub async fn run_methodology_meta_loop(
     config: RefinementConfig,
     available_models: Vec<AvailableModel>,
     meta_fallback: ModelFallbackConfig,
+    tasks: Arc<tokio::sync::RwLock<crate::task::TaskManager>>,
 ) {
     if !config.enabled {
         tracing::info!("Methodology meta-loop disabled (RefinementConfig.enabled = false)");
@@ -62,6 +63,21 @@ pub async fn run_methodology_meta_loop(
         "Methodology meta-loop starting (event-driven: meta ripple + startup catch-up + heartbeat)"
     );
     let gate = crate::orchestrator::ripple_class::meta_loop_gate();
+
+    // THE LAWS ARE KEPT CURRENT (2026-12-31): judge the check that finished, queue the next due source of this instance as a task. It is the meta's work and wakes on the
+    // same ripples, on its own gate: a drafting pass below can last hours (live 12-31: more than two) and a law must not wait behind it.
+    {
+        let executor = executor.clone();
+        tokio::spawn(crate::keyword_program::with_origin(crate::keyword_program::Origin::actor("law-check"), async move {
+            let gate = crate::orchestrator::ripple_class::law_gate();
+            loop {
+                gate.wait_next(heartbeat, min_gap).await;
+                let dir = crate::orchestrator::jurisdiction::policy::data_dir();
+                crate::trace::with_trace(crate::trace::TraceCtx::new_root("law-check"), crate::orchestrator::jurisdiction::law_check::run_once(&*executor, &tasks, &dir)).await;
+                gate.pass_finished();
+            }
+        }));
+    }
 
     loop {
         let trigger = gate.wait_next(heartbeat, min_gap).await;
@@ -1526,28 +1542,58 @@ pub fn drain_awaiting_once(data_dir: &str) -> usize {
 /// The awaiting kinds the jurisdiction path opens: a review that could not be judged, an operator-held confirmation, a held outbound transfer, an
 /// agreement that is not accepted.
 fn is_jurisdiction_attention_kind(kind: &str) -> bool {
-    matches!(kind, "jurisdiction_review" | "jurisdiction_confirm" | "outbound_transfer" | "jurisdiction_agreement")
+    matches!(kind, "jurisdiction_review") || is_operator_held_kind(kind)
 }
 /// Of those, the kinds a person (not a re-judging walk) has to clear: they get an order item (a todo) as well as the ripple.
 fn is_operator_held_kind(kind: &str) -> bool {
-    matches!(kind, "jurisdiction_confirm" | "outbound_transfer" | "jurisdiction_agreement")
+    matches!(kind, "jurisdiction_confirm" | "outbound_transfer" | "jurisdiction_agreement" | "jurisdiction_unknown_region" | "jurisdiction_law_change")
 }
 /// What the order item says. It names the KIND, the id and the date only: never the request, the reasoning or any subject, which can quote personal data.
 fn held_item_prompt(kind: &str, await_id: &str, created_ms: u64) -> String {
     let day = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(created_ms as i64)
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| "an unknown date".to_string());
-    format!("Jurisdiction hold ({kind}, id {await_id}) has been awaiting since {day}. Open the Jurisdiction panel (holds) to resolve it; nothing proceeds on the held call until then.")
+    if kind == super::awaiting::KIND_LAW_CHANGE {
+        return format!("Law change to review (id {await_id}), found on {day}: a checked source no longer clearly supports its rule. Open the Jurisdiction panel (holds), read the proposal, then mark it applied or dismiss it. No law was changed.");
+    }
+    // WHERE it is resolved: the holds list (`GET /jurisdiction/held`) does not carry confirmations, which are decided in the pending-review window
+    let place = if kind == "jurisdiction_confirm" { "Decide it in the pending-review window (Proceed or Decline)" } else { "Open the Jurisdiction panel (holds) to resolve it" };
+    format!("Jurisdiction hold ({kind}, id {await_id}) has been awaiting since {day}. {place}; nothing proceeds on the held call until then.")
+}
+
+/// A walk that waits INSIDE a gate (the jurisdiction review, the consciousness gate) says so on its TASK (2026-12-31): running -> awaiting while the gate waits, and back to
+/// running once it is judged. The task is the window the meta, the consciousness and the assistant watch, so the wait is one Task ripple and needs no signal of its own.
+/// Called from the 15 s awaiting loop. Returns how many tasks changed.
+pub async fn mirror_gate_waits_once(data_dir: &str, tasks: &std::sync::Arc<tokio::sync::RwLock<crate::task::TaskManager>>) -> usize {
+    use super::awaiting::{KIND_CONSCIOUSNESS_GATE, KIND_JURISDICTION_REVIEW, STATUS_AWAITING};
+    let mut changed = 0usize;
+    for item in super::awaiting::load_all(data_dir) {
+        if !matches!(item.kind.as_str(), KIND_CONSCIOUSNESS_GATE | KIND_JURISDICTION_REVIEW) {
+            continue;
+        }
+        let Some(tid) = item.task_id.as_deref().and_then(|t| t.parse::<u64>().ok()) else { continue };
+        let tm = tasks.read().await;
+        let Some(task) = tm.get_task(tid).await else { continue };
+        let waits_on_this = task.inputs.as_ref().and_then(|i| i.get("await_id")).and_then(|v| v.as_str()) == Some(item.await_id.as_str());
+        let moved = match (item.status == STATUS_AWAITING, task.status.as_str()) {
+            (true, "running") => tm.mark_awaiting(&tid, &item.await_id).await,
+            (false, "awaiting") if waits_on_this => tm.resume_awaiting(&tid).await,
+            _ => false,
+        };
+        changed += moved as usize;
+    }
+    changed
 }
 
 /// 2026-12-31 (health review 15b / 15d, operator: "what the meta hears is part of the health monitor ... all via all registries"): the jurisdiction path used
 /// to emit NOTHING when a review could not be judged or a call was held, so no meta loop, no consciousness record and no assistant digest ever heard of it
 /// (one `jurisdiction_confirm` sat for 54 days). The meta and the consciousness watch TASKS first (the window), so nothing is doubled: a hold bound to a task
-/// whose status is already `awaiting` is heard through that task and surfaces nothing here; a hold whose task is still `running` (the walk waits inside the gate,
-/// the status never changes) gets ONE finding ripple and no todo (the task is already the order item); a hold with NO task (an agent's call, a loop, a legacy
-/// confirmation) gets the finding ripple (`JurisdictionHold`: wakes the meta loops and the assistant through their own gates, echo protection and minimum gap
-/// included) and, for the kinds a person has to clear, one `kind=todo` order item with a `remind_at`. Each item is surfaced ONCE (ledger
-/// `legal_attention_ledger.json`); when an item is no longer awaiting, its todo is completed. No model call. Returns how many items were newly surfaced.
+/// whose status is already `awaiting` (`mirror_gate_waits_once` puts it there while a walk waits in a gate) is heard through that task and surfaces nothing here. Any other
+/// hold gets the finding ripple (`JurisdictionHold`: wakes the meta loops and the assistant through their own gates, echo protection and minimum gap
+/// included; the I-Loop is not given the hold: it is the self-question bank tied to identity, not a reviewer of the law) and, for the kinds a person has to clear, one `kind=todo` order item with a `remind_at`. That order item is
+/// for a person: the auto-executor never runs it (`task::executor_may_run`). Each OPENING of an item is surfaced once (ledger
+/// `legal_attention_ledger.json`): when an item is no longer awaiting its todo is completed, and the same item held again later is surfaced again (2026-12-31: every restart
+/// cancels open holds, so a hold that came back afterwards used to stay silent). No model call. Returns how many items were newly surfaced.
 pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<tokio::sync::RwLock<crate::task::TaskManager>>) -> usize {
     use std::path::Path;
     let ledger_path = Path::new(data_dir).join("legal_attention_ledger.json");
@@ -1570,14 +1616,13 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
     for item in &open {
         // a ledger row marks an item as surfaced; one marked `todo_pending` had its finding sent but its order item could not be created yet (retried below)
         let todo_pending = ledger.get(&item.await_id).and_then(|e| e.get("todo_pending")).and_then(|v| v.as_bool()) == Some(true);
-        if ledger.contains_key(&item.await_id) && !todo_pending {
+        // an entry marked `closed` belongs to an earlier opening of the same item: this is a new one
+        let closed = ledger.get(&item.await_id).and_then(|e| e.get("closed")).and_then(|v| v.as_bool()) == Some(true);
+        if ledger.contains_key(&item.await_id) && !todo_pending && !closed {
             continue;
         }
-        // NO DOUBLING (operator 2026-12-31: "meta and consciousness monitor the tasks, it is the window ... not doubling"). A hold bound to a TASK is heard through
-        // the task: when the walk returned its `AWAITING:` marker the task is `awaiting` (a Task ripple the meta already woke on, and the assistant's order
-        // reads), and that is the todo; nothing more is added. Only two cases are surfaced here: (a) a hold with NO task (a call from an agent, a loop or an
-        // outside caller; a legacy confirmation), which no task window shows; (b) a hold whose task is still `running` because the walk waits INSIDE the gate
-        // (the status never changes): one finding ripple, but no todo, since the task already is the order item.
+        // NO DOUBLING (operator 2026-12-31: "meta and consciousness monitor the tasks, it is the window ... not doubling"). A hold whose task is `awaiting` is heard through
+        // the task (a Task ripple the meta already woke on, and the assistant's order reads), and that is the todo; nothing more is added.
         let task_state: Option<String> = match item.task_id.as_deref().and_then(|t| t.parse::<u64>().ok()) {
             Some(tid) => {
                 let tm = tasks.read().await;
@@ -1585,7 +1630,6 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
             }
             None => None,
         };
-        let task_bound = item.task_id.is_some() && task_state.is_some();
         if task_state.as_deref() == Some("awaiting") {
             // already visible through the task: record that it was seen, surface nothing
             ledger.insert(item.await_id.clone(), serde_json::json!({ "surfaced_at_ms": chrono::Utc::now().timestamp_millis(), "kind": item.kind, "via_task": item.task_id, "todo_task_id": null }));
@@ -1598,7 +1642,8 @@ pub async fn surface_held_items_once(data_dir: &str, tasks: &std::sync::Arc<toki
             super::ripple_class::emit_finding("JurisdictionHold");
         }
         let mut todo_id: Option<u64> = None;
-        if is_operator_held_kind(&item.kind) && !task_bound {
+        // a person has to clear it, whether or not a (paused) walk is behind it: the pause says the walk stopped, the order item says what to decide and where
+        if is_operator_held_kind(&item.kind) {
             let mut inputs = std::collections::HashMap::new();
             inputs.insert("prompt".to_string(), serde_json::json!(held_item_prompt(&item.kind, &item.await_id, item.created_at_ms)));
             inputs.insert("kind".to_string(), serde_json::json!("todo"));
@@ -1667,6 +1712,61 @@ mod legal_attention_tests {
     fn the_order_item_text_names_kind_id_and_date_only() {
         let p = held_item_prompt("jurisdiction_confirm", "abc123", 1_794_000_000_000);
         assert!(p.contains("jurisdiction_confirm") && p.contains("abc123") && p.contains("2026-"), "{p}");
+        assert!(p.contains("pending-review window"), "a confirmation is not in the holds list: {p}");
+        assert!(held_item_prompt("outbound_transfer", "x", 0).contains("Jurisdiction panel"));
+    }
+
+    fn temp(name: &str) -> (String, std::sync::Arc<tokio::sync::RwLock<crate::task::TaskManager>>) {
+        let dir = std::env::temp_dir().join(format!("oz-attn-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::task::TaskQueueConfig::default();
+        config.consciousness_enabled = false;
+        config.storage_path = dir.join("tasks").to_string_lossy().to_string();
+        let tm = crate::task::TaskManager::new(config, crate::task::RefinementConfig { enabled: false, ..Default::default() }).unwrap();
+        (dir.to_string_lossy().to_string(), std::sync::Arc::new(tokio::sync::RwLock::new(tm)))
+    }
+
+    // 2026-12-31: held -> to-do; released (or cancelled at a restart) -> the to-do closes; held AGAIN -> a new to-do. And the auto-executor never runs it.
+    #[tokio::test]
+    async fn a_hold_that_comes_back_is_surfaced_again_and_its_order_item_is_never_run() {
+        use crate::orchestrator::awaiting;
+        let (dir, tasks) = temp("again");
+        let item = awaiting::open(&dir, "outbound_transfer", "hash-1", None, None, "held").unwrap();
+        assert_eq!(surface_held_items_once(&dir, &tasks).await, 1);
+        assert_eq!(surface_held_items_once(&dir, &tasks).await, 0, "once per opening");
+        let queued = tasks.read().await.list_tasks(Some("queued"), None, 10, 0).await;
+        assert_eq!(queued.len(), 1);
+        assert!(!crate::task::executor_may_run(&queued[0]));
+        awaiting::mark_cancelled(&dir, &item.await_id, "host restarted");
+        surface_held_items_once(&dir, &tasks).await;
+        assert!(tasks.read().await.list_tasks(Some("queued"), None, 10, 0).await.is_empty(), "the order item is closed");
+        awaiting::open(&dir, "outbound_transfer", "hash-1", None, None, "held").unwrap();
+        assert_eq!(surface_held_items_once(&dir, &tasks).await, 1, "the same hold, back after a restart, is not silent");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // 2026-12-31: a walk waiting in a gate shows as an awaiting TASK, and as running again once judged
+    #[tokio::test]
+    async fn a_gate_wait_is_visible_on_the_walks_task() {
+        use crate::orchestrator::awaiting;
+        let (dir, tasks) = temp("mirror");
+        let inputs = std::collections::HashMap::from([("prompt".to_string(), serde_json::json!("p"))]);
+        let id = {
+            let tm = tasks.read().await;
+            let id = tm.enqueue_task(None, inputs, 1, 1, None, None, crate::task::TaskPriority::Normal).await.unwrap();
+            tm.begin_walk(id).await;
+            id
+        };
+        let status = || async { tasks.read().await.get_task(id).await.unwrap().status };
+        let item = awaiting::open(&dir, awaiting::KIND_JURISDICTION_REVIEW, "rev-1", Some(&id.to_string()), Some("rev-1"), "models held").unwrap();
+        assert_eq!(mirror_gate_waits_once(&dir, &tasks).await, 1);
+        assert_eq!(status().await, "awaiting");
+        assert_eq!(surface_held_items_once(&dir, &tasks).await, 0, "heard through the task, not doubled");
+        awaiting::mark_resolved(&dir, &item.await_id, "judged");
+        assert_eq!(mirror_gate_waits_once(&dir, &tasks).await, 1);
+        assert_eq!(status().await, "running");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -340,6 +340,7 @@ for (const s of [...sites.values()].filter((x) => x.kind === "loop_call").sort((
       ["review_confetti_catches_once", "confetti catches queued for review", false],
       ["summarize_refinement_candidates", "refinement report", false],
       ["legal_review::run_once", "legal knowledge review queue", false],
+      ["law_check::run_once", "law check: judge the finished one, queue the next", true],
       ["act_on_refinement_candidates", "refinement action", true],
       ["review_methodology_gaps_once", "gap review and drafting", true],
     ];
@@ -351,7 +352,7 @@ for (const s of [...sites.values()].filter((x) => x.kind === "loop_call").sort((
         const off = lines.slice(start).findIndex((l) => l.includes(fn + "("));
         if (off < 0) continue;
         const nid = `pass:${fn}`;
-        nodesLoops.push({ id: nid, kind: "pass", label, file: fn.includes("::") ? "src/orchestrator/jurisdiction/legal_review.rs" : "src/orchestrator/meta_loop.rs", line: start + off + 1, model_call: model });
+        nodesLoops.push({ id: nid, kind: "pass", label, file: fn.includes("::") ? `src/orchestrator/jurisdiction/${fn.split("::")[0]}.rs` : "src/orchestrator/meta_loop.rs", line: start + off + 1, model_call: model });
         edgesLoops.push({ from: prev ?? lid, to: nid, kind: prev ? "then" : "pass_order" });
         prev = nid;
       }

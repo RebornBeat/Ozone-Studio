@@ -446,6 +446,8 @@ fn is_infrastructure_container_type(t: &str) -> bool {
             | "ModalityRoot" | "MethodologyRoot" | "BlueprintRoot" | "PipelineRoot"
             | "ConsciousnessRoot" | "ExternalRoot" | "PackageRoot"
             | "JurisdictionRoot"
+            // a judged decision is a record for review, never background for another question
+            | "JurisdictionDecision"
     )
 }
 

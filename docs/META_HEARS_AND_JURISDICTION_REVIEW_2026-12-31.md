@@ -75,12 +75,24 @@ Source: the operator's messages, the code at `b62da5d0`, the live data directory
 | An in-process call with arguments was not reviewed | `mcp::ensure_or_review`: ensured when a review covered exactly that content today, otherwise reviewed; the plan review is now shown each step's provider, tool and arguments |
 | A saved Allow had no date | Valid for its day, like a Block |
 | Graph edges pointed at the keyword candidates | Edges, decision rows and the chat turn carry the laws the review CITED |
-| The I-Loop was woken by a hold and could read nothing about it | `legal_signals`: open holds and the last day's blocks are signals it reads |
+| I had called the I-Loop a reader of legal holds | It is not one (operator 2026-12-31): it is the self-question bank tied to identity, not a judge or a legal reviewer. A feed drafted for it was removed the same day; a hold is heard through its task, its finding and its order item |
 | A hold that came back after a restart stayed silent; `jurisdiction_unknown_region` was never surfaced; the to-do named the wrong panel for a confirmation | Each opening is surfaced; the kind is included; the text names the right place |
 | Tags fed the gate from the project only, and the one writer wrote free text on a container the gate did not read | Project, workspace and the target a call names are read; `re_target_create` takes scope codes and, separately, a declared basis in words |
 | The digits after a decimal point counted as a card number | They do not. (A second judge for pattern hits was drafted the same day and REMOVED: a new model call site is the last resort of the expansion guide's review-before-judge rule, and correcting the pattern was the fix.) |
 
-NOT built: gates G4 to G6 (one shared context, concurrent verdicts, the same loop for steps added mid-walk: those are re-checked, and a restriction pauses the task); per-user jurisdiction (there is no user entity on the graph to carry a scope: a design decision); the capture of official legal text and the registry's content; law-driven asking for personal data; requirements over methodologies and listings; the four fixture walks J-T1 to J-T4.
+Added after that review, same day (the finalized design in docs/JURISDICTION_SETUP.md), BUILT:
+
+| What | Where |
+|---|---|
+| Every judged decision is a `JurisdictionDecision` node under `/Jurisdiction`, kept indefinitely, with edges to the laws it cited; the final reviews made before this join once, marked as imported and without laws | `jurisdiction/decisions.rs` |
+| The meta keeps the laws current: one due source at a time as a normal task, its capture judged (call site #96), a changed law = a proposal for the operator | `jurisdiction/law_check.rs`, `POST /jurisdiction/law_change`, two buttons in the Jurisdiction panel |
+| The consciousness reviews the new decisions as they become nodes, and writes an insight citing each one that restricted or that the operator took | `consciousness/review.rs::review_jurisdiction_decisions` |
+| A changed rule file is a `LegalChange` ripple while the host runs | `src/lib.rs` |
+| Each law is loaded once (duplicate rule-set containers made 57 laws load as 114) | `jurisdiction.rs` |
+| A saved chunk verdict that cannot be read is judged again (it read as Allow) | `decision_review.rs` |
+| Decisions never enter another walk's prompt context | `span_out.rs`, context_aggregation pipeline |
+
+NOT built: gates G4 to G6 (one shared context, concurrent verdicts, the same loop for steps added mid-walk: those are re-checked, and a restriction pauses the task); per-user jurisdiction (there is no user entity on the graph to carry a scope: a design decision); the captured text as the judge's evidence, and the source registry's content; law-driven asking for personal data; requirements over methodologies and listings; the four fixture walks J-T1 to J-T4.
 
 ## 6. Health to watch (all in `tools/health_probe.py`, `jurisdiction_and_meta`)
 `awaiting_open` (by kind, age, attempts), `decision_log` (outcomes, `outbound_rows_shapes_only`, `full_gate_rows`, `mcp_call_rows`), `legal_review` (queue, reasons, checks ever logged), `meta_heard` (holds surfaced, closed, source failures, registry scopes), `chunk_verdict_cache`, `call_spans_last_write_age_s`. Readings are numbers and ages, no pass marks.

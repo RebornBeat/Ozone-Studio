@@ -660,10 +660,12 @@ Return ONLY valid JSON:
         };
         for (chunk_idx, chunk) in chunks.iter().enumerate() {
             let chunk_key = compute_review_id(&format!("{}#jr{}#laws{}", review_id, chunk_idx, laws_fingerprint), chunk);
-            if let Some((cached_dec, cached_reason)) = load_chunk_judgment(&self.data_dir, &chunk_key) {
-                // cached form: "<rank>|<cited,comma>" in the decision slot
-                let (r, c) = cached_dec.split_once('|').unwrap_or(("0", ""));
-                let rank: u8 = r.parse().unwrap_or(0);
+            // cached form: "<rank>|<cited,comma>" in the decision slot. A row that does not read as one is not a verdict: the chunk is judged again (2026-12-31: it read as Allow)
+            let cached = load_chunk_judgment(&self.data_dir, &chunk_key).and_then(|(dec, reason)| {
+                let (r, c) = dec.split_once('|')?;
+                Some((r.parse::<u8>().ok().filter(|r| *r <= 2)?, c.to_string(), reason))
+            });
+            if let Some((rank, c, cached_reason)) = cached {
                 if rank >= overall_rank {
                     overall_rank = rank;
                     overall_cited = c.split(',').filter(|x| !x.is_empty()).map(String::from).collect();

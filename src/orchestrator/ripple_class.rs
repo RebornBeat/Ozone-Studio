@@ -37,6 +37,9 @@ pub enum RippleCategory {
     Consciousness,
     /// Methodology / blueprint / pipeline registrations and the methodology GAP signal.
     Methodology,
+    /// The jurisdiction space: a rule set or a decision changed. Never meta by itself: a block or a wait is heard through its task or its finding, a changed law through the
+    /// `LegalChange` finding, so nothing is heard twice.
+    Jurisdiction,
     /// A ripple actor's real finding (security, coordination, task-failed, code-staleness, mcp-failure).
     Finding,
     /// The loops' own writes and bookkeeping (AMTExpansion, chat, context trims) — must NOT re-trigger.
@@ -85,6 +88,9 @@ pub fn classify(evt: &GraphEvent) -> RippleClass {
     // --- coordination bookkeeping (71 % of candidates before the echo filter) ---
     if t == "CoordinationEvent" || t.starts_with("Coordination") || t == "SharedContext" {
         return rc(Coordination, false);
+    }
+    if matches!(t, "JurisdictionRuleSet" | "JurisdictionDecision") {
+        return rc(Jurisdiction, false);
     }
     // --- order ---
     if matches!(t, "Task" | "TaskContext" | "TaskExecutionState") {
@@ -283,6 +289,11 @@ pub fn meta_loop_gate() -> &'static LoopGate {
     static G: LoopGate = LoopGate::new();
     &G
 }
+/// The upkeep of the laws (jurisdiction/law_check.rs): the meta's work, on its own gate because one drafting pass of the methodology loop can last hours.
+pub fn law_gate() -> &'static LoopGate {
+    static G: LoopGate = LoopGate::new();
+    &G
+}
 pub fn assistant_gate() -> &'static LoopGate {
     static G: LoopGate = LoopGate::new();
     &G
@@ -295,8 +306,8 @@ pub fn status_json() -> serde_json::Value {
         "meta_events": META_EVENTS.load(Ordering::SeqCst),
         "own_pass_echoes_ignored": ECHO_IGNORED.load(Ordering::SeqCst),
         "policy": { "heartbeat_secs": heartbeat_secs(), "min_gap_secs": min_gap_secs(), "assistant_min_gap_secs": assistant_min_gap_secs(), "startup_catchup_secs": STARTUP_CATCHUP_SECS },
-        "loops": { "i_loop": i_loop_gate().status(), "meta_loop": meta_loop_gate().status(), "assistant": assistant_gate().status() },
-        "categories": ["Content","Structure","Task","Coordination","SecurityMcp","Consciousness","Methodology","Finding","LoopInternal","Other"],
+        "loops": { "i_loop": i_loop_gate().status(), "meta_loop": meta_loop_gate().status(), "law_upkeep": law_gate().status(), "assistant": assistant_gate().status() },
+        "categories": ["Content","Structure","Task","Coordination","SecurityMcp","Consciousness","Methodology","Jurisdiction","Finding","LoopInternal","Other"],
     })
 }
 
@@ -304,6 +315,7 @@ pub fn status_json() -> serde_json::Value {
 pub fn wake_all_meta_loops() {
     i_loop_gate().wake();
     meta_loop_gate().wake();
+    law_gate().wake();
     assistant_gate().wake();
     crate::orchestrator::amt_loop::notify_wake();
 }

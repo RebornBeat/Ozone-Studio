@@ -4649,6 +4649,8 @@ mod tests {
             keywords_extracted: 0,
             floor_used: false,
             replan: false,
+            gate_feedback: Vec::new(),
+            steps_begun: false,
             modality_graphs: HashMap::new(),
             graph_states: HashMap::new(),
             root_modality_list: RootModalityList::default(),

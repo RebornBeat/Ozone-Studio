@@ -96,9 +96,17 @@ try:
     q = json.load(open(os.path.join(ddir, "legal_review_queue.json")))
     reasons = collections.Counter(x for i in q.get("items", []) for x in i.get("reasons", []))
     lrows, _ = jsonl(os.path.join(ddir, "legal_review_log.jsonl")) if os.path.exists(os.path.join(ddir, "legal_review_log.jsonl")) else ([], 0)
-    jur["legal_review"] = {"queue_items": len(q.get("items", [])), "by_reason": dict(reasons), "checks_ever_logged": len(lrows), "queue_age_s": age_s(os.path.join(ddir, "legal_review_queue.json"))}
+    jur["legal_review"] = {"queue_items": len(q.get("items", [])), "by_reason": dict(reasons), "checks_ever_logged": len(lrows), "checks_by_result": dict(collections.Counter(r.get("result") for r in lrows)),"queue_age_s": age_s(os.path.join(ddir, "legal_review_queue.json"))}
 except FileNotFoundError: jur["legal_review"] = {"file": "missing"}
 except Exception as e: jur["legal_review"] = {"unreadable": repr(e)[:120]}
+try:
+    # the judged decisions and how many of them are nodes of the jurisdiction space (jurisdiction/decisions.rs)
+    jrows, jbad = jsonl(os.path.join(ddir, "jurisdiction_judgments.jsonl"))
+    cur = os.path.join(ddir, "jurisdiction_judgments_graphed.json")
+    jur["decisions"] = {"rows": len(jrows), "unreadable_rows": jbad, "graphed": json.load(open(cur)).get("graphed") if os.path.exists(cur) else None,
+                        "by_verdict": dict(collections.Counter(r.get("verdict") for r in jrows)), "by_operator": sum(1 for r in jrows if r.get("decided_by") == "operator")}
+except FileNotFoundError: jur["decisions"] = {"file": "missing"}
+except Exception as e: jur["decisions"] = {"unreadable": repr(e)[:120]}
 try:
     cp = os.path.join(ddir, "decision_review_chunks.jsonl"); crows, cbad = jsonl(cp)
     jur["chunk_verdict_cache"] = {"rows": len(crows), "unreadable_rows": cbad, "last_write_age_s": age_s(cp)}

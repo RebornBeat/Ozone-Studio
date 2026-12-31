@@ -74,6 +74,10 @@ pub struct RunCheckpoint {
     pub completed_steps: Vec<CheckpointStep>,
     pub paused_at_step: Option<u32>,
     pub pause_error: Option<String>,
+    /// 2026-12-31: paused BEFORE the step loop began (planning, simulation or a gate). Resuming re-runs the request from the start, through every gate: a plan drafted
+    /// before the pause was never simulated or judged. (Such a checkpoint used to resume straight into step execution whenever a plan existed.) Older checkpoints: false.
+    #[serde(default)]
+    pub before_steps: bool,
     pub saved_at_ms: u64,
 }
 
@@ -134,6 +138,7 @@ impl PromptOrchestrator {
                 .collect(),
             paused_at_step: paused.map(|(i, _)| i),
             pause_error: paused.map(|(_, e)| e.to_string()),
+            before_steps: !state.steps_begun,
             saved_at_ms: now_ms(),
         };
         let path = self.checkpoint_path(task_id);
@@ -177,18 +182,19 @@ impl PromptOrchestrator {
         }
     }
 
-    /// Failures that are DECISIONS (a jurisdiction block, a declined gate, an operator hold, a
+    /// Failures that are DECISIONS (a jurisdiction block, a declined gate, a
     /// clarification request, an awaiting/pause marker already in place) are not "failed runs" and
     /// must not be turned into a resumable pause.
+    ///
+    /// A policy or usage-limit HOLD (`AWAITING_OPERATOR:`) IS pausable: nothing was decided yet, and the pause is what lets the walk run once the operator has decided
+    /// (adapters.rs, the outbound gate: "the pause/resume machinery retries it"). 2026-12-31: a change made the day before listed it as a decision, which returned such a
+    /// walk as a plain failure with no checkpoint, so the request was lost; undone here.
     pub(crate) fn is_pausable_failure(error: &str) -> bool {
-        const DECISIONS: [&str; 9] = [
+        const DECISIONS: [&str; 8] = [
             "blocked by jurisdiction",
             "Consciousness gate declined",
             "held for human review",
             "AWAITING:",
-            // 2026-12-31 (jurisdiction review finding 18): the policy / usage-limit HOLD spells its marker `AWAITING_OPERATOR:`, which does not contain
-            // `AWAITING:`, so an operator hold was turned into a resumable pause as if the run had failed. Same decision, second spelling.
-            "AWAITING_OPERATOR:",
             "PAUSED:",
             "Prompt cannot be empty",
             "declined",
@@ -197,18 +203,16 @@ impl PromptOrchestrator {
         !DECISIONS.iter().any(|d| error.contains(d))
     }
 
-    /// FAILURE DOCTRINE for failures BEFORE task creation (stages 2-8: the model chain exhausted,
-    /// a store error, ...). There is no task yet, so one is created now, paused with the error, and
-    /// checkpointed with the original request; resuming it re-runs the walk from the start (nothing
-    /// is lost: the prompt, scope and model config are the checkpoint). Returns the walk's error text.
-    pub(crate) async fn pause_pre_task(&self, state: &mut OrchestrationState, error: &str) -> String {
-        let mut inputs = std::collections::HashMap::new();
-        inputs.insert("prompt".to_string(), serde_json::json!(state.request.prompt));
-        inputs.insert("source".to_string(), serde_json::json!("orchestrator-pre-task-pause"));
-        let created = self
-            .task_manager
-            .read()
-            .await
+    /// Open the walk's task at INTAKE (2026-12-31, operator: the meta and the consciousness watch the TASKS first, "the window"). The task used to be created at Stage 9,
+    /// after the intake review, the consciousness gate and the full jurisdiction gate, so for the whole planning phase (hours, live) no window showed the walk, a wait at a gate
+    /// had no task to park and a block had no task to fail. A resumed walk keeps the task it has. When the record cannot be made the walk goes on and Stage 9 asks again.
+    pub(crate) async fn open_walk_task(&self, state: &mut OrchestrationState) {
+        if state.task_id.is_some() {
+            return;
+        }
+        let inputs = HashMap::from([("prompt".to_string(), serde_json::json!(state.request.prompt))]);
+        let tm = self.task_manager.read().await;
+        let created = tm
             .enqueue_task(
                 None,
                 inputs,
@@ -219,17 +223,61 @@ impl PromptOrchestrator {
                 TaskPriority::Normal,
             )
             .await;
-        let Ok(task_id) = created else {
+        match created {
+            Ok(task_id) => {
+                state.task_id = Some(task_id);
+                tm.begin_walk(task_id).await;
+                // participants (src/walk_feed.rs): the walk is resolvable by task id for its whole life
+                if let Some(t) = crate::trace::current_trace() {
+                    crate::walk_feed::bind_task(&t.trace_id, task_id);
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "the walk's task could not be opened at intake; it is asked for again at Stage 9"),
+        }
+    }
+
+    /// How a walk that ended BEFORE its first step settles its task (2026-12-31). A failure or an operator hold: paused, resumable from the start. A decision (a jurisdiction
+    /// block, a declined gate, an empty prompt): the task FAILS with the reason, which is the ripple the meta hears. A question back to the user: paused with the questions.
+    /// A task the operator cancelled stays cancelled. Returns the walk's result.
+    pub(crate) async fn settle_before_steps(&self, state: &mut OrchestrationState, result: Result<(), String>) -> Result<(), String> {
+        if state.steps_begun {
+            return result;
+        }
+        if let Some(t) = state.task_id {
+            if self.task_manager.read().await.is_cancelled(t).await {
+                return result;
+            }
+        }
+        match result {
+            Err(e) if Self::is_pausable_failure(&e) => Err(self.pause_pre_task(state, &e).await),
+            // a pause or an awaiting marker already says what the task is
+            Err(e) if e.contains("PAUSED:") || e.contains("AWAITING:") => Err(e),
+            Err(e) => {
+                if let Some(t) = state.task_id {
+                    let _ = self.task_manager.read().await.fail_task(t, e.clone()).await;
+                }
+                Err(e)
+            }
+            Ok(()) if state.needs_clarification => {
+                let asked = format!("needs an answer from the user: {}", state.clarification_points.join(" | "));
+                let _ = self.pause_pre_task(state, &asked).await;
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+
+    /// FAILURE DOCTRINE for failures before the first step (stages 0-8: the model chain exhausted, a store error, an operator hold, ...): the walk's task is paused with the
+    /// error and checkpointed with the original request; resuming it re-runs the walk from the start under the SAME task (nothing is lost: the prompt, scope and model config
+    /// are the checkpoint). Returns the walk's error text.
+    pub(crate) async fn pause_pre_task(&self, state: &mut OrchestrationState, error: &str) -> String {
+        self.open_walk_task(state).await; // only when intake could not open it
+        let Some(task_id) = state.task_id else {
             return error.to_string(); // cannot record a task: report the plain failure
         };
-        state.task_id = Some(task_id);
-        // participants (src/walk_feed.rs): the pre-task failure still created the task — bind the walk's trace to it
-        if let Some(t) = crate::trace::current_trace() {
-            crate::walk_feed::bind_task(&t.trace_id, task_id);
-        }
         self.write_checkpoint(state, Some((0, error)));
         self.task_manager.read().await.pause_for_error(task_id, 0, error).await;
-        tracing::warn!(task_id, error, "walk failed before task creation — recorded as a PAUSED task (resume re-runs the walk from the start)");
+        tracing::warn!(task_id, error, "walk stopped before its first step — task PAUSED (resume re-runs the walk from the start)");
         format!(
             "PAUSED: task {task_id} paused at step 0: {error}. The run failed before any step executed; nothing was continued. Resume it (Tasks tab / project tab / meta chat / POST /task/resume_run) to re-run from the start."
         )
@@ -270,32 +318,29 @@ impl PromptOrchestrator {
             }
         };
 
-        if cp.blueprint_steps.is_empty() {
-            // Paused BEFORE any step existed (pre-task failure): resume = re-run the saved request.
-            tracing::info!(task_id, "resuming a pre-task pause: re-running the saved request from the start");
-            let _ = self.task_manager.read().await.resume_paused(task_id).await;
-            let response = self.orchestrate(cp.request.clone()).await;
-            let outputs = serde_json::json!({
-                "response": response.response,
-                "resumed_as_task": response.task_id,
-                "success": response.success,
-                "error": response.error,
-            });
-            let tm = self.task_manager.read().await;
-            if response.success {
-                let _ = tm.complete_task(task_id, Some(outputs), response.total_tokens_used.unwrap_or(0)).await;
-            } else if let Some(e) = response.error.as_deref().filter(|e| !e.contains("PAUSED:")) {
-                let _ = tm.fail_task(task_id, format!("resumed run failed: {e}")).await;
-            } else {
-                let _ = tm.complete_task(task_id, Some(outputs), 0).await;
+        if cp.blueprint_steps.is_empty() || cp.before_steps {
+            // Paused before the step loop began: resume = re-run the saved request from the start, under the SAME task, through every gate (2026-12-31: it used to make a
+            // second task, and a pause that already held a drafted plan went straight to step execution with no simulation and no gate).
+            let resumable = {
+                let tm = self.task_manager.read().await;
+                tm.resume_paused(task_id).await || tm.get_task(task_id).await.map(|t| t.status == "running").unwrap_or(false)
+            };
+            if !resumable {
+                let mut state = self.init_state(cp.request.clone(), trace_id).await;
+                state.task_id = Some(task_id);
+                return self.build_error_response(&mut state, format!("task {task_id} is not paused — nothing to resume"));
             }
-            return response;
+            tracing::info!(task_id, "resuming a walk that stopped before its first step: re-running the saved request from the start");
+            crate::walk_feed::alias_resumed(&trace_id, task_id);
+            let origin = crate::keyword_program::Origin::for_request("resume_run", cp.request.workspace_id, cp.request.project_id, &cp.request.prompt);
+            return crate::keyword_program::with_origin(origin, self.orchestrate_traced(cp.request.clone(), trace_id, Some(task_id))).await;
         }
         // participants (src/walk_feed.rs): a resumed run has a NEW trace id — alias it to the walk the task belongs to so the
         // agents following the walk keep seeing it (no-op for a task that is not a recorded walk)
         crate::walk_feed::alias_resumed(&trace_id, cp.task_id);
         let mut state = self.init_state(cp.request.clone(), trace_id).await;
         state.task_id = Some(cp.task_id);
+        state.steps_begun = true; // this pause happened inside the step loop
         state.cleaned_prompt = cp.cleaned_prompt.clone();
         state.keywords = cp.keywords.iter().cloned().collect();
         state.topics = cp.topics.clone();
@@ -376,7 +421,15 @@ impl PromptOrchestrator {
             }
         }
 
-        let result = self.execute_resumed_stages(&mut state).await;
+        // 2026-12-31: the plan is judged AGAIN before it continues. The re-simulation above may have rewritten steps and their arguments, and the law or the project's scopes may
+        // have changed while the task was paused. (An unchanged plan already allowed today is answered from the saved verdict, with no new call.)
+        let result = match self.stage_jurisdiction_full_gate(&mut state).await {
+            Ok(()) => self.execute_resumed_stages(&mut state).await,
+            Err(e) => {
+                let _ = self.task_manager.read().await.fail_task(task_id, e.clone()).await;
+                Err(e)
+            }
+        };
         let response = match result {
             Ok(_) => self.build_success_response(&state),
             Err(e) => self.build_error_response(&mut state, e),
@@ -546,6 +599,17 @@ mod set_aside_checkpoint_tests {
     }
     fn detail(content: &str, parent: &str) -> DetailCapture {
         DetailCapture { content: content.into(), detail_type: "constraint".into(), parent_branch: parent.into(), parent_intent: "build the gearbox".into(), source_chunk_indices: vec![2], source_sentences: vec![], node_id: 42 }
+    }
+
+    // 2026-12-31: a policy or usage-limit hold pauses the walk (resumable once the operator decided); a decision does not
+    #[test]
+    fn an_operator_hold_pauses_the_walk_and_a_decision_does_not() {
+        for held in ["AWAITING_OPERATOR: personal data (email) bound for region 'x'", "stage failed: AWAITING_OPERATOR: usage limit reached", "HTTP 429: rate limited"] {
+            assert!(PromptOrchestrator::is_pausable_failure(held), "{held}");
+        }
+        for decided in ["Request blocked by jurisdiction gate: ...", "Consciousness gate declined: no", "AWAITING:aw-1 cancelled", "PAUSED: task 3 paused at step 0: x", "Prompt cannot be empty"] {
+            assert!(!PromptOrchestrator::is_pausable_failure(decided), "{decided}");
+        }
     }
 
     #[test]

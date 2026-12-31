@@ -4,13 +4,14 @@
 
 **One space.** `/Jurisdiction` is a graph space of its own, like a workspace. It holds the LAWS (one `JurisdictionRuleSet` container per scope: `global` = U.N. level, a country, a region, `eu`), the DECISIONS made under them (one `JurisdictionDecision` container each), and edges to the official TEXTS the laws were checked against. Projects, workspaces and targets are not copied into it: they carry `jurisdiction:<code>` tags that widen which laws apply to their work, and what was judged points into the space with `JurisdictionScope` edges.
 
-**Three roles. They are not the same thing.**
+**Four roles. They are not the same thing.**
 
 | Role | Does | Never does |
 |---|---|---|
 | **The judge** (call site #35, `jurisdiction_review`; pipeline 39) | Decides Allow / Warn / Block for one action, with its whole context and the applicable laws. A restriction needs every one of the N votes AND a cited law; the first Allow ends that part. What it cannot judge WAITS: never blocked, never let through | Runs because a word matched. Words only choose which laws are listed first |
 | **The meta** (`meta_loop.rs`) | Keeps the space current: finds which laws are due, turns ONE at a time into a normal task, has the captured text judged (call site #96, `law_source_check`), records the result, links the text to its law, opens a proposal when a law no longer matches. Woken by RIPPLES (a finished task, a finding, a law change), not by a timer | Changes a law. A changed law is a proposal; the operator applies it |
-| **The consciousness** (I-Loop, `consciousness/review.rs`) | REVIEWS: reads the decisions, the holds and the law changes, and writes what it notices | Decides, blocks, or edits a law |
+| **The consciousness review** (`consciousness/review.rs`) | REVIEWS the decisions as they reach the graph, and writes an insight citing each one that restricted or that the operator took | Decides, blocks, or edits a law |
+| **The I-Loop** (`i_loop.rs`, with the reflection pipeline's question bank) | Asks ITSELF: a bank of self-questions over the consciousness, tied to its identity | Judges anything, or reviews the law. It is given no legal decisions or holds |
 
 **A decision, from start to record.**
 1. A walk gets its task at intake; the prompt is reviewed (Stage 0). After the plan is drafted and simulated the full plan is judged (Stage 8b, then the consciousness gate). A no goes back to the planner with its reasons and the cited laws; the walk ends only on a no that re-planning did not resolve.
@@ -19,7 +20,8 @@
 4. The "one day" rule is only about RE-ASKING: identical content already judged is not judged again the same day, and is judged again as soon as the rules change. It has nothing to do with how long the record is kept.
 
 **How the laws stay up to date.**
-1. Every meta pass rebuilds `legal_review_queue.json`: each source with its reasons (never checked, older than `OZONE_LEGAL_REVIEW_DAYS` = 90, one of the law's own dates passed).
+0. This upkeep is the meta's, on its own gate (`law_gate`: the same ripples, at most one step per 10 minutes, at least one per 6 hours), so a long methodology pass never holds a law back.
+1. Each step rebuilds the queue (each methodology pass also writes it to `legal_review_queue.json`): each source with its reasons (never checked, older than `OZONE_LEGAL_REVIEW_DAYS` = 90, one of the law's own dates passed).
 2. From the queue, the sources that apply to THIS instance (global, its region and what that extends, the policy's nexus) are checked first come, one open task at a time, fewest attempts first. The task is a normal prompt walk, gated like any other, visible in the task window.
 3. When the walk ends (a Task ripple wakes the meta) the capture is read. It counts only if that walk made a successful tool call: an answer from the model's memory is recorded as an attempt, not a check.
 4. The judge answers two yes/no questions: is this the text of the cited source; does it still support the rule as we hold it. Yes to both = `unchanged`, recorded with the text's graph, which is then linked to the rule set. No to the first = an attempt; it is tried again another day. No to the second = `proposal_opened`: a proposal file, a held item and a to-do for the operator, a `LegalChange` ripple.

@@ -1356,6 +1356,11 @@ pub(crate) struct OrchestrationState {
     /// Set while the closure step re-runs blueprint assignment: skip the "reuse a matching stored blueprint" shortcut and build a NEW one
     /// from the now-richer methodology set.
     pub replan: bool,
+    /// Why the last plan was sent back (GATES_IN_SIMULATION_LOOP G2): the simulation's risks, the consciousness gate's reason, the jurisdiction review's reason with the
+    /// laws it cited. Rendered into the planning prompt of a re-plan.
+    pub gate_feedback: Vec<String>,
+    /// The step loop has begun. Until then a stop settles the walk's task by `settle_before_steps`, and a resume re-runs the request through every gate.
+    pub steps_begun: bool,
 
     // PHASE 2: INITIAL MODALITY GRAPHS
     pub modality_graphs: HashMap<String, u64>, // modality_name → graph_id
@@ -2042,7 +2047,7 @@ impl PromptOrchestrator {
         if let Some(src) = request.internal_source.as_deref() {
             origin = origin.mark_internal(src);
         }
-        crate::trace::with_trace(ctx, crate::keyword_program::with_origin(origin, self.orchestrate_traced(request, trace_id))).await
+        crate::trace::with_trace(ctx, crate::keyword_program::with_origin(origin, self.orchestrate_traced(request, trace_id, None))).await
     }
 
     /// Build a fresh `OrchestrationState` for `request` (model window, pipeline index,
@@ -2126,6 +2131,8 @@ impl PromptOrchestrator {
             keywords_extracted: 0,
             floor_used: false,
             replan: false,
+            gate_feedback: Vec::new(),
+            steps_begun: false,
             modality_graphs: HashMap::new(),
             graph_states: HashMap::new(),
             root_modality_list: RootModalityList::default(),
@@ -2189,14 +2196,17 @@ impl PromptOrchestrator {
         state
     }
 
-    async fn orchestrate_traced(
+    /// `task`: the task a resumed walk continues under; None = a new walk, which opens its own at intake.
+    pub(crate) async fn orchestrate_traced(
         &self,
         request: OrchestrationRequest,
         trace_id: String,
+        task: Option<u64>,
     ) -> OrchestrationResponse {
         // MEMORY FLOOR (operator 2026-11-11): an interactive walk PAUSES here until the host has memory for it, then resumes — never skipped, never failed.
         crate::wait_for_memory_floor("orchestrate walk").await;
         let mut state = self.init_state(request.clone(), trace_id).await;
+        state.task_id = task;
         // ── Voice input (Whisper, headless path) ──
         // Non-UI callers attach audio here; the Voice pipeline (#10)
         // transcribes it (local Whisper preferred per config::VoiceConfig).
@@ -2245,9 +2255,13 @@ impl PromptOrchestrator {
             }
         }
 
+        // THE WINDOW: the walk is a task from here on (2026-12-31; it was one only from Stage 9)
+        self.open_walk_task(&mut state).await;
+
         // Check I-Loop before starting (if consciousness enabled)
         if request.consciousness_enabled {
             if let Err(e) = self.wait_for_i_loop().await {
+                let _ = self.pause_pre_task(&mut state, &format!("I-Loop wait failed: {e}")).await;
                 let resp = self.build_error_response(&mut state, format!("I-Loop wait failed: {}", e));
                 // Chat persistence covers early failures too (the prompt must not vanish).
                 let _ = self.persist_chat_turn(&state, &resp).await;
@@ -2256,16 +2270,12 @@ impl PromptOrchestrator {
         }
 
         let result = self.execute_stages(&mut state).await;
-        // FAILURE DOCTRINE (pre-task): a real failure before any task existed becomes a PAUSED task
-        // with the original request checkpointed, instead of a lost run. Decisions (blocks, declines,
-        // holds, clarifications) are not failures and pass through untouched.
-        let result = match result {
-            Err(e) if state.task_id.is_none() && Self::is_pausable_failure(&e) => Err(self.pause_pre_task(&mut state, &e).await),
-            other => other,
-        };
+        // FAILURE DOCTRINE (before the first step): a failure or an operator hold pauses the walk's task with the original request checkpointed; a decision (block,
+        // decline) fails it with the reason; a question to the user pauses it.
+        let result = self.settle_before_steps(&mut state, result).await;
 
-        // Persist the full thinking cycle onto the task record, if one was
-        // created — task creation happens mid-run (Stage 9-11), before the
+        // Persist the full thinking cycle onto the task record — the task
+        // exists from intake, before the
         // log is complete, so it can't be set at enqueue_task time. Runs
         // regardless of success/failure: a failed run's partial thinking log
         // (e.g. several successful AMT passes before a later stage failed)

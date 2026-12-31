@@ -537,8 +537,8 @@ fn spawn_lane(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, 
                     // (5 s doubling, held at 60 s) and retried until it succeeds; the failure stays visible in the ledger row (`failed_*`) meanwhile.
                     // Re-queued from a side task so one failing file never blocks the files behind it.
                     // A HOLD IS A DECISION, NOT A FAILURE (live review 2026-12-31): an error that carries the jurisdiction hold marker means the gate is waiting for
-                    // a person or a judgment (e.g. content bound for an unverified region with a card-shaped number). Retrying such a job every 60 s forever made
-                    // 284 identical attempts in 17 hours (a decision row and re-done analysis each time, through two restarts). A held job is parked: it is
+                    // a person or a judgment (e.g. content bound for an unverified region with a card-shaped number). Retrying such a job every 60 s repeats the analysis and
+                    // writes a decision row each time, and nothing can change until the gate is answered. A held job is parked: it is
                     // retried when an awaiting item changes (`awaiting::await_wake`, at least 60 s after the last attempt) or, at the latest, at the awaiting
                     // backoff ceiling. It is still retried, never dropped (NO SKIP), and its attempt count does not grow.
                     let held = e.contains(super::jurisdiction::policy::AWAITING_PREFIX);

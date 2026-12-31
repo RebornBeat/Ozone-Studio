@@ -713,6 +713,9 @@ pub enum ContainerType {
     // ── Multi-agent coordination (shared-context tool) ─────────────────────
     SharedContextRoot = 252,    // /SharedContext/ root — coordination graph
     CoordinationEvent = 253,    // one mirrored note / decision / file claim
+
+    /// One judged jurisdiction review under /Jurisdiction (orchestrator/jurisdiction/decisions.rs)
+    JurisdictionDecision = 254,
 }
 
 impl ContainerType {
@@ -816,6 +819,7 @@ impl ContainerType {
             Self::JurisdictionRuleSet => "JurisdictionRuleSet",
             Self::SharedContextRoot => "SharedContextRoot",
             Self::CoordinationEvent => "CoordinationEvent",
+            Self::JurisdictionDecision => "JurisdictionDecision",
         }
     }
 

@@ -259,6 +259,10 @@ impl PromptOrchestrator {
             "prompt": state.request.prompt,
             "response": response.response,
             "error": response.error,
+            // THE LEGAL STORY OF THE WALK (2026-12-31): the laws its reviews cited, each with the verdict that cited it (and as edges below)
+            "jurisdiction": state.jurisdiction_gate_result.as_ref().map(|g| serde_json::json!({
+                "blocked": g.blocked, "block_reason": g.block_reason, "cited": g.cited, "warnings": g.warnings, "rules_loaded": g.rules_loaded,
+            })),
             "prompt_graph_ids": state.modality_graphs.values().cloned().collect::<Vec<u64>>(),
         });
         // Same base the readers of `object_store_path` use (OZONE_ZSEI_DATA_DIR, else the configured data dir).
@@ -285,6 +289,7 @@ impl PromptOrchestrator {
         );
         let turn_path = format!("/chat/{}/{}", scope.dir_name(), turn_key);
         let prompt_graph_ids: Vec<u64> = state.modality_graphs.values().cloned().collect();
+        let cited_scopes = state.jurisdiction_gate_result.as_ref().map(|g| g.cited_scopes()).unwrap_or_default();
         let response_text = response.response.clone().filter(|t| !t.trim().is_empty());
         let executor = self.executor.clone();
         let store = self.store.clone();
@@ -312,6 +317,11 @@ impl PromptOrchestrator {
             // Link the turn to the prompt graphs this run built (they already exist).
             for gid in &prompt_graph_ids {
                 retry_until_ok("chat persist: prompt-graph link", || link_related(&store, turn_id, *gid)).await;
+            }
+            // ... and to the rule sets of the laws its reviews cited: the walk's law is a path in the graph
+            for rid in crate::orchestrator::jurisdiction::rule_set_ids_for_scopes(&*store, &cited_scopes).await {
+                let edge = serde_json::json!({ "target_id": rid, "relation_type": "JurisdictionScope", "discovered_via": "Manual" });
+                retry_until_ok("chat persist: cited-law link", || store.add_relationship(turn_id, edge.clone())).await;
             }
 
             // Graph the FULL response text through the text modality (background: entity/topic extraction can be slow).
