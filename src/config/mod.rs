@@ -372,14 +372,17 @@ impl OzoneConfig {
             return;
         }
         let signals = crate::hardware_region::detect().await;
-        match signals.agreed_region() {
+        // the same place `requirements` and the gate read their data from
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| self.general.data_dir.clone());
+        match signals.region_with_memory(crate::hardware_region::settled_region(&data_dir).as_deref()) {
             Some(region) => {
+                crate::hardware_region::remember_region(&data_dir, &region);
                 tracing::info!(
                     region = %region,
                     timezone = ?signals.timezone_name,
                     locale = ?signals.locale_raw,
                     ip_country = ?signals.ip_country,
-                    "Jurisdiction region: auto-detected (at least two of timezone/locale/IP agreed)"
+                    "Jurisdiction region: auto-detected (two of timezone/locale/IP agreed, now or at an earlier boot with the same timezone)"
                 );
                 self.jurisdiction.instance_region = Some(region);
             }

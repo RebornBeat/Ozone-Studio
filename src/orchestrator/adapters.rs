@@ -568,7 +568,7 @@ impl super::StoreAccess for ZseiStoreAdapter {
                 // existing. Every other caller keeps today's default
                 // ("scan") behavior unchanged.
                 // (a JurisdictionDecision is looked up by its own id: any looser match would take one decision for another)
-                strategy: if matches!(other, Some("JurisdictionRuleSet") | Some("ChatSession") | Some("JurisdictionDecision")) {
+                strategy: if matches!(other, Some("JurisdictionRuleSet") | Some("ChatSession") | Some("JurisdictionDecision") | Some("User")) {
                     Some("exact".to_string())
                 } else {
                     None

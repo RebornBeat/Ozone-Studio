@@ -11,6 +11,7 @@ browser_scroll browser_screenshot browser_eval browser_console browser_close`.
 ## Security (locked by default)
 | Control | Env | Default |
 |---|---|---|
+| Official law sites, READ only (open, snapshot, scroll, screenshot, download; never click, type or eval) | the host writes the official sites of its own jurisdictions to `<data dir>/jurisdiction/law_hosts.json`; `OZONE_BROWSER_LAW_HOSTS=off` ignores them | the instance's own list |
 | Hostname allowlist (navigation) | `OZONE_BROWSER_ALLOW_HOSTS=localhost,example.com` (`*` = explicit opt-in) | **LOCKED** (everything refused) |
 | Origin guard before every interaction | always on | on |
 | `browser_eval` | `OZONE_BROWSER_ALLOW_EVAL=1` | off |

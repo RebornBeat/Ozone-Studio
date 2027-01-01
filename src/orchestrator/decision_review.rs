@@ -618,19 +618,21 @@ Return ONLY valid JSON:
         let context = input.get("context").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let laws: Vec<serde_json::Value> = input.get("laws").and_then(|v| v.as_array()).cloned().unwrap_or_default();
         let mut valid_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut laws_text = String::new();
+        let mut law_entries: Vec<(String, String)> = Vec::new(); // (the line that names the law, its text)
         for l in &laws {
             let id = l.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             if id.is_empty() {
                 continue;
             }
-            laws_text.push_str(&format!(
-                "[{}] scope: {} | topic: {} | source: {}\n    text: {}\n",
-                id,
-                l.get("scope").and_then(|v| v.as_str()).unwrap_or(""),
-                l.get("topic").and_then(|v| v.as_str()).unwrap_or(""),
-                l.get("source").and_then(|v| v.as_str()).unwrap_or(""),
-                l.get("text").and_then(|v| v.as_str()).unwrap_or("(no indexed text — source citation only)"),
+            law_entries.push((
+                format!(
+                    "[{}] scope: {} | topic: {} | source: {}",
+                    id,
+                    l.get("scope").and_then(|v| v.as_str()).unwrap_or(""),
+                    l.get("topic").and_then(|v| v.as_str()).unwrap_or(""),
+                    l.get("source").and_then(|v| v.as_str()).unwrap_or(""),
+                ),
+                l.get("text").and_then(|v| v.as_str()).unwrap_or("(no indexed text — source citation only)").to_string(),
             ));
             valid_ids.insert(id.to_lowercase());
         }
@@ -643,6 +645,10 @@ Return ONLY valid JSON:
             .map(|w| (w * 4 / 3).max(1500))
             .unwrap_or(1500);
         let chunks = Self::chunk_task_summary(&context, chunk_chars);
+        // The laws carry their official text now (2026-12-31), so they are sized to the reading window like the context: every part of the context is judged against every part of
+        // the laws; laws that fit are one part, which is exactly the review as it was. Nothing is cut.
+        let law_parts = law_parts(&law_entries, chunk_chars);
+        let units: Vec<(&String, &String)> = chunks.iter().flat_map(|c| law_parts.iter().map(move |l| (c, l))).collect();
         let strength = crate::k_registry::KAlgorithms::global().current_validation_strength().max(1);
         // rank: 0 Allow, 1 Warn, 2 Block
         let mut overall_rank = 0u8;
@@ -654,11 +660,11 @@ Return ONLY valid JSON:
         // (kind + request text) and the chunk text alone, so a law that changed or came into force never re-judged content already judged, across restarts. The
         // fingerprint covers every law's id, scope, topic, source and text exactly as the reviewer reads them (the cited ids are positions in this very list, so a
         // reordered list is a different evidence set too), and the as-of date the prompt states. Rows saved before this change are simply never found again.
-        let laws_fingerprint = {
-            let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
-            blake3::hash(format!("{}\n{}", day, laws_text).as_bytes()).to_hex().as_str()[..16].to_string()
-        };
-        for (chunk_idx, chunk) in chunks.iter().enumerate() {
+        for (chunk_idx, (chunk, laws_text)) in units.iter().copied().enumerate() {
+            let laws_fingerprint = {
+                let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                blake3::hash(format!("{}\n{}", day, laws_text).as_bytes()).to_hex().as_str()[..16].to_string()
+            };
             let chunk_key = compute_review_id(&format!("{}#jr{}#laws{}", review_id, chunk_idx, laws_fingerprint), chunk);
             // cached form: "<rank>|<cited,comma>" in the decision slot. A row that does not read as one is not a verdict: the chunk is judged again (2026-12-31: it read as Allow)
             let cached = load_chunk_judgment(&self.data_dir, &chunk_key).and_then(|(dec, reason)| {
@@ -740,7 +746,7 @@ Return ONLY valid JSON:
                     .await;
                 }
                 if pipeline9_unusable(&result) {
-                    return Err(format!("chunk {}/{} vote {}: all review models returned unusable responses", chunk_idx + 1, chunks.len(), votes_taken));
+                    return Err(format!("chunk {}/{} vote {}: all review models returned unusable responses", chunk_idx + 1, units.len(), votes_taken));
                 }
                 let unwrapped = result.unwrap_or_default();
                 let response = unwrapped.get("response").and_then(|r| r.as_str()).unwrap_or("").to_string();
@@ -770,11 +776,11 @@ Return ONLY valid JSON:
                 }
                 if parsed.iter().map(|p| p.0).collect::<std::collections::BTreeSet<_>>().len() > 1 {
                     catch_confetti_host("jurisdiction_review", votes_taken, &response);
-                    return Err(format!("chunk {}/{} vote {}: confetti (conflicting decisions) caught for review", chunk_idx + 1, chunks.len(), votes_taken));
+                    return Err(format!("chunk {}/{} vote {}: confetti (conflicting decisions) caught for review", chunk_idx + 1, units.len(), votes_taken));
                 }
                 let Some((rank0, cited0, reason0)) = parsed.into_iter().next() else {
                     self.capture_meta(Some((review_id, review_kind)), false, &action, "unknown", 0, "vote-no-judgment", "no valid decision with reasoning", &response);
-                    return Err(format!("chunk {}/{} vote {}: no valid judgment in the response", chunk_idx + 1, chunks.len(), votes_taken));
+                    return Err(format!("chunk {}/{} vote {}: no valid judgment in the response", chunk_idx + 1, units.len(), votes_taken));
                 };
                 // EVIDENCE RULE: a restriction must cite a law id that was actually provided; otherwise it is an Allow vote.
                 let valid_cites: Vec<String> = cited0.iter().filter(|c| valid_ids.contains(&c.to_lowercase())).cloned().collect();
@@ -786,7 +792,7 @@ Return ONLY valid JSON:
                 self.capture_meta(
                     Some((review_id, review_kind)),
                     false,
-                    &format!("{} [chunk {}/{} vote {}/{}]", action.chars().take(160).collect::<String>(), chunk_idx + 1, chunks.len(), votes_taken, strength),
+                    &format!("{} [chunk {}/{} vote {}/{}]", action.chars().take(160).collect::<String>(), chunk_idx + 1, units.len(), votes_taken, strength),
                     "see model_calls",
                     0,
                     match vote_rank { 0 => "allow", 1 => "warn", _ => "block" },
@@ -1011,6 +1017,42 @@ impl PipelineExecutor for DecisionReviewExecutor {
     }
 }
 
+
+/// The laws as the judge reads them, in parts of at most `max` characters. A law whose text is longer than a part is split at its lines, and every piece carries the law's own line
+/// (its id included), so whichever piece shows a violation can cite it. Nothing is cut; a single line longer than a part stays whole.
+fn law_parts(laws: &[(String, String)], max: usize) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    for (line, text) in laws {
+        let whole = format!("{line}\n    text: {text}\n");
+        if whole.len() <= max {
+            entries.push(whole);
+            continue;
+        }
+        let room = max.saturating_sub(line.len() + 40).max(200);
+        let mut pieces: Vec<String> = vec![String::new()];
+        for l in text.lines() {
+            if !pieces.last().map_or(true, |p| p.is_empty()) && pieces.last().map_or(0, |p| p.len()) + l.len() > room {
+                pieces.push(String::new());
+            }
+            if let Some(p) = pieces.last_mut() {
+                p.push_str(l);
+                p.push('\n');
+            }
+        }
+        let n = pieces.len();
+        entries.extend(pieces.into_iter().enumerate().map(|(i, p)| format!("{line}\n    text (piece {} of {n}): {p}", i + 1)));
+    }
+    let mut parts: Vec<String> = vec![String::new()];
+    for e in entries {
+        if !parts.last().map_or(true, |p| p.is_empty()) && parts.last().map_or(0, |p| p.len()) + e.len() > max {
+            parts.push(String::new());
+        }
+        if let Some(p) = parts.last_mut() {
+            p.push_str(&e);
+        }
+    }
+    parts
+}
 
 /// Every non-empty parseable JSON object in a noisy LLM response, in order
 /// (see extract_json_object_shared for why first-only wasn't enough: models
@@ -1381,5 +1423,22 @@ mod call_site_tests {
         assert!(out.contains_key("jurisdiction_review"), "[jurisdiction] review_model is the alias for the jurisdiction_review site");
         let none = resolve_call_site_models(&avail, &HashMap::new(), None);
         assert!(none.is_empty(), "nothing configured = nothing changes");
+    }
+}
+
+#[cfg(test)]
+mod law_part_tests {
+    use super::law_parts;
+
+    #[test]
+    fn laws_that_fit_are_one_part_and_a_long_law_loses_nothing() {
+        let short = vec![("[L1] a".to_string(), "x".to_string()), ("[L2] b".to_string(), "y".to_string())];
+        assert_eq!(law_parts(&short, 1500), vec!["[L1] a\n    text: x\n[L2] b\n    text: y\n".to_string()], "exactly the text as it was");
+        let long: String = (1..=300).map(|i| format!("Artículo {i}. texto\n")).collect();
+        let parts = law_parts(&[("[L1] Ley 172-13".to_string(), long), short[1].clone()], 1500);
+        assert!(parts.len() > 3 && parts.iter().all(|p| p.len() <= 1600));
+        let all = parts.concat();
+        assert!((1..=300).all(|i| all.contains(&format!("Artículo {i}. texto\n"))) && all.contains("[L2] b"));
+        assert!(parts.iter().take(parts.len() - 1).all(|p| p.contains("[L1]")), "every piece can be cited");
     }
 }

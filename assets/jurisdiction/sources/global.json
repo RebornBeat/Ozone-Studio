@@ -1,0 +1,10 @@
+{
+  "scope": "global",
+  "note": "Official sites of the U.N.-level instruments. Every host here is already cited as official by a rule of global.json; `verified` is empty because none was opened when this list was written (2026-12-31). The other hosts the rules cite are added by the reader (sources.rs), so none is missing.",
+  "sources": [
+    { "host": "www.ohchr.org", "tier": "international", "covers": [], "languages": ["en"], "backup_of": null, "verified": "" },
+    { "host": "www.un.org", "tier": "international", "covers": [], "languages": ["en"], "backup_of": "www.ohchr.org", "verified": "" },
+    { "host": "legal.un.org", "tier": "international", "covers": [], "languages": ["en"], "backup_of": "www.ohchr.org", "verified": "" },
+    { "host": "documents.un.org", "tier": "international", "covers": [], "languages": ["en"], "backup_of": "www.ohchr.org", "verified": "" }
+  ]
+}

@@ -488,7 +488,9 @@ impl AuthSystem {
         };
         
         self.users.write().await.insert(user_id, user.clone());
-        
+        // the person behind this id, for the jurisdictions they stated (jurisdiction/people.rs)
+        crate::orchestrator::jurisdiction::people::note_user(user_id, public_key);
+
         tracing::info!("Created new user {}", user_id);
         
         Ok(user)

@@ -1049,6 +1049,14 @@ export function fetchLegalReviewQueue() {
 export function decideOutboundTransfer(scope: "content" | "region", key: string, approve: boolean, awaitId?: string, by = "operator") {
   return hostPost<{ success: boolean; error?: string }>("/jurisdiction/outbound/approve", { scope, key, approve, await_id: awaitId, by });
 }
+/** What applies to the person asking: the instance's region, the jurisdictions they stated, the scopes in force for them. */
+export function fetchMyJurisdictions() {
+  return hostGet<{ success: boolean; known_person: boolean; instance_region: string | null; stated: string[]; in_force: { scope: string; has_rules: boolean }[] }>("/jurisdiction/me");
+}
+/** State one's own jurisdictions: added to the instance's, never replacing them. An empty list takes them away again. */
+export function stateMyJurisdictions(jurisdictions: string[]) {
+  return hostPost<{ success: boolean; error?: string; stated?: string[] }>("/jurisdiction/me", { jurisdictions });
+}
 /** Close a law-change proposal: `applied` = the operator updated the rule file; false = dismissed. Edits no law itself. */
 export function decideLawChange(awaitId: string, applied: boolean, by = "operator") {
   return hostPost<{ success: boolean; error?: string }>("/jurisdiction/law_change", { await_id: awaitId, applied, by });

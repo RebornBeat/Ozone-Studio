@@ -87,6 +87,66 @@ impl HardwareRegionSignals {
         }
         None
     }
+
+    /// `agreed_region`, with what this instance settled on before (2026-12-31). A machine in the Dominican Republic with a U.S. locale (this one) is placed by timezone + internet
+    /// lookup; offline at boot, only two contradicting signals are left and it had no country, so only the global laws; behind a U.S. VPN, locale + lookup made it American.
+    /// A region agreed earlier stands as long as the machine's own TIMEZONE still says it; a machine that moved changes its timezone and is settled afresh.
+    pub fn region_with_memory(&self, settled_before: Option<&str>) -> Option<String> {
+        match (settled_before, self.timezone_country.as_deref()) {
+            (Some(s), Some(tz)) if s.eq_ignore_ascii_case(tz) => Some(tz.to_uppercase()),
+            _ => self.agreed_region(),
+        }
+    }
+}
+
+const MEMORY_FILE: &str = "jurisdiction_region_settled.json";
+
+/// The region this instance settled on at an earlier boot, if any.
+pub fn settled_region(data_dir: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(data_dir).join(MEMORY_FILE)).ok()?).ok()?;
+    v["region"].as_str().map(String::from)
+}
+
+/// Remember it (written only when it changed).
+pub fn remember_region(data_dir: &str, region: &str) {
+    if settled_region(data_dir).as_deref() != Some(region) {
+        let _ = std::fs::create_dir_all(data_dir);
+        if let Err(e) = std::fs::write(std::path::Path::new(data_dir).join(MEMORY_FILE), serde_json::json!({ "region": region }).to_string()) {
+            tracing::warn!(error = %e, "Jurisdiction region: could not be remembered for the next boot");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signals(tz: &str, locale: &str, ip: Option<&str>) -> HardwareRegionSignals {
+        HardwareRegionSignals { timezone_country: timezone_country_table().get(tz).cloned(), locale_country: Some(locale.into()), ip_country: ip.map(String::from), ..Default::default() }
+    }
+
+    #[test]
+    fn a_dominican_machine_is_placed_in_the_dominican_republic() {
+        let rd = "America/Santo_Domingo";
+        assert_eq!(signals(rd, "DO", None).agreed_region().as_deref(), Some("DO"), "Dominican locale, offline");
+        assert_eq!(signals(rd, "US", Some("DO")).agreed_region().as_deref(), Some("DO"), "U.S. locale, online");
+        // the first boot offline with a U.S. locale cannot be settled; every later one is
+        let offline = signals(rd, "US", None);
+        assert_eq!(offline.region_with_memory(None), None);
+        assert_eq!(offline.region_with_memory(Some("DO")).as_deref(), Some("DO"));
+        assert_eq!(signals(rd, "US", Some("US")).region_with_memory(Some("DO")).as_deref(), Some("DO"), "a VPN does not move the machine");
+        assert_eq!(signals("America/New_York", "US", Some("US")).region_with_memory(Some("DO")).as_deref(), Some("US"), "a machine that moved is settled afresh");
+    }
+
+    #[test]
+    fn the_settled_region_is_remembered() {
+        let dir = std::env::temp_dir().join(format!("oz-region-{}", std::process::id()));
+        let d = dir.to_string_lossy().to_string();
+        assert_eq!(settled_region(&d), None);
+        remember_region(&d, "DO");
+        assert_eq!(settled_region(&d).as_deref(), Some("DO"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// System's own timezone name, e.g. "America/New_York". Tries the portable

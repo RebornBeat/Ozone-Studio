@@ -1389,3 +1389,5 @@ Owed in math: a proof's title is not read; `VerifyStep`'s `allowed_rules` is unr
 
 Decided NOT to add (review-before-judge, guide section 1): a judge that clears a personal-data pattern hit. The live false hit was a defect in the pattern (the decimals of a number read as a card number) and is fixed there.
 Site #35 (`jurisdiction_review`) is unchanged; each of its judged verdicts is now also a `JurisdictionDecision` node.
+
+2026-12-31, later: site #35 now reads each law's captured official text when the meta has checked it (`law_evidence`), and judges large laws in window-sized parts (`law_parts`: every context part against every law part, strictest wins, one part = the call as it was). Sites #35 (plan) and the consciousness gate are asked at the same time from one shared context (`judge_plan`).

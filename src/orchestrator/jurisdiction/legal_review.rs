@@ -74,6 +74,18 @@ fn url_of(source: &str) -> Option<String> {
     if u.is_empty() { None } else { Some(u.to_string()) }
 }
 
+/// The host a source cites, lower case.
+pub(crate) fn host_of(source: &str) -> Option<String> {
+    let u = url_of(source)?;
+    let host = u.split_once("://")?.1.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?.to_lowercase();
+    super::sources::valid_host(&host).then_some(host)
+}
+
+/// How a source is named in the queue and in the review log: its URL as cited, else the start of the citation.
+pub(crate) fn source_key(source: &str) -> String {
+    url_of(source).unwrap_or_else(|| source.chars().take(120).collect())
+}
+
 /// The URL as a browser opens it (spaces percent-encoded). The queue's `key` keeps the URL exactly as cited.
 fn openable(url: &str) -> String {
     url.replace(' ', "%20")
@@ -147,7 +159,7 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
         let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
         for r in v["rules"].as_array().into_iter().flatten() {
             let Some(source) = r["source"].as_str().filter(|s| !s.trim().is_empty()) else { continue };
-            let sid = url_of(source).unwrap_or_else(|| source.chars().take(120).collect());
+            let sid = source_key(source);
             let key = format!("{label}|{sid}");
             let a = accs.entry(key).or_insert_with(|| {
                 total_sources += 1;
@@ -231,8 +243,15 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
             continue;
         }
         let how = match url_of(&a.source) {
+            // a browser shows a PDF without its text: it is downloaded and read as a document
+            Some(u) if u.to_lowercase().contains(".pdf") => format!(
+                "Use the browser tool's browser_download to download {} and the document tool's document_extract to read it. Quote verbatim, with article numbers, the text that supports: {}. Capture the quoted text as text so it can be graphed as legal text for the {} jurisdiction. Say plainly if the document cannot be read.",
+                openable(&u),
+                a.topics.join("; "),
+                a.scope.to_uppercase()
+            ),
             Some(u) => format!(
-                "Use the browser tool to open {} and quote verbatim, with article numbers, the text that supports: {}. Capture the quoted text as text so it can be graphed as legal text for the {} jurisdiction. Say plainly if the page cannot be read.",
+                "Use the browser tool to open {} and quote verbatim, with article numbers, the text that supports: {}. Capture the quoted text as text so it can be graphed as legal text for the {} jurisdiction. A snapshot shows the start of a long page: read on with browser_snapshot's text_offset until the articles are found. Say plainly if the page cannot be read.",
                 openable(&u),
                 a.topics.join("; "),
                 a.scope.to_uppercase()
@@ -258,6 +277,11 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
 
 fn default_dirs() -> Vec<PathBuf> {
     vec![PathBuf::from(super::policy::data_dir()).join("jurisdiction"), crate::bootstrap::BootstrapManager::resolve_assets_dir().join("jurisdiction")]
+}
+
+/// The scopes this instance holds a rule file for.
+pub(crate) fn scopes_with_content() -> std::collections::HashSet<String> {
+    content_files(&default_dirs()).into_keys().collect()
 }
 
 /// The queue now (used by the route; nothing is written).

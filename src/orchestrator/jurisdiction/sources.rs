@@ -122,9 +122,46 @@ pub fn read_sources_in(dirs: &[PathBuf], scope: &str) -> (Vec<SourceEntry>, Vec<
     (entries, rejected)
 }
 
-/// The sources of one scope in the standard places.
+/// The sources of one scope in the standard places: its file, then every other host its OWN rules cite as official (tier `official`, `verified` empty: cited, not
+/// confirmed). So every scope that has rules has sources, and none is invented (2026-12-31).
 pub fn read_sources(scope: &str) -> (Vec<SourceEntry>, Vec<String>) {
-    read_sources_in(&content_dirs(), scope)
+    let dirs = content_dirs();
+    let (mut entries, rejected) = read_sources_in(&dirs, scope);
+    add_cited_hosts(&mut entries, &dirs, scope);
+    (entries, rejected)
+}
+
+fn add_cited_hosts(entries: &mut Vec<SourceEntry>, dirs: &[PathBuf], scope: &str) {
+    let scope = scope.to_lowercase();
+    if !valid_scope(&scope) {
+        return;
+    }
+    let files = if scope == "global" { vec!["global.json".to_string()] } else { vec![format!("national/{scope}.json"), format!("local/{scope}.json")] };
+    let Some(rules) = dirs.iter().flat_map(|d| files.iter().map(move |f| d.join(f))).find_map(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return };
+    let primary = entries.iter().find(|e| is_authoritative(&e.tier) && e.backup_of.is_none()).map(|e| e.host.clone());
+    for r in rules["rules"].as_array().into_iter().flatten().filter(|r| r["official_source"].as_bool() == Some(true)) {
+        let Some(host) = r["source"].as_str().and_then(super::legal_review::host_of) else { continue };
+        let topic = r["condition"].as_str().unwrap_or("").to_string();
+        match entries.iter_mut().find(|e| e.host == host) {
+            // a host this function added covers the topics it is cited for; one from the file keeps what the file says
+            Some(e) if e.verified.is_empty() && !e.covers.is_empty() && !e.covers.contains(&topic) => e.covers.push(topic),
+            Some(_) => {}
+            None => entries.push(SourceEntry { host, tier: "official".into(), covers: vec![topic], languages: vec![], backup_of: primary.clone(), verified: String::new() }),
+        }
+    }
+}
+
+/// Tell the browser tool which official sites it may READ for the law checks: the authoritative hosts of these scopes, in `jurisdiction/law_hosts.json` (written only when it
+/// changed). The tool lets them be opened and read, never clicked or typed into.
+pub fn publish_law_hosts(data_dir: &str, scopes: &[String]) {
+    let mut hosts: Vec<String> = scopes.iter().flat_map(|s| read_sources(s).0).filter(|e| is_authoritative(&e.tier)).map(|e| e.host).collect();
+    hosts.sort();
+    hosts.dedup();
+    let body = serde_json::json!({ "scopes": scopes, "hosts": hosts }).to_string();
+    let path = Path::new(data_dir).join("jurisdiction/law_hosts.json");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
+        crate::durable_write::replace(path, body.into_bytes());
+    }
 }
 
 /// Every AUTHORITATIVE host (primaries and their backups) of the given scopes, once each: what a capture walk of those scopes may open. Feed this to the
@@ -175,14 +212,14 @@ pub const FAILURE_LOG: &str = "legal_source_failures.jsonl";
 
 /// Record that a source could not be used (unreachable, text unreadable, host refused): an append-only row, and a `LegalSourceFailure` finding so the meta loops
 /// and the assistant hear it. `reason` is a short machine reason (never page text). The caller then tries `pick_source` again with the host added to `failed`.
-pub fn record_failure(scope: &str, host: &str, reason: &str) {
+pub fn record_failure(data_dir: &str, scope: &str, host: &str, reason: &str) {
     let row = serde_json::json!({
         "at_ms": chrono::Utc::now().timestamp_millis(),
         "scope": scope.to_lowercase(),
         "host": host,
         "reason": reason.chars().take(200).collect::<String>(),
     });
-    crate::durable_write::append_json(Path::new(&super::policy::data_dir()).join(FAILURE_LOG), &row);
+    crate::durable_write::append_json(Path::new(data_dir).join(FAILURE_LOG), &row);
     crate::orchestrator::ripple_class::emit_finding("LegalSourceFailure");
 }
 
@@ -205,6 +242,23 @@ mod tests {
         assert_eq!(ok.len(), 1);
         assert_eq!(bad.len(), 4, "{bad:?}");
         assert!(parse_sources("not json").1[0].contains("not valid JSON"));
+    }
+
+    // the shipped lists for a Dominican instance: every entry is valid, every primary has a backup, and the hosts the rules cite as official are all there
+    #[test]
+    fn a_dominican_instance_has_official_sources_with_backups() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/jurisdiction");
+        for scope in ["do", "global"] {
+            let (mut list, bad) = read_sources_in(&[dir.clone()], scope);
+            assert!(bad.is_empty(), "{bad:?}");
+            assert!(primaries_without_backup(&list).is_empty(), "{scope}");
+            add_cited_hosts(&mut list, &[dir.clone()], scope);
+            assert!(list.iter().any(|e| e.host == if scope == "do" { "www.dgjp.gob.do" } else { "www.icc-cpi.int" }), "a cited official host is added");
+            assert_eq!(list.iter().map(|e| &e.host).collect::<std::collections::HashSet<_>>().len(), list.len(), "each host once");
+        }
+        let (list, _) = read_sources_in(&[dir], "do");
+        assert_eq!(pick_source(&list, None, &[]).unwrap().host, "www.consultoria.gov.do");
+        assert_eq!(pick_source(&list, None, &["www.consultoria.gov.do".to_string()]).unwrap().host, "www.camaradediputados.gob.do");
     }
 
     #[test]

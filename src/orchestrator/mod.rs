@@ -5704,6 +5704,18 @@ impl PromptOrchestrator {
         success: bool,
         summary: &str,
     ) {
+        Self::announce_stage(state, stage, name, success, summary);
+        state.stages.push(StageResult {
+            stage,
+            name: name.to_string(),
+            success,
+            duration_ms: 0,
+            output_summary: Some(summary.to_string()),
+        });
+    }
+
+    /// The live half of `record_stage` (the log line and the stage event), for a gate that only reads the state while it judges.
+    fn announce_stage(state: &OrchestrationState, stage: u8, name: &str, success: bool, summary: &str) {
         // Previously silent — stages_completed only reached the caller once
         // the ENTIRE orchestrate() call returned (it's a single blocking HTTP
         // response, not streamed), so a long-running stage (e.g. Stage 7
@@ -5729,13 +5741,6 @@ impl PromptOrchestrator {
             summary,
             0,
         );
-        state.stages.push(StageResult {
-            stage,
-            name: name.to_string(),
-            success,
-            duration_ms: 0,
-            output_summary: Some(summary.to_string()),
-        });
     }
 
     fn record_stage_timed(

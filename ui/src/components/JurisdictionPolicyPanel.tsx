@@ -20,7 +20,9 @@ import {
   fetchJurisdictionDecisions,
   fetchJurisdictionPolicy,
   fetchLegalReviewQueue,
+  fetchMyJurisdictions,
   LegalReviewQueue,
+  stateMyJurisdictions,
   planErasure,
   saveJurisdictionPolicy,
   setJurisdictionAgreement,
@@ -34,6 +36,46 @@ const warnChip: React.CSSProperties = { ...chip, borderColor: "#a35a2a", color: 
 const btn: React.CSSProperties = { padding: "3px 10px", borderRadius: 6, border: "1px solid #3a5470", background: "#162434", color: "#d7e4f3", cursor: "pointer", fontSize: 12.5 };
 const input: React.CSSProperties = { background: "#0c141c", border: "1px solid #2a3a4d", borderRadius: 6, color: "#d7e4f3", padding: "3px 8px", fontSize: 12.5 };
 const label: React.CSSProperties = { fontSize: 12, color: "#8fa7bf", display: "block", marginBottom: 2 };
+
+/** Which law applies to the person asking, and the jurisdictions they add for themselves. */
+const MyJurisdictions: React.FC = () => {
+  const [me, setMe] = useState<Awaited<ReturnType<typeof fetchMyJurisdictions>> | null>(null);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const r = await fetchMyJurisdictions();
+      if (!r?.success) throw new Error("the host did not answer");
+      setMe(r);
+      setText(r.stated.join(", "));
+    } catch {
+      setMe(null); // an older host without the route
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!me) return null;
+  const save = async () => {
+    const r = await stateMyJurisdictions(text.split(",").map((s) => s.trim()).filter(Boolean));
+    setNote(r.success ? "Saved." : `Not saved: ${r.error}`);
+    if (r.success) load();
+  };
+  return (
+    <div style={card}>
+      <div className="omono" style={{ fontWeight: 600, marginBottom: 6 }}>Law that applies to you</div>
+      <div style={{ marginBottom: 6 }}>
+        {me.in_force.map((s) => (
+          <span key={s.scope} style={s.has_rules ? okChip : warnChip}>{s.scope === "global" ? "U.N. (global)" : s.scope.toUpperCase()}{s.has_rules ? "" : ": no rules on file"}</span>
+        ))}
+      </div>
+      <label style={label}>
+        {me.instance_region ? `This instance is under ${me.instance_region}. ` : "This instance has no region yet. "}Add your own jurisdictions if you are also under another law (codes, for example do, us-ny, eu). They only add laws.
+      </label>
+      <input style={{ ...input, width: 220 }} value={text} disabled={!me.known_person} onChange={(e) => setText(e.target.value)} />{" "}
+      <button style={btn} disabled={!me.known_person} onClick={save}>Save</button>
+      {note && <span style={{ marginLeft: 8, fontSize: 12.5 }}>{note}</span>}
+    </div>
+  );
+};
 
 export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: number }> = ({ compact = false, pollMs = 20000 }) => {
   const [data, setData] = useState<JurisdictionPolicyResponse | null>(null);
@@ -96,6 +138,7 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
         agreements and requirements need. This is engineering configuration, not legal advice — have qualified counsel review it.
       </div>
       {msg && <div style={{ ...card, color: "#9fd4b4" }}>{msg}</div>}
+      <MyJurisdictions />
       {!compact && <HeldCallsPanel />}
       {!compact && <MergeDefaultsCard onDone={load} />}
       {data.region_known === false && (

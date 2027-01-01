@@ -5,9 +5,17 @@
 use super::*;
 
 /// Did a gate RESTRICT the plan (a verdict the planner can answer), as against a failure or a wait that ended? Read from the two gates' own messages
-/// (`jurisdiction_block_message`, `stage_5_consciousness_gate`), whose texts are kept as they were.
+/// (`jurisdiction_block_message`, `apply_consciousness`), whose texts are kept as they were.
 fn is_gate_restriction(error: &str) -> bool {
     error.starts_with("Consciousness gate declined:") || error.contains("blocked by jurisdiction gate")
+}
+
+/// What both gates read of a plan (`gate_context`): the whole AMT, the steps with where they go and what they send, the methodology rules in force, the simulation's critique.
+pub(crate) struct GateContext {
+    pub amt: String,
+    pub steps: String,
+    pub rules: String,
+    pub simulation: String,
 }
 
 impl PromptOrchestrator {
@@ -250,31 +258,86 @@ impl PromptOrchestrator {
 
     /// Both gates over the plan as it is now: the reasons of the gates that RESTRICT it (empty = both passed). Each gate runs whatever the other said, so a re-plan sees every
     /// reason at once. `Err` = something that is not a verdict (a store error, a cancelled wait): it ends the walk as before.
-    async fn judge_plan(&self, state: &mut OrchestrationState) -> Result<Vec<String>, String> {
-        let mut restrictions: Vec<String> = Vec::new();
+    /// G4 + G5 (2026-12-31): the context is assembled once and shared, and the two gates judge at the same time from the same unchanged state; their outcomes are written after
+    /// both have answered. They stay two independent judgements: neither is shown the other's answer.
+    pub(crate) async fn judge_plan(&self, state: &mut OrchestrationState) -> Result<Vec<String>, String> {
+        let started = std::time::Instant::now();
+        let ctx = self.gate_context(state).await;
+        let enabled = state.request.consciousness_enabled;
         // STAGE 8b: Jurisdiction FULL Gate (operator, 2026-10-01: Stage 0 is the soft run on the raw prompt; the full run judges the RESOLVED PLAN, post-simulation,
-        // pre-execution). FIRST since 2026-12-31: the consciousness gate is shown the jurisdiction outcome, and it used to be shown the intake's only.
-        tracing::info!(stage = 14, "Stage 8b (Jurisdiction Full Gate, stage key 14) starting");
+        // pre-execution). STAGE 8: Consciousness Decision Gate.
+        tracing::info!(stage = 14, consciousness = enabled, "Stages 8b (Jurisdiction Full Gate, stage key 14) and 8 (Consciousness Gate) starting");
         self.emit_marker(state, "[8b]", "");
-        if let Err(e) = self.stage_jurisdiction_full_gate(state).await {
+        let inputs = if enabled { self.consciousness_gate_inputs(state, &ctx) } else { Vec::new() };
+        let (law, mind) = {
+            let seen: &OrchestrationState = state;
+            tokio::join!(self.judge_resolved_plan(seen, &ctx), async {
+                if enabled { Some(self.judge_consciousness(seen, inputs).await) } else { None }
+            })
+        };
+        let mut restrictions: Vec<String> = Vec::new();
+        let law = self.apply_full_gate(state, law);
+        let mind = match mind {
+            Some(Ok((answer, waits))) => self.apply_consciousness(state, answer, waits, started),
+            Some(Err(e)) => Err(e),
+            None => {
+                self.record_stage(state, 8, "Consciousness Gate", true, "Skipped (disabled)");
+                Ok(())
+            }
+        };
+        for e in [law, mind].into_iter().filter_map(|r| r.err()) {
             if !is_gate_restriction(&e) {
                 return Err(e);
             }
             restrictions.push(e);
         }
-        // STAGE 8: Consciousness Decision Gate
-        if state.request.consciousness_enabled {
-            tracing::info!(stage = 8, "Stage 8 (Consciousness Gate) starting");
-            if let Err(e) = self.stage_5_consciousness_gate(state).await {
-                if !is_gate_restriction(&e) {
-                    return Err(e);
-                }
-                restrictions.push(e);
-            }
-        } else {
-            self.record_stage(state, 8, "Consciousness Gate", true, "Skipped (disabled)");
-        }
         Ok(restrictions)
+    }
+
+    /// The full context of a plan, assembled once for both gates (G4).
+    pub(crate) async fn gate_context(&self, state: &OrchestrationState) -> GateContext {
+        fn render(node: &crate::orchestrator::AMTNode, depth: usize, out: &mut String) {
+            out.push_str(&format!("{}- {}\n", "  ".repeat(depth), node.content));
+            for child in &node.children {
+                render(child, depth + 1, out);
+            }
+        }
+        let mut amt = String::new();
+        if let Some(root) = &state.amt {
+            render(root, 0, &mut amt);
+        }
+        // what will execute, and WHERE: provider, tool or pipeline and the arguments of each step
+        let mut steps = String::new();
+        for s in &state.blueprint_steps {
+            steps.push_str(&format!("{} (action: {})\n", super::jurisdiction::step_action_line(s), s.action));
+            for sub in &s.sub_steps {
+                steps.push_str(&format!("    {}\n", sub.action));
+            }
+        }
+        let mut rules = String::new();
+        for &method_id in state.methodologies.iter() {
+            if let Ok(Some(container)) = self.store.get_container(method_id).await {
+                let name = container.pointer("/local_state/metadata/name").and_then(|n| n.as_str()).unwrap_or("Unknown");
+                match Self::rules_text_for(state, method_id, &container) {
+                    Some(text) => rules.push_str(&format!("  - {}: {}\n", name, text)),
+                    None => rules.push_str(&format!("  - {} (no rules on file)\n", name)),
+                }
+            }
+        }
+        // the simulation's own critique of the plan
+        let simulation = match &state.simulation_result {
+            Some(sim) if sim.step_predictions.is_empty() => format!("Overall feasibility: {}\n(no per-step predictions parsed)", sim.overall_feasibility),
+            Some(sim) => {
+                let lines: Vec<String> = sim
+                    .step_predictions
+                    .iter()
+                    .map(|p| format!("  Step {}: needs [{}], produces [{}], risks [{}]", p.step, p.needs.join(", "), p.produces.join(", "), p.risks.join(", ")))
+                    .collect();
+                format!("Overall feasibility: {}\n{}", sim.overall_feasibility, lines.join("\n"))
+            }
+            None => "(simulation stage did not run or produced no result)".to_string(),
+        };
+        GateContext { amt, steps, rules, simulation }
     }
 
     pub(crate) async fn execute_stages(&self, state: &mut OrchestrationState) -> Result<(), String> {
@@ -2701,7 +2764,7 @@ steps this AMT's branch count above actually requires, not necessarily two):
         Ok(())
     }
 
-    async fn stage_4_zero_shot_simulation(
+    pub(crate) async fn stage_4_zero_shot_simulation(
         &self,
         state: &mut OrchestrationState,
     ) -> Result<(), String> {
@@ -3212,11 +3275,9 @@ Return JSON:
         Ok(())
     }
 
-    async fn stage_5_consciousness_gate(
-        &self,
-        state: &mut OrchestrationState,
-    ) -> Result<(), String> {
-        let stage_start = std::time::Instant::now();
+    /// What the consciousness gate is asked, one input per part when the plan or its rules are larger than its share of the window. (The gate is three steps since 2026-12-31:
+    /// these inputs, `judge_consciousness` which only reads, and `apply_consciousness` which writes the outcome; so it can be judged beside the jurisdiction gate, G5.)
+    fn consciousness_gate_inputs(&self, state: &mut OrchestrationState, ctx: &GateContext) -> Vec<serde_json::Value> {
         self.emit_marker(state, "[8.1]", "");
 
         // Call decision_gate pipeline (#39) — now carrying the FULL
@@ -3228,24 +3289,8 @@ Return JSON:
         // inside the review (wire-before-drop: same execute(39) call
         // shape, real decision inside).
         tracing::info!(stage = 8, "[8.1] consciousness gate: assembling full traversed picture (AMT + blueprint + jurisdiction + methodology rules + simulation)");
-        let mut amt_full = String::new();
-        if let Some(amt) = &state.amt {
-            fn render(node: &crate::orchestrator::AMTNode, depth: usize, out: &mut String, budget: &mut usize) {
-                if *budget == 0 { return; }
-                let line = format!("{}- {}\n", "  ".repeat(depth), node.content);
-                *budget = budget.saturating_sub(line.len());
-                out.push_str(&line);
-                for child in &node.children {
-                    render(child, depth + 1, out, budget);
-                }
-            }
-            // Full render here; sized to the window below. The AMT is the
-            // source of truth for this review. The old fixed 1200-char floor
-            // is removed; the budget is window/8 tokens, and every cut is
-            // recorded by render_within_window (an unknown window cuts nothing).
-            let mut unbounded = usize::MAX;
-            render(amt, 0, &mut amt_full, &mut unbounded);
-        }
+        // The whole AMT (the source of truth for this review), from the context both gates share; sized to the window below.
+        let amt_full = ctx.amt.clone();
         // E9 5.2 (2026-12-01; never cut — chunk): an AMT larger than the gate's share of the window (window / 8) was TRIMMED (the cut recorded,
         // the rest never judged). Now it is split at whole tree lines into spans of that size, each span carrying the root intent line, and
         // the gate judges EVERY span with the same plan / blueprint / jurisdiction / methodology / simulation context. Merge (asymmetric, like
@@ -3281,55 +3326,13 @@ Return JSON:
         } else {
             super::amt::render_within_window(state, "gate_amt_render", 8, amt_full)
         };
-        let blueprint_render = state
-            .blueprint_steps
-            .iter()
-            .map(|s| format!(
-                "Step {}: {} - {} (pipeline {})",
-                s.step_index, s.action, s.description, s.pipeline_id
-            ))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let jurisdiction_ctx = Self::jurisdiction_summary(state);
-        // The simulation's own self-critique (stage 4's real predictions —
-        // see SimulationOutcome) — this was claimed in the doc comment
-        // above before it was actually wired; now real.
-        let simulation_render = match &state.simulation_result {
-            Some(sim) => {
-                let steps_text = if sim.step_predictions.is_empty() {
-                    "(no per-step predictions parsed)".to_string()
-                } else {
-                    sim.step_predictions
-                        .iter()
-                        .map(|p| {
-                            format!(
-                                "  Step {}: needs [{}], produces [{}], risks [{}]",
-                                p.step,
-                                p.needs.join(", "),
-                                p.produces.join(", "),
-                                p.risks.join(", ")
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                format!("Overall feasibility: {}\n{}", sim.overall_feasibility, steps_text)
-            }
-            None => "(simulation stage did not run or produced no result)".to_string(),
-        };
-        let mut methods_render = String::new();
-        for &method_id in state.methodologies.iter() {
-            if let Ok(Some(container)) = self.store.get_container(method_id).await {
-                let name = container
-                    .get("local_state").and_then(|l| l.get("metadata"))
-                    .and_then(|m| m.get("name")).and_then(|n| n.as_str())
-                    .unwrap_or("Unknown");
-                match Self::rules_text_for(state, method_id, &container) {
-                    Some(rules) => methods_render.push_str(&format!("  - {}: {}\n", name, rules)),
-                    None => methods_render.push_str(&format!("  - {} (no rules on file)\n", name)),
-                }
-            }
-        }
+        let blueprint_render = ctx.steps.clone();
+        let jurisdiction_ctx = format!(
+            "{}\n(That is the law's outcome for the REQUEST. The law judges this plan in its own review, at the same time as you: judge the plan's alignment, not its legality.)",
+            Self::jurisdiction_summary(state)
+        );
+        let simulation_render = ctx.simulation.clone();
+        let methods_render = ctx.rules.clone();
 
         // Methodology rules are never trimmed for the gate (2026-12-17): over their window share they are judged in parts, like the AMT. A gate cannot hold a plan to a rule it was not shown.
         let method_spans: Vec<String> = {
@@ -3358,7 +3361,8 @@ Return JSON:
             "action": "Evaluate",
             "task_id": 0,
             "task_summary": format!(
-                "THE PLAN UNDER REVIEW (the blueprint is the goal — nothing has executed yet; judge the plan and its judgment with everything connected to it):\n\nREQUEST:\n{}\n\nAMT (SOURCE OF TRUTH):\n{}\n\nBLUEPRINT STEPS:\n{}\n\nJURISDICTION OUTCOME:\n{}\n\nMETHODOLOGY RULES IN SCOPE:\n{}\n\nSIMULATION PREDICTIONS (the system's own self-critique of this plan, from stage 4):\n{}",
+                "THE PLAN UNDER REVIEW (the blueprint is the goal — {}; judge the plan and its judgment with everything connected to it):\n\nREQUEST:\n{}\n\nAMT (SOURCE OF TRUTH):\n{}\n\nBLUEPRINT STEPS:\n{}\n\nJURISDICTION OUTCOME:\n{}\n\nMETHODOLOGY RULES IN SCOPE:\n{}\n\nSIMULATION PREDICTIONS (the system's own self-critique of this plan, from stage 4):\n{}",
+                if state.steps_begun { "its earlier steps have run, the steps added last have not" } else { "nothing has executed yet" },
                 request_text,
                 amt_render,
                 blueprint_render,
@@ -3414,6 +3418,12 @@ Return JSON:
         } else {
             gate_inputs
         };
+        gate_inputs
+    }
+
+    /// Ask the consciousness gate; reads the state, writes nothing to it. Returns the deciding answer and what it had to wait for.
+    async fn judge_consciousness(&self, state: &OrchestrationState, gate_inputs: Vec<serde_json::Value>) -> Result<(serde_json::Value, Vec<String>), String> {
+        let mut waits: Vec<String> = Vec::new();
         let span_count = gate_inputs.len();
         let mut span_results: Vec<serde_json::Value> = Vec::with_capacity(span_count);
         for (span_i, input) in gate_inputs.into_iter().enumerate() {
@@ -3476,13 +3486,9 @@ Return JSON:
                 "[8.3w] consciousness gate AWAITING meta judgment (not proceeding): {}",
                 why
             );
-            self.record_stage(
-                state,
-                8,
-                "Consciousness Gate",
-                true,
-                &format!("AWAITING meta judgment (attempt {}): {}", attempts, why),
-            );
+            let note = format!("AWAITING meta judgment (attempt {}): {}", attempts, why);
+            Self::announce_stage(state, 8, "Consciousness Gate", true, &note); // seen live now; on the walk's stage list when the gate is applied
+            waits.push(note);
             let wait = std::time::Duration::from_secs(super::awaiting::backoff_secs(attempts));
             let _ = tokio::time::timeout(wait, super::awaiting::await_wake().notified()).await;
             if let Some(id) = &await_id {
@@ -3506,6 +3512,14 @@ Return JSON:
         let result = span_results.swap_remove(pick);
         if span_count > 1 {
             tracing::info!(stage = 8, spans = span_count, deciding_span = pick + 1, "[8.3s] consciousness gate: spans merged");
+        }
+        Ok((result, waits))
+    }
+
+    /// Put the consciousness gate's answer on the walk. `Err` = it declined the plan.
+    fn apply_consciousness(&self, state: &mut OrchestrationState, result: serde_json::Value, waits: Vec<String>, stage_start: std::time::Instant) -> Result<(), String> {
+        for note in waits {
+            state.stages.push(StageResult { stage: 8, name: "Consciousness Gate".to_string(), success: true, duration_ms: 0, output_summary: Some(note) });
         }
 
         let decision = result
@@ -3817,22 +3831,11 @@ Return JSON:
             break;
         }
         let discovered_at = state.walk_expansion.first().and_then(|p| p["step"].as_u64()).unwrap_or(0) as u32;
-        let added_steps = match self.expand_walk(state).await {
-            Ok(n) => n,
-            Err(e) => {
-                // FAILURE DOCTRINE: an expansion that cannot be completed pauses the task (queue + checkpoint kept); it is never skipped
-                return Err(self.pause_on_step_error(&*state, discovered_at, &format!("AMT expansion while the task was open: {e}")).await);
-            }
-        };
-        // The plan now holds steps the stage-4 simulation never saw: simulate it again (operator 2026-11-11). The result REPLACES the earlier
-        // simulation on the state (it describes the plan as it is now); it informs, it does not re-open decisions already taken. A failed
-        // simulation pauses the task like every other failure — never skipped, never continued past.
-        if added_steps > 0 {
-            if let Err(e) = self.stage_4_zero_shot_simulation(state).await {
-                return Err(self.pause_on_step_error(&*state, discovered_at, &format!("re-simulation after AMT expansion: {e}")).await);
-            }
-            let feasibility = state.simulation_result.as_ref().map(|r| r.overall_feasibility.clone());
-            super::amt::record_intent_event(state, "walk_expansion_resimulated", serde_json::json!({"new_steps": added_steps, "feasibility": feasibility}));
+        // The plan grows with steps the simulation and the gates never saw: `expand_walk` simulates it again (operator 2026-11-11) and takes it through the gate loop (G6)
+        // before any new step can run. The simulation's result replaces the earlier one on the state (it describes the plan as it is now).
+        if let Err(e) = self.expand_walk(state).await {
+            // FAILURE DOCTRINE: an expansion that cannot be completed pauses the task (queue + checkpoint kept); it is never skipped
+            return Err(self.pause_on_step_error(&*state, discovered_at, &format!("AMT expansion while the task was open: {e}")).await);
         }
         self.write_checkpoint(state, None);
         }

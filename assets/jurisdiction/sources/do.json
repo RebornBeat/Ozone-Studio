@@ -1,0 +1,14 @@
+{
+  "scope": "do",
+  "note": "Official sites Dominican law can be read from. `verified` = the date the home page was opened and read; empty = cited as official by a rule but the page refused that check (2026-12-31), so it is not confirmed. The Consultoría Jurídica site is the primary: its menu has \"Consulta de legislación\" and \"Gaceta Oficial\".",
+  "sources": [
+    { "host": "www.consultoria.gov.do", "tier": "primary", "covers": [], "languages": ["es"], "backup_of": null, "verified": "2026-12-31" },
+    { "host": "www.camaradediputados.gob.do", "tier": "primary", "covers": [], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "2026-12-31" },
+    { "host": "www.senadord.gob.do", "tier": "primary", "covers": [], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "2026-12-31" },
+    { "host": "www.tribunalconstitucional.gob.do", "tier": "court", "covers": [], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "2026-12-31" },
+    { "host": "proconsumidor.gob.do", "tier": "official", "covers": ["consumer"], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "2026-12-31" },
+    { "host": "presidencia.gob.do", "tier": "official", "covers": [], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "" },
+    { "host": "indotel.gob.do", "tier": "official", "covers": ["secrecy of communications"], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "" },
+    { "host": "pgr.gob.do", "tier": "official", "covers": ["minor", "child"], "languages": ["es"], "backup_of": "www.consultoria.gov.do", "verified": "" }
+  ]
+}

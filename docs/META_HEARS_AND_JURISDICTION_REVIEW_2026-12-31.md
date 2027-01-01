@@ -92,7 +92,7 @@ Added after that review, same day (the finalized design in docs/JURISDICTION_SET
 | A saved chunk verdict that cannot be read is judged again (it read as Allow) | `decision_review.rs` |
 | Decisions never enter another walk's prompt context | `span_out.rs`, context_aggregation pipeline |
 
-NOT built: gates G4 to G6 (one shared context, concurrent verdicts, the same loop for steps added mid-walk: those are re-checked, and a restriction pauses the task); per-user jurisdiction (there is no user entity on the graph to carry a scope: a design decision); the captured text as the judge's evidence, and the source registry's content; law-driven asking for personal data; requirements over methodologies and listings; the four fixture walks J-T1 to J-T4.
+BUILT later the same day (operator: "continue with all"): gates G4 to G6; per-person jurisdictions (`jurisdiction/people.rs`); the captured text as the judge's evidence; the source lists for the Dominican Republic and the U.N. level, with every other scope's drawn from its own rules; the browser may read those sites. NOT built: law-driven asking for personal data; requirements over methodologies and listings; the four fixture walks J-T1 to J-T4.
 
 ## 6. Health to watch (all in `tools/health_probe.py`, `jurisdiction_and_meta`)
 `awaiting_open` (by kind, age, attempts), `decision_log` (outcomes, `outbound_rows_shapes_only`, `full_gate_rows`, `mcp_call_rows`), `legal_review` (queue, reasons, checks ever logged), `meta_heard` (holds surfaced, closed, source failures, registry scopes), `chunk_verdict_cache`, `call_spans_last_write_age_s`. Readings are numbers and ages, no pass marks.

@@ -9,15 +9,15 @@
 //!   3. a step is synthesized for it (`Address: <branch>`, pipeline 9 — the same shape the blueprint's own reconciliation uses), carrying the
 //!      methodologies drafted for the gaps it raised, depending on the step that discovered it; APPENDED, so no existing step index or position
 //!      (completed steps, work-order keys `w<walk>:step:<position>`) moves;
-//!   4. the resolved plan is re-checked by the jurisdiction FULL gate (the plan now contains steps the first check never saw); a block removes
-//!      the new steps again and PAUSES the task with the branch still queued — never a silent pass;
+//!   4. the plan, which now contains steps no gate ever saw, goes through the gate loop again: simulated, judged by the jurisdiction and the consciousness gate, reworked with their
+//!      reasons; a no that stays removes the new steps again and PAUSES the task with the branch still queued — never a silent pass;
 //!   5. when new methodologies were drafted, the rule gate judges their rules against the plan (`judge_rule_applicability`);
 //!   6. the work-order tree grows: `materialize_work_order` (idempotent) adds the branch node, the step under it, and any new gap checklists.
 //! The branch queue (`state.walk_expansion`) is persisted in the run checkpoint, so a pause (or a failure inside this function) never loses a
 //! discovered branch; each queue item remembers that its gaps were already closed (`closed`) and which methodologies that produced, so a retry
 //! after a pause only does the remaining work. Failure = `Err` → the caller PAUSES the task (failure doctrine), it never continues without it.
 //!
-//! Stage-4 simulation: re-run by the step loop (`stage_6_to_8_execute_steps`) after a round that added steps (the result replaces the earlier one; it informs, it re-opens nothing);
+//! Stage-4 simulation: re-run here, in the gate loop of step 4 (the result replaces the earlier one);
 //! The persisted AMT container is rewritten as a new version after each round (step 5b; `persist_amt_version`). No fixed count bounds the number of expansion rounds — every round consumes discovered branches, a branch is captured once (case-insensitive),
 //! and the review that discovers branches runs only after real steps.
 
@@ -26,6 +26,19 @@ use super::{AMTNode, AMTNodeType, BlueprintStep, OrchestrationState, PromptOrche
 /// The description of the step synthesized for a branch — the same `Address: …` form the blueprint's branch reconciliation uses.
 pub(crate) fn address_description(branch: &str) -> String {
     format!("Address: {}", branch)
+}
+
+const CONDITIONS: &str = "\nCONDITIONS (from the review of this step; follow them, or leave out the part they forbid):";
+
+/// Is this step the one made for the branch, with or without conditions added by a gate?
+fn is_step_for(step: &str, description: &str) -> bool {
+    step.split(CONDITIONS).next().unwrap_or("").trim().eq_ignore_ascii_case(description.trim())
+}
+
+/// The step with the gates' reasons as its conditions (they replace the ones of an earlier round).
+fn with_conditions(step: &str, reasons: &[String]) -> String {
+    let own = step.split(CONDITIONS).next().unwrap_or("").trim_end();
+    format!("{own}{CONDITIONS}{}", reasons.iter().map(|r| format!("\n- {r}")).collect::<String>())
 }
 
 impl PromptOrchestrator {
@@ -89,7 +102,7 @@ impl PromptOrchestrator {
             let Some(branch) = p["branch"].as_str() else { continue };
             let description = address_description(branch);
             // idempotent: a retry after a pause (or a step the blueprint already made for this branch) never doubles the step
-            if state.blueprint_steps.iter().any(|s| s.description.trim().eq_ignore_ascii_case(description.trim())) {
+            if state.blueprint_steps.iter().any(|s| is_step_for(&s.description, &description)) {
                 continue;
             }
             let methodology_ids: Vec<u64> = p["methodology_ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
@@ -130,12 +143,40 @@ impl PromptOrchestrator {
             return Ok(0);
         }
 
-        // 4. the resolved plan now holds steps the first jurisdiction check never saw: check it again. A block takes the new steps OUT again and
-        // leaves the queue intact — the task pauses, and resuming re-enters here and re-runs this check (no way around it).
-        if let Err(e) = self.stage_jurisdiction_full_gate(state).await {
-            state.blueprint_steps.truncate(prev_len);
-            return Err(e);
+        // 4. the resolved plan now holds steps the gates never saw: THE SAME GATE LOOP as before execution (G6, 2026-12-31). The plan is simulated and judged by both gates; when one
+        // restricts it, the NEW steps (never one that already ran) carry its reasons as conditions, and the plan is simulated and judged again, as long as fewer gates restrict than
+        // the round before. A no that this does not resolve takes the new steps OUT again and leaves the queue intact — the task pauses, and resuming re-enters here and
+        // judges again (no way around it).
+        let before_law = state.jurisdiction_gate_result.clone();
+        let before_mind = state.gate_result.clone();
+        let mut last_restricting = usize::MAX;
+        loop {
+            let judged = match self.stage_4_zero_shot_simulation(state).await {
+                Ok(()) => self.judge_plan(state).await,
+                Err(e) => Err(format!("re-simulation: {e}")),
+            };
+            let restrictions = match judged {
+                Ok(r) if r.is_empty() => break,
+                Ok(r) if r.len() < last_restricting => r,
+                Ok(r) => {
+                    state.blueprint_steps.truncate(prev_len);
+                    return Err(r.join("\n"));
+                }
+                Err(e) => {
+                    state.blueprint_steps.truncate(prev_len);
+                    return Err(e);
+                }
+            };
+            last_restricting = restrictions.len();
+            super::amt::record_intent_event(state, "gate_rework", serde_json::json!({ "restricting": restrictions.len(), "reasons": restrictions, "steps": added }));
+            for s in state.blueprint_steps.iter_mut().skip(prev_len) {
+                s.description = with_conditions(&s.description, &restrictions);
+            }
+            state.jurisdiction_gate_result = before_law.clone(); // the reworked plan is judged on its own (as in stages.rs)
+            state.gate_result = before_mind.clone();
         }
+        let feasibility = state.simulation_result.as_ref().map(|r| r.overall_feasibility.clone());
+        super::amt::record_intent_event(state, "walk_expansion_resimulated", serde_json::json!({"new_steps": added.len(), "feasibility": feasibility}));
 
         // 5. rules of any newly drafted methodology are judged against the plan (the same applicability gate the blueprint's own rules pass)
         if drafted_any {
@@ -165,5 +206,20 @@ impl PromptOrchestrator {
             );
         }
         Ok(added.len())
+    }
+}
+
+#[cfg(test)]
+mod gate_loop_tests {
+    use super::*;
+
+    #[test]
+    fn a_reworked_step_keeps_its_branch_and_only_its_latest_conditions() {
+        let d = address_description("send the client list");
+        let once = with_conditions(&d, &["blocked by jurisdiction gate: Ley 172-13".to_string()]);
+        let twice = with_conditions(&once, &["Consciousness gate declined: ask first".to_string()]);
+        assert!(is_step_for(&d, &d) && is_step_for(&once, &d) && is_step_for(&twice, &d), "a resume never doubles the step");
+        assert!(twice.contains("ask first") && !twice.contains("172-13"));
+        assert!(!is_step_for(&address_description("another branch"), &d));
     }
 }

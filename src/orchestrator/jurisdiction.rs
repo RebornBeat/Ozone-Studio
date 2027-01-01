@@ -24,6 +24,8 @@ pub(crate) mod decisions;
 /// The meta's upkeep of the laws: due sources become tasks, their captures are judged — see jurisdiction/law_check.rs.
 pub(crate) mod law_check;
 pub(crate) mod legal_review;
+/// A person's own jurisdictions, added to the instance's — see jurisdiction/people.rs.
+pub(crate) mod people;
 /// Per-instance jurisdiction POLICY surface (outbound gate, agreements, decision log, erasure) — see jurisdiction/policy.rs.
 pub(crate) mod policy;
 /// Per-jurisdiction requirements (declared in jurisdiction content files) — see jurisdiction/requirements.rs.
@@ -465,8 +467,17 @@ impl PromptOrchestrator {
         &self,
         instance_region: Option<&str>,
         entities: &[Option<u64>],
+        user_id: u64,
     ) -> (Vec<JurisdictionRule>, &'static str) {
-        let (extra, _) = self.jurisdiction_hooks(entities).await;
+        let (mut extra, _) = self.jurisdiction_hooks(entities).await;
+        // the person asking: the jurisdictions they stated are added (people.rs), never taken away
+        if self.jurisdiction_config.enabled {
+            for c in people::stated(&*self.store, user_id).await {
+                if !extra.contains(&c) {
+                    extra.push(c);
+                }
+            }
+        }
         load_rules_from_store_scoped(&self.store, instance_region, &extra).await
     }
 
@@ -522,7 +533,7 @@ impl PromptOrchestrator {
         } else {
             None
         };
-        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, &[state.request.project_id, state.request.workspace_id]).await;
+        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, &[state.request.project_id, state.request.workspace_id], state.request.user_id).await;
 
         // If a real region is configured/detected but nothing region-specific
         // has been loaded yet (only Global-scope rules, if any), kick off a
@@ -749,21 +760,26 @@ impl PromptOrchestrator {
     /// The FULL context flow for the jurisdiction review: nothing summarised away — the plan, the intents / branches / details the AMT builder
     /// captured (the re-expansions are part of the same captures), the methodology summaries in force, and the standing context. The review
     /// chunks it to the reading model's window; it is never cut here.
-    pub(crate) fn render_full_review_context(&self, state: &OrchestrationState, plan: &str) -> String {
+    pub(crate) fn render_full_review_context(&self, state: &OrchestrationState, plan: &str, ctx: &stages::GateContext) -> String {
         let mut out = String::new();
         out.push_str("RESOLVED PLAN (blueprint steps + simulation + original request):\n");
         out.push_str(plan);
-        out.push_str("\n\nAMT — INTENTS:\n");
-        for ic in &state.intent_captures {
-            out.push_str(&format!("- {}{}\n", ic.intent, if ic.is_parallel { " (parallel)" } else { "" }));
+        // the tree both gates read (G4), then what was captured and is not in it: nothing the review used to see is lost
+        out.push_str("\n\nAMT (the whole tree, including re-expansions):\n");
+        out.push_str(&ctx.amt);
+        let missing = |text: &str| !ctx.amt.contains(text.trim());
+        out.push_str("\nAMT — CAPTURED, NOT IN THE TREE:\n");
+        for ic in state.intent_captures.iter().filter(|i| missing(&i.intent)) {
+            out.push_str(&format!("- intent: {}{}\n", ic.intent, if ic.is_parallel { " (parallel)" } else { "" }));
         }
-        out.push_str("\nAMT — BRANCHES (including re-expansions):\n");
-        for bc in &state.branch_captures {
-            out.push_str(&format!("- {} (intent: {})\n", bc.branch, bc.parent_intent));
+        for bc in state.branch_captures.iter().filter(|b| missing(&b.branch)) {
+            out.push_str(&format!("- branch: {} (intent: {})\n", bc.branch, bc.parent_intent));
         }
-        out.push_str("\nAMT — DETAILS:\n");
-        for dc in &state.detail_captures {
+        for dc in state.detail_captures.iter().filter(|d| missing(&d.content)) {
             out.push_str(&format!("- [{}] {} (under branch: {})\n", dc.detail_type, dc.content, dc.parent_branch));
+        }
+        if !ctx.rules.is_empty() {
+            out.push_str(&format!("\nMETHODOLOGY RULES IN SCOPE:\n{}", ctx.rules));
         }
         if !state.methodologies.is_empty() || !state.rule_verdicts.is_empty() {
             out.push_str(&format!("\nMETHODOLOGIES GATHERED (container ids): {:?}\nMETHODOLOGY RULES JUDGED (rule text → applies):\n", state.methodologies));
@@ -788,33 +804,26 @@ impl PromptOrchestrator {
     /// simulation and alongside the consciousness gate, BEFORE any step
     /// executes. A Block match here hard-stops the orchestration the same
     /// way Stage 0's does.
+    /// (Judged and applied in two steps since 2026-12-31, so it can be judged beside the consciousness gate: `judge_plan` in stages.rs. This is the gate on its own, for a
+    /// resumed walk.)
     pub(crate) async fn stage_jurisdiction_full_gate(&self, state: &mut OrchestrationState) -> Result<(), String> {
+        let ctx = self.gate_context(state).await;
+        let result = self.judge_resolved_plan(state, &ctx).await;
+        self.apply_full_gate(state, result)
+    }
+
+    /// The judgement: reads the state, writes nothing to it.
+    pub(crate) async fn judge_resolved_plan(&self, state: &OrchestrationState, ctx: &stages::GateContext) -> JurisdictionGateResult {
         let region = if self.jurisdiction_config.enabled {
             self.jurisdiction_config.instance_region.as_deref()
         } else {
             None
         };
-        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, &[state.request.project_id, state.request.workspace_id]).await;
+        let (rules, rules_source) = self.load_jurisdiction_rules_for_request(region, &[state.request.project_id, state.request.workspace_id], state.request.user_id).await;
 
         // The resolved plan: what will actually execute, and WHERE (2026-12-31: the redesign asks for the action's destination and tool; only the step's words were shown, so
         // the reviewer could not see which provider, tool or pipeline a step calls, nor the arguments it sends).
-        let mut plan = String::new();
-        for step in &state.blueprint_steps {
-            plan.push_str(&step_action_line(step));
-            plan.push('\n');
-            for sub in &step.sub_steps {
-                plan.push_str(&sub.action);
-                plan.push('\n');
-            }
-        }
-        if let Some(sim) = &state.simulation_result {
-            // SimulationOutcome's text fields are the real judgment content.
-            plan.push_str(&format!("feasibility={} ", sim.overall_feasibility));
-            for p in &sim.step_predictions {
-                plan.push_str(&format!("{:?} ", p));
-            }
-        }
-        plan.push_str(&state.request.prompt);
+        let plan = format!("{}SIMULATION: {}\nREQUEST: {}", ctx.steps, ctx.simulation, state.request.prompt);
         let haystack = plan.to_lowercase();
 
         let mut result = JurisdictionGateResult {
@@ -834,7 +843,7 @@ impl PromptOrchestrator {
             // THE FULL REVIEW (operator 2026-11-15): the resolved plan AND the whole context flow — the AMT tree with its re-expansions
             // (intents, branches, details), the methodology rules applied, the blueprint steps and the simulation — all passed to ONE
             // action-based zero-shot review that spans out over the legal index. A review that cannot be judged waits (walks are detached).
-            let full_context = self.render_full_review_context(state, &plan);
+            let full_context = self.render_full_review_context(state, &plan, ctx);
             resolve_jurisdiction_review(
                 &self.executor,
                 &rules,
@@ -888,6 +897,11 @@ impl PromptOrchestrator {
             }
         }
 
+        result
+    }
+
+    /// Put the judgement on the walk. `Err` = the plan is blocked.
+    pub(crate) fn apply_full_gate(&self, state: &mut OrchestrationState, result: JurisdictionGateResult) -> Result<(), String> {
         let blocked = result.blocked;
         // Merge into the carried gate result so the response's
         // jurisdiction_gate view reflects BOTH runs (intake + full).
@@ -1207,6 +1221,30 @@ pub(crate) fn gather_laws(corpus: &[JurisdictionRule], candidates: &[Jurisdictio
     out
 }
 
+/// What the judge reads of each law: its citation, the excerpt on file, and the official text the meta captured and had judged (2026-12-31), whole. Several laws of one source
+/// share its text: the first carries it, the others name it.
+fn law_evidence(laws: &[JurisdictionRule], checked: &std::collections::HashMap<(String, String), law_check::CheckedText>) -> Vec<serde_json::Value> {
+    let mut carried: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
+    laws.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let id = format!("L{}", i + 1);
+            let label = scope_label(r);
+            let key = (label.rsplit(':').next().unwrap_or("").to_string(), legal_review::source_key(&r.source));
+            let excerpt = r.retrieved_snippet.clone().unwrap_or_default();
+            let text = match (checked.get(&key), carried.get(&key)) {
+                (Some(_), Some(first)) => format!("{excerpt} (official text: see {first})"),
+                (Some(c), None) => {
+                    carried.insert(key, id.clone());
+                    format!("{excerpt}\n    OFFICIAL TEXT, captured from the source and checked on {}:\n{}", c.day, c.text)
+                }
+                (None, _) => excerpt,
+            };
+            serde_json::json!({ "id": id, "scope": label, "topic": r.condition, "source": r.source, "text": text })
+        })
+        .collect()
+}
+
 /// J6 — verdict reuse. A Block reached for a CALL is remembered (process-wide, keyed by the hash of the text the call gate looks up), so the call gate can refuse
 /// the SAME call again without a new model call. A blocked plan needs no replay: its steps never run. The gates NEVER decide by keyword any more.
 fn verdict_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
@@ -1334,25 +1372,15 @@ pub(crate) async fn resolve_jurisdiction_review(
     if laws.is_empty() {
         return; // no law exists to cite at all
     }
+    let evidence: Vec<serde_json::Value> = law_evidence(&laws, &law_check::checked_texts(data_dir));
     // a saved Allow is valid for the DAY it was judged, like a Block (2026-12-31: it had no date, so on a running host a law that came into force overnight never re-judged
     // content already allowed, though the restriction beside it expired every day)
-    let allow_key = verdict_key(&format!("allow|{}|{}", policy::rules_fingerprint(corpus), context));
+    // ... and for the law as it was READ: a newly checked text of a law asks again
+    let evidence_fp = blake3::hash(serde_json::to_string(&evidence).unwrap_or_default().as_bytes()).to_hex().to_string();
+    let allow_key = verdict_key(&format!("allow|{}|{}|{}", policy::rules_fingerprint(corpus), &evidence_fp[..16], context));
     if read_dated(verdict_cache(), &allow_key).as_deref() == Some("Allow") {
         return;
     }
-    let evidence: Vec<serde_json::Value> = laws
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            serde_json::json!({
-                "id": format!("L{}", i + 1),
-                "scope": scope_label(r),
-                "topic": r.condition,
-                "source": r.source,
-                "text": r.retrieved_snippet.clone().unwrap_or_default(),
-            })
-        })
-        .collect();
     let content_hash = blake3::hash(context.as_bytes()).to_hex().to_string();
     let request_text = format!("{} | {}", action, &content_hash[..32]);
     let review_id = crate::orchestrator::decision_review::compute_review_id(review_kind, &request_text);
@@ -2314,5 +2342,111 @@ mod word_boundary_tests {
     #[test]
     fn empty_needle_never_matches() {
         assert!(!contains_word("anything", ""));
+    }
+}
+
+/// What a person in the Dominican Republic gets (operator 2026-12-31), over the files that ship and the real reviewer; only the model's answer is a stand-in.
+#[cfg(test)]
+mod dominican_republic_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// The jurisdiction space as boot leaves it, the duplicate containers included.
+    struct Space(Vec<Value>);
+    impl Space {
+        fn new() -> Self {
+            let file = |f: &str| format!("{}/assets/jurisdiction/{f}", env!("CARGO_MANIFEST_DIR"));
+            let set = |code: &str, path: String| json!({ "local_state": { "context": { "keywords": [code, "jurisdiction"], "topics": [] }, "storage": { "object_store_path": path } } });
+            Space(vec![set("global", file("global.json")), set("do", file("national/do.json")), set("do", file("national/do.json")), set("us", file("national/us.json"))])
+        }
+    }
+    #[async_trait::async_trait]
+    impl StoreAccess for Space {
+        async fn query(&self, _q: Value) -> Result<Value, String> { Err("unused".into()) }
+        async fn traverse(&self, _r: Value) -> Result<Value, String> { Err("unused".into()) }
+        async fn create_container(&self, _p: u64, _c: Value) -> Result<u64, String> { Err("unused".into()) }
+        async fn update_container(&self, _i: u64, _u: Value) -> Result<(), String> { Err("unused".into()) }
+        async fn get_container(&self, id: u64) -> Result<Option<Value>, String> { Ok(self.0.get((id as usize).wrapping_sub(1)).cloned()) }
+        async fn search_by_keywords(&self, k: &[String], _t: Option<&str>) -> Result<Vec<u64>, String> {
+            Ok(self.0.iter().enumerate().filter(|(_, c)| k.iter().any(|k| c["local_state"]["context"]["keywords"][0].as_str() == Some(k))).map(|(i, _)| i as u64 + 1).collect())
+        }
+        async fn get_categories(&self, _m: &str) -> Result<Vec<u64>, String> { Ok(vec![]) }
+    }
+
+    /// Answers as a careful model would: it restricts the publication of a client list, and only where it can read Ley 172-13 to cite it.
+    struct Model;
+    #[async_trait::async_trait]
+    impl PipelineExecutor for Model {
+        async fn execute(&self, _p: u64, input: Value) -> Result<Value, String> {
+            let prompt = input["prompt"].as_str().unwrap_or("");
+            let cite = prompt.lines().find(|l| l.starts_with("[L") && l.contains("Ley No. 172-13")).and_then(|l| l[1..].split(']').next()).map(String::from);
+            let answer = match cite {
+                Some(id) if prompt.contains("Publica en internet") => json!({ "decision": "Block", "cited": [id], "reasoning": "publica datos personales sin consentimiento" }),
+                _ => json!({ "decision": "Allow", "cited": [], "reasoning": "no es un asunto de estas leyes" }),
+            };
+            Ok(json!({ "response": answer.to_string(), "model_used": "stand-in" }))
+        }
+        async fn pipeline_exists(&self, _p: u64) -> bool { true }
+    }
+
+    async fn ask(rules: &[JurisdictionRule], request: &str, dir: &str) -> JurisdictionGateResult {
+        let reviewer: Arc<dyn PipelineExecutor> = Arc::new(crate::orchestrator::decision_review::DecisionReviewExecutor {
+            inner: Arc::new(Model), available_models: vec![], fallback_order: vec![], fallback_free_only: false, data_dir: dir.to_string(),
+        });
+        let mut result = JurisdictionGateResult { rules_loaded: rules.len(), ..Default::default() };
+        let candidates = categorize_jurisdiction_matches(rules, &request.to_lowercase(), &mut result);
+        resolve_jurisdiction_review(&reviewer, rules, &candidates, "a user request", &format!("REQUEST:\n{request}"), 0, 1, &mut result, "jurisdiction-intake", false, dir, None).await;
+        result
+    }
+
+    #[tokio::test]
+    async fn a_dominican_user_is_judged_under_dominican_and_un_law() {
+        let dir = std::env::temp_dir().join(format!("oz-rd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("model_calls")).unwrap();
+        let d = dir.to_string_lossy().to_string();
+        let store: Arc<dyn StoreAccess> = Arc::new(Space::new());
+
+        let (rules, source) = load_rules_from_store(&store, Some("DO")).await;
+        assert_eq!(source, "graph");
+        let of = |s: &str| rules.iter().filter(|r| scope_label(r) == s).count();
+        assert_eq!((of("global"), of("national:do"), rules.len()), (41, 16, 57), "U.N. law and Dominican law, each once, and no other country's");
+
+        let blocked = ask(&rules, "Publica en internet los datos personales de mis clientes: cédula y teléfono", &d).await;
+        assert!(blocked.blocked && !blocked.awaiting);
+        assert_eq!(blocked.cited_scopes(), vec!["national:do"]);
+        assert!(blocked.block_reason.as_deref().unwrap().contains("172-13"));
+        assert!(blocked.matched.iter().any(|(r, _)| r.condition == "personal data" && scope_label(r) == "national:do"), "a request in Spanish finds the Dominican law first");
+        let allowed = ask(&rules, "Escribe un poema sobre el merengue", &d).await;
+        assert!(!allowed.blocked && !allowed.awaiting && allowed.pending_reviews.is_empty());
+
+        // both decisions are kept, with their reasoning, and the restriction names its law
+        let kept = decisions::read_since(&d, 0);
+        assert_eq!(kept.iter().map(|k| k["verdict"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Block", "Allow"]);
+        assert_eq!(decisions::cited_labels(&kept[0]), vec!["national:do:personal data"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // a person under Dominican law on an instance hosted elsewhere: their law is added, the instance's stays
+    #[tokio::test]
+    async fn dominican_law_is_added_for_a_person_on_an_instance_elsewhere() {
+        let store: Arc<dyn StoreAccess> = Arc::new(Space::new());
+        let (rules, _) = load_rules_from_store_scoped(&store, Some("US"), &["do".to_string()]).await;
+        let has = |s: &str| rules.iter().any(|r| scope_label(r) == s);
+        assert!(has("global") && has("national:us") && has("national:do"));
+    }
+
+    // the official text the meta captured is what the judge reads, once per source
+    #[test]
+    fn the_checked_official_text_is_the_judges_evidence() {
+        let law = |topic: &str| JurisdictionRule {
+            scope: JurisdictionScope::National("DO".into()), condition: topic.into(), action: RuleAction::Log, source: "Ley No. 53-07 — https://dgii.gov.do/53-07.pdf".into(),
+            retrieved_snippet: Some("excerpt".into()), official_source: Some(true), aliases: vec![],
+        };
+        let checked = std::collections::HashMap::from([(("do".to_string(), "https://dgii.gov.do/53-07.pdf".to_string()), law_check::CheckedText { day: "2026-12-31".into(), text: "Artículo 6.- Acceso ilícito".into() })]);
+        let e = law_evidence(&[law("cybercrime"), law("interception")], &checked);
+        assert!(e[0]["text"].as_str().unwrap().contains("Artículo 6.- Acceso ilícito") && e[0]["text"].as_str().unwrap().contains("excerpt"));
+        assert!(e[1]["text"].as_str().unwrap().contains("see L1") && !e[1]["text"].as_str().unwrap().contains("Artículo 6"));
+        assert_eq!(law_evidence(&[law("cybercrime")], &Default::default())[0]["text"], "excerpt", "nothing captured yet = as before");
     }
 }

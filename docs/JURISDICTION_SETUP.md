@@ -14,7 +14,7 @@
 | **The I-Loop** (`i_loop.rs`, with the reflection pipeline's question bank) | Asks ITSELF: a bank of self-questions over the consciousness, tied to its identity | Judges anything, or reviews the law. It is given no legal decisions or holds |
 
 **A decision, from start to record.**
-1. A walk gets its task at intake; the prompt is reviewed (Stage 0). After the plan is drafted and simulated the full plan is judged (Stage 8b, then the consciousness gate). A no goes back to the planner with its reasons and the cited laws; the walk ends only on a no that re-planning did not resolve.
+1. A walk gets its task at intake; the prompt is reviewed (Stage 0). After the plan is drafted and simulated the full plan is judged by the law (Stage 8b) and by the consciousness gate (Stage 8), at the same time, from one shared context, neither seeing the other's answer. Steps added while the walk runs go through the same loop before they can run. A no goes back to the planner with its reasons and the cited laws; the walk ends only on a no that re-planning did not resolve.
 2. A call outside a walk is judged on what it sends. A call inside a walk is ensured by the plan's review when it sends exactly what that review saw, otherwise judged.
 3. Every judged decision is written once to `jurisdiction_judgments.jsonl` and becomes a `JurisdictionDecision` node: verdict, full reasoning, the laws cited (edges to their rule sets), review id, task, who decided (the judge or the operator). **It is kept indefinitely.** Never the judged content itself: only its hash.
 4. The "one day" rule is only about RE-ASKING: identical content already judged is not judged again the same day, and is judged again as soon as the rules change. It has nothing to do with how long the record is kept.
@@ -29,7 +29,15 @@
 
 Switches: `OZONE_LEGAL_REVIEW=off` stops 1 to 4. The checks run through the task executor, so `OZONE_AUTO_EXECUTE_TASKS=off` leaves them queued.
 
-**Not built (stated so nobody assumes it):** the captured text is linked to its law but is not yet fed to the judge as the law's wording; the full-text index of the laws and span-out over it; `jurisdiction/sources.rs` (several official sources per law) has no content; per-user scopes (there is no user entity on the graph); requirements over methodologies and marketplace listings; gates G4 to G6. The outbound pattern checks (thousands of rows a day) stay in `jurisdiction_decisions.jsonl` and are not made into nodes. Nothing here is legal advice.
+**What the judge reads of a law.** Its citation, the excerpt on file and, once the meta has checked it, the OFFICIAL TEXT captured from the source, whole. When the laws are larger than the reading model's window they are judged in parts, every part of the context against every part of the laws; nothing is cut. A newly checked text makes identical content be judged again.
+
+**Where a law may be read.** `sources/<scope>.json` lists a scope's official sites with their backups; every other host the scope's own rules cite as official is added by the reader, so every scope with rules has sources. The check first tries the cited page, then the others in order; after a failure it starts from the others. The browser tool may READ these sites (never click or type) without being opened to anything else.
+
+**Whose law applies.** The instance's region (set in the configuration, else detected), what it `extends`, the policy's nexus, the `jurisdiction:` tags of the project, workspace and target, and the jurisdictions the PERSON asking has stated for themselves (Jurisdiction panel, "Law that applies to you"; `GET/POST /jurisdiction/me`; kept on a `User` node found by their device key). All of these only ADD laws. The global (U.N.) layer always applies.
+
+**A user in the Dominican Republic.** Timezone `America/Santo_Domingo` is one signal; a second must agree: a Dominican locale, or the internet lookup. Once settled, the region is remembered and stands while the timezone still says it, so a later boot offline or behind a VPN stays Dominican. The FIRST boot offline with a U.S. locale cannot be settled: only global law applies and the panel says so (set `[jurisdiction] instance_region = "DO"`). Then 57 laws apply: 41 global and 16 Dominican (Leyes 172-13, 136-03, 358-05, 53-07, 153-98, 155-17, 65-00 and 74-25), found in Spanish as well as in English. Primary source: the Consultoría Jurídica del Poder Ejecutivo (legislation search and Gaceta Oficial). The Penal Code, Ley 74-25, is reported in force since 2026-08-03; one published analysis disputes the date, so it is among the first to be checked.
+
+**Not built (stated so nobody assumes it):** the full-text index of the laws and span-out over it; requirements over methodologies and marketplace listings. The outbound pattern checks (thousands of rows a day) stay in `jurisdiction_decisions.jsonl` and are not made into nodes. Nothing here is legal advice.
 
 ---
 

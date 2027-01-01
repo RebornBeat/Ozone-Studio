@@ -2283,6 +2283,48 @@ async fn post_jurisdiction_outbound_approve(Json(body): Json<serde_json::Value>)
     }
 }
 
+/// The person behind the request's session (Bearer or x-oz-session), if any.
+async fn session_user(state: &Arc<AppState>, headers: &axum::http::HeaderMap) -> Option<u64> {
+    let hv = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+    let token = hv("authorization").and_then(|s| s.strip_prefix("Bearer ").map(String::from)).or_else(|| hv("x-oz-session"))?;
+    let runtime = state.runtime.read().await;
+    let auth = runtime.auth.read().await;
+    auth.validate_session(&hex::decode(token.trim()).ok()?).await.ok().map(|s| s.user_id)
+}
+
+/// GET /jurisdiction/me: what applies to the person asking: the instance's region, the jurisdictions they stated, the scopes in force for them, and which of those hold rules here.
+async fn get_jurisdiction_me(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    use crate::orchestrator::jurisdiction::{legal_review, people, policy, requirements};
+    let store = crate::orchestrator::ZseiStoreAdapter { zsei: state.runtime.read().await.zsei.clone() };
+    let user = session_user(&state, &headers).await;
+    let stated = match user {
+        Some(u) => people::stated(&store, u).await,
+        None => Vec::new(),
+    };
+    let region = requirements::instance_region();
+    let mut extra = stated.clone();
+    if region.is_some() || !stated.is_empty() {
+        extra.extend(policy::load_policy().nexus_jurisdictions.iter().cloned()); // as the gate's own loader does
+    }
+    let scopes = requirements::applicable_jurisdictions(region.as_deref(), &extra);
+    let held = legal_review::scopes_with_content();
+    let in_force: Vec<serde_json::Value> = scopes.iter().map(|s| serde_json::json!({ "scope": s, "has_rules": held.contains(s) })).collect();
+    Json(serde_json::json!({ "success": true, "known_person": user.is_some(), "instance_region": region, "stated": stated, "in_force": in_force }))
+}
+
+/// POST /jurisdiction/me {jurisdictions: [codes]}: the person asking states their own jurisdictions (added to the instance's; an empty list takes theirs away again).
+async fn post_jurisdiction_me(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let Some(user) = session_user(&state, &headers).await else { return jx_err("a signed-in session is needed: a person states their own jurisdictions") };
+    let Some(codes) = body.get("jurisdictions").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|c| c.as_str().map(String::from)).collect::<Vec<_>>()) else {
+        return jx_err("body needs `jurisdictions`: a list of codes (do, us-ca, eu)");
+    };
+    let store = crate::orchestrator::ZseiStoreAdapter { zsei: state.runtime.read().await.zsei.clone() };
+    match crate::orchestrator::jurisdiction::people::state(&store, user, &codes).await {
+        Ok(kept) => Json(serde_json::json!({ "success": true, "stated": kept })),
+        Err(e) => jx_err(e),
+    }
+}
+
 /// POST /jurisdiction/law_change {await_id, applied, by} — the operator closes a law-change proposal: applied (they edited the rule file) or dismissed. Edits no law itself.
 async fn post_jurisdiction_law_change(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
     use crate::orchestrator::{awaiting, jurisdiction::policy};
@@ -6492,6 +6534,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/jurisdiction/outbound/check", post(post_jurisdiction_outbound_check))
         .route("/jurisdiction/outbound/approve", post(post_jurisdiction_outbound_approve))
         .route("/jurisdiction/law_change", post(post_jurisdiction_law_change))
+        .route("/jurisdiction/me", get(get_jurisdiction_me).post(post_jurisdiction_me))
         .route("/jurisdiction/erasure/plan", post(post_jurisdiction_erasure_plan))
         .route("/jurisdiction/erasure/apply", post(post_jurisdiction_erasure_apply))
         .route("/capability/gaps", get(get_capability_gaps))
@@ -8542,18 +8585,22 @@ async fn jurisdiction_review_for_call(
     let mut call_project_id = ctx_id("project_id");
     let mut call_workspace_id = ctx_id("workspace_id");
     let call_task_id = ctx_id("task_id");
-    // a walk's step names its task only: the project and workspace are the task's
-    if let (Some(t), None) = (call_task_id, call_project_id.or(call_workspace_id)) {
+    // a walk's step names its task only: the project, the workspace and the person are the task's
+    let mut call_user_id = 0u64;
+    if let Some(t) = call_task_id {
         if let Some(task) = reviewer.tasks.read().await.get_task(t).await {
-            call_project_id = task.project_id;
-            call_workspace_id = task.workspace_id;
+            call_user_id = task.user_id;
+            if call_project_id.or(call_workspace_id).is_none() {
+                call_project_id = task.project_id;
+                call_workspace_id = task.workspace_id;
+            }
         }
     }
     // the target a tool call names (the reverse-engineering tools): its optional tags are hooks for this review, like a project's
     let target_id = input.get("target_container_id").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
     let entities = [call_project_id, call_workspace_id, target_id];
     let region = reviewer.region.clone();
-    let rules = reviewer.orchestrator.load_jurisdiction_rules_for_request(region.as_deref(), &entities).await.0;
+    let rules = reviewer.orchestrator.load_jurisdiction_rules_for_request(region.as_deref(), &entities, call_user_id).await.0;
     let bases = reviewer.orchestrator.jurisdiction_hooks(&entities).await.1;
     let context_note = if bases.is_empty() {
         context_note.to_string()
